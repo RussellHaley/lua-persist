@@ -236,15 +236,16 @@ static int cached(Tree *t,unsigned id) {
     if (t->ceiling>GROUP) t->misses++;
     return -1;
 }
-static int remember(Tree *t,unsigned id,const Page *p) {
+static int remember(Tree *t,unsigned id,const Page *p,int pointRead) {
     Slot *s;
     unsigned last;
+    (void)pointRead;
 #ifdef LP_INTERNAL_RAM32
     /* A stream of leaves can evict the branches shared by later lookups.
-     * Prefer leaves for at most two sweeps. Periodically run ordinary
-     * CLOCK so a previous working set cannot pin branches indefinitely. */
+     * Prefer branches for exact reads and under branch pressure. Periodically
+     * run ordinary CLOCK so old branches cannot remain pinned indefinitely. */
     if (branch(p) && t->branchBudget>=0) t->branchBudget=GROUP;
-    unsigned prefer=t->branchBudget>0 && t->stats.reads%64 ? 2*t->pages : 0;
+    unsigned prefer=(pointRead || t->branchBudget>0) && t->stats.reads%64 ? 2*t->pages : 0;
 #endif
     do {
         last=t->hand;
@@ -287,7 +288,7 @@ const char *tree_cause(Tree *t,const char *fallback) {
     return t && t->cause?t->cause:fallback;
 }
 static int valid(Tree *,const Page *);
-static int load_slot(Tree *t,unsigned id,Page *p) {
+static int load_slot(Tree *t,unsigned id,Page *p,int pointRead) {
     if (id>=t->limit) return -1;
     t->stats.reads++;
     size_t off=(size_t)id*PS;
@@ -299,7 +300,7 @@ static int load_slot(Tree *t,unsigned id,Page *p) {
     if (storage_read(&t->io,p,PS,off)) { t->cause="PERSIST.IO"; return -1; }
     if (!t->frames) { p->units=1; memset(p->nonce,0,12); }
     if (get32(p->b)!=sum(t,p->b) || (t->wide && valid(t,p))) return -1;
-    return remember(t,id,p);
+    return remember(t,id,p,pointRead);
 }
 static int read_page(Tree *t,unsigned id,Page *p) {
     if (id>=VIRTUAL) {
@@ -315,7 +316,7 @@ static int read_page(Tree *t,unsigned id,Page *p) {
         return -1;
     }
     int slot=cached(t,id);
-    if (slot<0) return load_slot(t,id,p)<0?-1:0;
+    if (slot<0) return load_slot(t,id,p,0)<0?-1:0;
     *p=entry(t,slot)->page;
     return 0;
 }
