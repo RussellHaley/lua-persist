@@ -31,15 +31,34 @@ function P.tryOpen(path,opts)
     return false,require("persist.failure").describe(v,{phase="open",certainty="none"})
 end
 function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
+local function privateCollections(opts)
+    local key=opts.encryption
+    local gate=opts.policy
+    assert(opts.provider=="tree" and type(key)=="table" and type(key.keyRef)=="userdata"
+        and key.keyFile==nil and type(gate)=="table" and type(gate.valid)=="function"
+        and type(gate.authority)=="function" and type(gate.authorize)=="function"
+        and opts.legacySource==nil and not opts.journal and not opts.compactJournal
+        and opts.acceleration==nil,"PERSIST.SECURITY_UNAVAILABLE")
+    local ok,collections=pcall(codec.copy,opts.privateCollections)
+    assert(ok and type(collections)=="table" and next(collections),"PERSIST.SECURITY_PROFILE")
+    local names=require("persist.ranges").names
+    for name,config in pairs(collections) do
+        assert(type(name)=="string" and #name>0 and type(config)=="table"
+            and type(config.schema)=="table","PERSIST.SECURITY_PROFILE")
+        for option in pairs(config) do
+            assert(option=="schema" or option=="fields","PERSIST.SECURITY_PROFILE")
+        end
+        config.fields=names(config.fields,1,"PERSIST.SECURITY_PROFILE")
+    end
+    return collections
+end
 function P.open(path,opts)
     opts=opts or {}
-    if opts.security~=nil then
-        local profile=opts.security
-        assert(profile=="standard" or profile=="private" or profile=="sensitive" or profile=="secret",
-            "PERSIST.SECURITY_PROFILE")
-        -- Stronger profiles require lifecycle and isolation controls not yet available.
-        assert(profile=="standard","PERSIST.SECURITY_UNAVAILABLE")
-    end
+    local profile=opts.security
+    assert(profile==nil or profile=="standard" or profile=="private" or profile=="sensitive" or profile=="secret",
+        "PERSIST.SECURITY_PROFILE")
+    assert(profile~="sensitive" and profile~="secret","PERSIST.SECURITY_UNAVAILABLE")
+    local private=profile=="private" and privateCollections(opts) or nil
     if opts.legacySource~=nil then
         assert(opts.legacySource==true and opts.encryption and opts.largeVolume==nil and not opts.trimBytes
             and not opts.mergeLeaves and not opts.policy and not opts.journal,"PERSIST.MIGRATION")
@@ -100,6 +119,7 @@ function P.open(path,opts)
     local db=setmetatable({collections={},atomic=atomic},DB)
     assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
     db.legacySource=opts.legacySource
+    db.privateCollections=private
     db.binary=opts.layout=="binary"
     db.slots={}
     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
@@ -118,6 +138,10 @@ function P.open(path,opts)
     end
     db:_initEvents(opts)
     db.env=open(path,opts)
+    if private and (not db.env.checkKey or not db.env.syncAndClose) then
+        db.env:close()
+        error("PERSIST.SECURITY_UNAVAILABLE")
+    end
     local ok,revision=pcall(db._read,db,function(t)
         if opts.policy then
             assert(db.env.authorize==nil,"PERSIST.PLAN")
@@ -343,7 +367,7 @@ function C:preflight(row)
     return result
 end
 function DB:capabilities()
-    return {version=1,securityProfile="standard",limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+    return {version=1,securityProfile=self.privateCollections and "private" or "standard",limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
         compound=self.seek,layout=self.format,
         syncAndClose=(self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose~=nil,
         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},
