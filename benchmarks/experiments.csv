@@ -29,3 +29,4 @@ Matched 32-page comparison,final-pass,benchmarks/results/matched32-v1/report.typ
 Standalone CRUD,specification,benchmark-full,Versioned v2 baseline,Host default SQLite VFS
 SDK lifecycle,specification,benchmark-sdk,Keep lifecycle and forced collection separate,Standalone encrypted owner
 Million-row workload,specification,benchmark-scale,Verify capacity apart from provider rankings,Encrypted only
+Random-100 cache study,random100,benchmarks/random100.py,Retain original eviction policy,Small workloads regressed
