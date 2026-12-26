@@ -248,7 +248,7 @@ static int delta_cells(const unsigned char *src,unsigned char *dst,int n,int inv
     }
     return 0;
 }
-static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
+static int write_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
     unsigned unit=frame_unit(t);
     Frames *f=t->frames;
     int root=*location<2;
@@ -302,6 +302,11 @@ static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonc
 #endif
     t->stats.written+=bytes;
     return 0;
+}
+static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
+    int result=write_frame(t,location,page,nonce);
+    if (result && t->sealed) clear_workspace(t);
+    return result;
 }
 static int frame_read(Tree *t,unsigned id,Page *page) {
     Frames *f=t->frames;

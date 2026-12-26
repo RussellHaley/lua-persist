@@ -27,7 +27,45 @@ static void purge(Tree *t) {
     assert(!memcmp(&pool.data.extra,&empty,sizeof empty));
     internal_return(NULL,LP_OWNER,t,sizeof *t);
 }
+static void expect_zero(const void *bytes,size_t n) {
+    const unsigned char *p=bytes;
+    for (size_t i=0;i<n;i++) assert(p[i]==0);
+}
+static void frame_failures(void) {
+    Tree *t=setup(GROUP);
+    Frames frames={0};
+    frames.method=LZ4_PAGE;
+    frames.sealed=1;
+    t->sealed=1;
+    t->frames=&frames;
+    t->limit=32;
+    t->io.fd=-1;
+    Page output;
+    memset(&output,0xA5,sizeof output);
+    memset(frames.plain,0xA5,sizeof frames.plain);
+    memset(frames.scratch,0xA5,sizeof frames.scratch);
+    memset(frames.wire,0xA5,sizeof frames.wire);
+    assert(load_slot(t,1,&output)==-1);
+    assert(!strcmp(t->cause,"PERSIST.IO"));
+    expect_zero(&output,sizeof output);
+    expect_zero(frames.plain,sizeof frames.plain);
+    expect_zero(frames.scratch,sizeof frames.scratch);
+    expect_zero(frames.wire,sizeof frames.wire);
+    /* Fail a root write on storage after preparing the frame. */
+    unsigned slot=0;
+    t->cause=NULL;
+    memset(frames.scratch,0xA5,sizeof frames.scratch);
+    assert(frame_write(t,&slot,&output,NULL)==-1);
+    assert(!strcmp(t->cause,"PERSIST.IO"));
+    expect_zero(frames.plain,sizeof frames.plain);
+    expect_zero(frames.scratch,sizeof frames.scratch);
+    expect_zero(frames.wire,sizeof frames.wire);
+    t->frames=NULL;
+    purge(t);
+    puts("PASS encrypted frame read and write failure cleanup");
+}
 int main(void) {
+    frame_failures();
     for (unsigned pages=16;pages<=32;pages+=16) {
         Tree *t=setup(pages);
         Page leaf={0};
