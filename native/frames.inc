@@ -294,7 +294,7 @@ static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonc
         if (protect(f,1,len)) return -1;
         if (nonce) memcpy(nonce,h+16,12);
     } else memcpy(h+HDR,f->plain,len);
-    invalidate(t,id);
+    discard_cached_frame(t,id);
     size_t bytes=count*unit;
     if (storage_write(&t->io,h,bytes,(size_t)id*unit)) { t->cause="PERSIST.IO"; return -1; }
 #ifdef LP_WRITE_TRACE
