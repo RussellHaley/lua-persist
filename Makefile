@@ -218,6 +218,7 @@ update-readme:
 report-check:
 	python3 benchmarks/report.py check benchmarks/results/latest
 	python3 benchmarks/test_report.py
+	python3 benchmarks/archive.py
 
 .PHONY: research
 research:
@@ -227,3 +228,11 @@ research:
 	python3 scripts/ram32.py
 	python3 scripts/ram32-results.py
 	python3 scripts/ram32-locality.py
+
+.PHONY: benchmark-sdk
+benchmark-sdk: host
+	python3 benchmarks/sdk.py
+
+.PHONY: verify-clean
+verify-clean:
+	python3 scripts/verify-clean.py

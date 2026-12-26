@@ -27,3 +27,15 @@ The current optional `make research` target runs after qualification. It measure
 Record a clean local revision before running the full suite. Use `make benchmark-compare` before replacing a published result. Review runtime, CPU, build inputs and tool versions. When methods differ, open a separate comparison series. A corrected reporting script can be checked against saved raw data. Do not claim a historical platform test was rerun merely because a report compiled.
 
 Keep compiled reports, keys, binary dependencies and temporary profiles under ignored build paths. Report board support only after testing access isolation, real storage flush barriers and reset behavior on the device.
+#pagebreak()
+= Local handover evidence
+#note[Host measurements on the Apple M4 Max using Lua 5.5.1. These data describe this handover. The generated README and latest.typ track subsequent full runs independently.]
+
+Two complete version 2 host runs each produced 98 trial processes and 2,940 phase rows. The initial series overlapped platform qualification. The repeat used an otherwise idle SDK checkout at `ae24745`. No native, Lua runtime or workload source changed between them. The initial series remains available from the Git history of `benchmarks/results/latest`. In the 100,000-message runs the median encrypted random read changed from 3.375 to 3.417 µs. Direct SQL varied more, from 4.042 to 5.584 µs. Do not infer a stable platform advantage. The SQL batch of 100 took 108.42 and 106.33 µs. The encrypted SDK batch took 377.42 and 382.58 µs.
+
+== Separate capacity and lifecycle checks
+The one-million-message run completed all 30 phases on the encrypted host and closed at 63,155,712 bytes. It used a native peak of 248,912 bytes, process RSS of 7,946,240 bytes and a Lua peak of 1,071,286 bytes. Repetitive synthetic messages compress well. The independent dense simulator fixture grew to 2,709,586,432 bytes for 1,500,120 rows. The simulated worker updated and reopened it, then the host verified it.
+
+The separate SDK lifecycle suite recorded seven trials, each with 15 phases. Median single reads after a native purge took 4.791 µs versus 0.917 µs warm. In the 1,000-row fixture, deleting 900 rows left 82,944 bytes before compaction and 34,816 bytes after. The policy fixture denied expired requests. This exercise cannot demonstrate physical RAM isolation.
+
+See `benchmarks/results/qualification/million.txt` and `lifecycle.csv` in that directory. These fixtures are independent of the release comparison and remain fixed until explicitly refreshed. The release checks covered the six providers, Lua 32-bit values, sanitizer and crash tests, RC3 scenarios, transfer from historical layouts, checked shutdown, corrupted metadata, pool cleanup and the native and bounded NuttX simulators. Historical experimental code is preserved for investigation. Rebuilding the historical documents does not rerun every superseded implementation.

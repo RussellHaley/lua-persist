@@ -9,6 +9,7 @@ with tempfile.TemporaryDirectory() as work:
     folder=Path(work)
     path=folder/'trials.csv'
     lines=(PUBLISHED/path.name).read_text().splitlines()
+    (folder/'environment.json').write_text(json.dumps(meta))
     def reject(data,refresh=True):
         path.write_text('\n'.join(data)+'\n')
         altered=dict(meta)
@@ -17,6 +18,11 @@ with tempfile.TemporaryDirectory() as work:
         try:validate(folder)
         except ValueError:return
         raise AssertionError('invalid benchmark accepted')
+    (folder/'trials.partial').touch()
+    try:validate(folder)
+    except ValueError as err:check('unfinished' in str(err),'wrong failure cause')
+    else:raise AssertionError('stale results accepted')
+    (folder/'trials.partial').unlink()
     reject(lines[:-1])
     reject(lines+[lines[1]])
     reject(lines[:1]+[lines[2],lines[1]]+lines[3:])

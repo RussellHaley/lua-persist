@@ -1,6 +1,6 @@
 """Validate all samples before rendering or publishing. No benchmark rerun is required."""
 from collections import defaultdict
-import csv, json, shutil, statistics, subprocess, sys, tempfile
+import csv, json, statistics, subprocess, sys
 from pathlib import Path
 from run import check, counts, digest, ENGINES, FIELDS, MODES, SIZES
 
@@ -18,6 +18,7 @@ for group,op in zip(GROUPS[2:],['create','edit','delete']):
 
 def validate(folder):
     meta=json.loads((folder/'environment.json').read_text())
+    check(not (folder/'trials.partial').exists(),'unfinished run, refusing stale results')
     path=folder/'trials.csv'
     check(meta['contract']==2 and digest(path)==meta['sha256'],'contract or data checksum mismatch')
     sizes,reps=MODES[meta['mode']]
@@ -48,6 +49,10 @@ def validate(folder):
     for (size,e,op),rows in stats.items():
         med={k:(max if k=='max_ns' else statistics.median)(r[k] for r in rows) for k in rows[0]}
         med['groups_per_second']=round(counts(size)[op]*1e9/med['total_ns'],2)
+        med['min_total_ns']=min(r['total_ns'] for r in rows)
+        med['max_total_ns']=max(r['total_ns'] for r in rows)
+        med['relative_to_encrypted']=round(med['p50_ns']/statistics.median(
+            r['p50_ns'] for r in stats[size,'aes',op]),4)
         result.setdefault(size,{}).setdefault(e,{})[op]=med
     return meta,result
 
@@ -81,14 +86,25 @@ def render(meta,results):
            'Only LP LZ4 + AES is encrypted. Repeated message bodies favor compression.')
     md=[origin,guide]
     typ=['#import "../../docs/style.typ": *','#show: template.with("Matched CRUD",version:"LPS3 / v2")',
-         '#set table(inset:3.5pt)','#show table: set text(size:9pt)']
+         '#set table(inset:3.5pt,stroke:(bottom:0.4pt + rgb("#c8d8d8")),fill:(_,y)=>if y==0 {rgb("#eaf5f2")})','#show table: set text(size:9pt)']
     for size,data in reversed(list(results.items())):
         title=f'{SIZES[size][1]:,} messages'
-        if size=='large':md+=['### '+title,*tables(data,True)]
+        if size=='large':md+=['### '+title,*(t.rstrip() for t in tables(data,True))]
         t=tables(data)
         typ+=['= '+title,'#note['+origin+']',guide,*t[:3],'#pagebreak()','= '+title+' · mutations and resources',*t[3:],
               'Peaks overlap RSS. Disk is the final logical data file after deletes. A dash marks an unavailable component. The bounded owner reserves 384 KiB. Host RSS includes runtime and library pages. Worst is the maximum over all trials.','#pagebreak()']
-    typ+=['= Reading these results',
+    typ+=['= Relative latency and throughput',
+          'Ratios divide the row’s median latency by encrypted native LuaPersist for the same operation. Below 1.00 means less time. Random throughput includes slow reads across the complete 4,000-get sequence.']
+    for size,data in reversed(list(results.items())):
+        def ratios(e):
+            row=data[e]
+            cols=['get','latest20','random100','many100']
+            return [f"{row[k]['relative_to_encrypted']:.2f}" for k in cols]+[f"{row['random']['groups_per_second']:,.0f}"]
+        typ.append(table(f'{SIZES[size][1]:,} messages',['Single','Last 20','100 gets','100 batch','Gets/s'],ratios,False))
+    typ+=['== Additional measurements',
+          'The summary JSON records minimum and maximum whole-phase times, component peaks and counts per second. Native bytes issued include metadata and journal activity. SQL and LMDB write measurements are unavailable on this host path. Absolute file size measures logical extent after deletion.',
+          'Run the independent SDK lifecycle workload to examine forced collection, observation, authorization, bounded compaction and cache purges. Those timings are outside the seven-engine contract.',
+          '#pagebreak()','= Reading these results',
           'The full run rotates all seven engines through seven positions at each size. Quick and scale are single-round checks. Fresh processes use private stores and disposable encryption keys. Each phase of the CRUD extension closes and reopens the store for verification outside the timed interval.',
           'Latest 20 measures descending retrieval. Write groups touch new test records. Updates change the read flag. Deletes remove the same IDs. A random-100 batch uses one read transaction. The 1,000-row batch uses four groups of 250.',
           'A one-sample bulk phase cannot estimate a tail. The raw CSV includes counts, per-process percentiles, elapsed times and measured native writes. The summary adds groups per second. Garbage collector pauses and cross-provider write amplification are unavailable in this contract. See benchmarks/specification.typ for detailed limitations.',
@@ -98,7 +114,7 @@ def render(meta,results):
 
 def compare(meta,stats):
     old,prev=validate(PUBLISHED)
-    for field in ('contract','mode','cpu','os','compiler','libraries','fixture','sources'):
+    for field in ('contract','mode','cpu','os','compiler','libraries','fixture','sources','python'):
         check(old[field]==meta[field],f'incompatible {field}')
     for size in stats:
         for e in ORDER:
@@ -110,9 +126,12 @@ def compare(meta,stats):
 
 def main(action,folder):
     meta,stats=validate(folder)
+    check(action in ('compare','render','check','publish'),action)
+    if action in ('publish','check'):
+        check(meta['mode']=='full' and not meta['dirty'],'only clean full runs are publishable')
     if action=='compare':
         return compare(meta,stats)
-    out=Path('build/reports')
+    out=Path('build/report-check' if action=='check' else 'build/reports')
     out.mkdir(parents=True,exist_ok=True)
     typ,md=render(meta,stats)
     src=out/'latest.typ'
@@ -121,7 +140,6 @@ def main(action,folder):
     summary=json.dumps(stats,sort_keys=True,indent=2)+'\n'
     (out/'summary.json').write_text(summary)
     if action in ('publish','check'):
-        check(meta['mode']=='full' and not meta['dirty'],'only clean full runs are publishable')
         readme=Path('README.md')
         before,after='<!-- benchmark:start -->','<!-- benchmark:end -->'
         head,body=readme.read_text().split(before)
@@ -133,6 +151,10 @@ def main(action,folder):
         if action=='check':
             for path,value in files.items():check(path.read_text()==value,f'stale {path}')
         else:
+            if (PUBLISHED/'environment.json').exists():
+                previous=json.loads((PUBLISHED/'environment.json').read_text())
+                for key in ('contract','fixture','sources','cpu','os','compiler','libraries','python'):
+                    check(meta[key]==previous[key],f'{key} changed, establish a new series')
             for path,sha in meta['sources'].items():check(digest(path)==sha,f'changed {path}')
             subprocess.run(['git','diff','--exit-code',meta['revision'],'--','native','persist','platform/host/env.sh','benchmarks/workloads'],check=True)
             PUBLISHED.mkdir(parents=True,exist_ok=True)
