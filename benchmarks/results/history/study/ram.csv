@@ -1,0 +1,6 @@
+allocation,bytes
+dirty_node,4120
+frame_context,12896
+gcm_context,616
+lz4_context,4128
+tree_owner,107192
