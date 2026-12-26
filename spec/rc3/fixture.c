@@ -32,7 +32,7 @@ static int install(lua_State *L){
     lua_pushcfunction(L,dispose); lua_setfield(L,-2,"__gc");
     lua_setmetatable(L,-2);
     luaL_ref(L,LUA_REGISTRYINDEX);
-    *lease=phone_records_acquire(p,true,true);
+    *lease=phone_records_acquire(p,true,true,NULL);
     if (!*lease) return luaL_error(L,"test vault unavailable");
     phone_records_push(L,*lease);
     return 1;
