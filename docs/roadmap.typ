@@ -13,7 +13,9 @@ The first release provides frozen-source, single-collection replacement with bou
 Start with invalidated slots, stack temporaries and cleanup on errors. Add revocation while idle and retirement of outstanding results, autosave buffers and observer snapshots. Measure a wiping allocator and a separate sensitive Lua state independently. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
 
 == 4. Security configuration
-Introduce Standard, Private, Sensitive and Secret policies after their underlying controls pass. Define per-collection authority, protected placement, effective cache reporting and tests for unsupported configurations. Keep platform authorization in the host service.
+The open API accepts Standard as an explicit selection of existing behavior. Private, Sensitive and Secret are reserved and rejected before provider open.
+
+Implement trusted owner cleanup on idle lock or revocation before admitting Private. Test an idle lock with no subsequent request and require blocked delivery followed by checked teardown. Then define projection and retention contracts, cache limits and effective capacity reporting for the trusted owner. Admit Sensitive and Secret only after their underlying controls and placement pass qualification. Keep platform authorization in the host service.
 
 == 5. Hardware and cache qualification
 Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on real boards. Evaluate an authenticated encrypted secondary cache in external memory. Require evidence for freshness, power loss and failure handling before deployment.
