@@ -6,3 +6,5 @@ test/data-words
 /scripts/__pycache__/
 
 /benchmarks/__pycache__/
+/benchmarks/results/history/**/__pycache__/
+/benchmarks/results/matched32-v1/__pycache__/

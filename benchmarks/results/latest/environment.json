@@ -1,13 +1,13 @@
 {
   "contract": 2,
   "mode": "full",
-  "revision": "17b58d577280f7af23ded3dd9da8fa1e8b49ce22",
+  "revision": "ae2474526ac10f956d251558c637e8b38375f6be",
   "dirty": false,
   "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
   "cpu": "Apple M4 Max",
   "python": "3.15.3",
   "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
-  "utc": "2026-12-26T18:54:31.275084+00:00",
+  "utc": "2026-12-26T19:03:54.331536+00:00",
   "libraries": {
     "lua": "5.5.1",
     "sqlite3": "3.55.0",
@@ -25,5 +25,5 @@
     "benchmarks/run.py": "605569d8ce5cd152db1247c7a0e43653c9f1aee5c38390ee76a666e5ae00bf9b"
   },
   "fixture": "f122937234905881a26e2bee09167edfce525240d9775fac5737a7adb61e4040",
-  "sha256": "d157ab34712464c4ad06a01b35a1a7094071e339e78f3369f45873e7278b67a0"
+  "sha256": "27e52f684960b412c1614ac1ddf28d2b28fa91f1a0daba0f2754fead69f583d1"
 }

@@ -27,3 +27,5 @@ Profile planning,memory-security-review,docs/memory-security-review.typ,Defer na
 Crypto library comparison,compare,benchmarks/results/history/crypto-study/compare.py,Keep library comparison isolated,No default change
 Matched 32-page comparison,final-pass,benchmarks/results/matched32-v1/report.typ,Preserve source and 98 trials,Eleven phases with own report
 Standalone CRUD,specification,benchmark-full,Versioned v2 baseline,Host default SQLite VFS
+SDK lifecycle,specification,benchmark-sdk,Keep lifecycle and forced collection separate,Standalone encrypted owner
+Million-row workload,specification,benchmark-scale,Verify capacity apart from provider rankings,Encrypted only
