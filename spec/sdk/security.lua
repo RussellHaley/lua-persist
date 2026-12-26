@@ -39,6 +39,7 @@ function guard:authorize(request)
         if self.hideProjection and request.id==2 then return false end
         return request.fields[1]=="visible" and #request.fields==1
     end
+    if request.operation=="write" and self.denyWrites then return false end
     return request.id~=2 or not self.hideSecond
 end
 
@@ -133,6 +134,64 @@ if arg[2]=="lab" then
     assert(not accepted and err.code=="DENIED")
     assert(owner:retire())
     guard.hideSecond=false
+    local ordered=configuration(lab.issue(1))
+    local entry=ordered.privateCollections.items
+    entry.schema={slot=1,indexes={"visible"},
+        fields={{"visible","bytes"},{"secret","bytes","optional"}}}
+    entry.order={"visible"}
+    entry.writes={insert={"visible"},update={"visible"},delete=true}
+    local indexPath=path..".ordered"
+    local standard={provider="tree",layout="binary",compression="lz4",encryption=ordered.encryption}
+    seed=persist.open(indexPath,standard)
+    rows=seed:collection("items",entry.schema)
+    rows:insert({id=1,visible="c",secret="keep"})
+    rows:insert({id=2,visible="a",secret="hidden"})
+    assert(seed:syncAndClose())
+    owner=persist.open(indexPath,ordered)
+    local function request(fn)
+        return owner:request("authorized",function(db) return fn(db:collection("items")) end)
+    end
+    local function reject(code,fn)
+        local allowed,reason=request(fn)
+        assert(not allowed and reason.code==code,tostring(reason and reason.code))
+    end
+    ok,result=request(function(c)
+        local first=c:ordered("visible",2)
+        assert(#first==2 and first[1].visible=="a" and first[2].visible=="c")
+        assert(first[1].id==nil and first[1].secret==nil)
+        local reverse=c:ordered("visible",1,true)
+        assert(#reverse==1 and reverse[1].visible=="c")
+        local _,revision=c:getWithRevision(1)
+        return revision
+    end)
+    assert(ok and math.type(result)=="integer")
+    local firstRevision=result
+    reject("BUDGET",function(c) return c:ordered("visible",129) end)
+    reject("DENIED",function(c) return c:ordered("secret",2) end)
+    guard.hideSecond=true
+    reject("DENIED",function(c) return c:ordered("visible",2) end)
+    guard.hideSecond=false
+    reject("DENIED",function(c) return c:insert({id=3,visible="b",secret="disallowed"}) end)
+    ok,result=request(function(c) return c:insert({id=3,visible="b"}) end)
+    assert(ok and result==true)
+    guard.denyWrites=true
+    reject("DENIED",function(c) return c:updateIf(1,{visible="discarded"},firstRevision) end)
+    guard.denyWrites=false
+    ok,result=request(function(c) return c:updateIf(1,{visible="d"},firstRevision) end)
+    assert(ok and result==true)
+    reject("CONFLICT",function(c) return c:updateIf(1,{visible="stale"},firstRevision) end)
+    ok,result=request(function(c) local _,revision=c:getWithRevision(3) return revision end)
+    assert(ok and math.type(result)=="integer")
+    local insertedRevision=result
+    ok,result=request(function(c) return c:deleteIf(3,insertedRevision) end)
+    assert(ok and result==true)
+    assert(owner:retire())
+    seed=persist.open(indexPath,standard)
+    rows=seed:collection("items",entry.schema)
+    assert(rows:get(1).visible=="d" and rows:get(1).secret=="keep" and not rows:get(3))
+    assert(seed:syncAndClose())
+    print("PASS encrypted Private ordered projection and conditional writes")
+
     local classic=configuration(lab.issue(1))
     classic.layout="classic"
     classic.privateCollections={structured={schema={},fields={"visible"}}}

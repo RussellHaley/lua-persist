@@ -28,17 +28,43 @@ local function cover(db)
         policy.mutation,policy.cursor,policy.seek=false,false,false
         policy.covering,policy.subscription,policy.maintenance,policy.cache=false,false,false,false
         policy.projection="allowlisted"
+        policy.ordered=false
+        for _,config in pairs(db.privateCollections) do
+            if config.order then policy.ordered=true end
+            if config.writes then policy.mutation=true end
+        end
     end
     return cap
+end
+local function scalar(value)
+    local kind=type(value)
+    return kind=="string" or kind=="boolean" or math.type(value)=="integer"
+end
+local function privateID(id)
+    assert(type(id)=="string" or math.type(id)=="integer","PERSIST.DENIED")
+    return id
+end
+local function snapshotWrite(input,approved,inserting)
+    assert(type(input)=="table" and not getmetatable(input),"PERSIST.DENIED")
+    local result={}
+    for name,value in pairs(input) do
+        if inserting and name=="id" then
+            result.id=privateID(value)
+        else
+            assert(approved[name] and scalar(value),"PERSIST.DENIED")
+            result[name]=value
+        end
+    end
+    if inserting then assert(result.id~=nil,"PERSIST.DENIED") end
+    return result
 end
 local function project(row,fields)
     if not row then return nil end
     local visible={}
     for _,name in ipairs(fields) do
         local value=row[name]
-        local kind=type(value)
         -- A selected field must not disclose a structured subtree.
-        assert(kind=="nil" or kind=="string" or kind=="number" or kind=="boolean","PERSIST.DENIED")
+        assert(value==nil or scalar(value),"PERSIST.DENIED")
         visible[name]=value
     end
     return visible
@@ -51,10 +77,10 @@ local function privateService(db,check)
         local c=db:collection(name,config.schema)
         db.policy.check(c,"collection")
         local function authorizeProjection(id)
-            assert(type(id)=="string" or math.type(id)=="integer","PERSIST.DENIED")
+            privateID(id)
             db.policy.check(c,"project","id",{table.unpack(config.fields)},nil,nil,nil,id)
         end
-        return {
+        local methods={
             get=function(_,id)
                 check()
                 authorizeProjection(id)
@@ -80,6 +106,57 @@ local function privateService(db,check)
                 return rows
             end,
         }
+        if config.order then
+            function methods:ordered(field,limit,reverse)
+                check()
+                assert(type(field)=="string" and config.order[field]
+                    and (field=="id" or c.indexes[field]),"PERSIST.DENIED")
+                assert(reverse==nil or type(reverse)=="boolean","PERSIST.DENIED")
+                assert(math.type(limit)=="integer" and limit>=1 and limit<=128,"PERSIST.BUDGET")
+                local query=reverse and c:orderByDescending(field) or c:orderBy(field)
+                query=query:requireIndex():requireBounded(limit):take(limit)
+                local plan=query:explain()
+                assert(plan.seek and plan.index==field and not plan.fallback,"PERSIST.PLAN")
+                query.privateOrdered=true
+                local rows={}
+                query:_visit(function(row)
+                    rows[#rows+1]=project(row,config.fields)
+                end)
+                return rows
+            end
+        end
+        local writes=config.writes
+        if writes and writes.insert then
+            function methods:insert(row)
+                check()
+                local copy=snapshotWrite(row,writes.insert,true)
+                db.policy.point(c,copy.id)
+                c:insert(copy)
+                return true
+            end
+        end
+        if writes and writes.update then
+            function methods:updateIf(id,patch,revision)
+                check()
+                privateID(id)
+                assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
+                local copy=snapshotWrite(patch,writes.update,false)
+                db.policy.point(c,id)
+                c:updateIf(id,copy,revision)
+                return true
+            end
+        end
+        if writes and writes.delete then
+            function methods:deleteIf(id,revision)
+                check()
+                privateID(id)
+                assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
+                db.policy.point(c,id)
+                c:deleteIf(id,revision)
+                return true
+            end
+        end
+        return methods
     end}
 end
 local function service(db,b)

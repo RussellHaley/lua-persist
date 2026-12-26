@@ -5,7 +5,7 @@
 
 Private is an opt-in policy owner for an encrypted native LPS3 store. The trusted caller supplies the native key reference, a policy guard that validates the live grant, and a per-collection allowlist. The ordinary store API keeps its current behavior when the profile is omitted or set to Standard. Sensitive and Secret remain reserved.
 
-The first Private interface supports point reads and bounded batches. It selects approved scalar fields from detached rows, omitting other fields. No state-changing method, generic query, callback projector, subscription or maintenance method is exposed through the Private request interface. The trusted owner can retire the connection independently of request traffic. Returned records are still Lua values in the recipient's state and follow the recipient's lifetime.
+The Private interface supports projected point reads, bounded batches and opt-in indexed ordering. A trusted collection may enable insert, conditional update and conditional delete independently. Generic queries, caller-defined projections, subscriptions, and maintenance remain unavailable through the request interface. The trusted owner can retire the connection independently of request traffic. Returned records are still Lua values in the recipient's state and follow the recipient's lifetime.
 
 == Selection and projection
 
@@ -34,11 +34,17 @@ end)
 
 Set the schema at the owner boundary. An application request supplies a known collection name and IDs. A point read can return the selected label, while the stored body stays inside the database operation. A batch provides IDs and found flags in input order. A revision read also provides the row revision. These metadata are visible to a granted point reader even when the field projection does not include them.
 
+== Bounded ordered reads and conditional writes
+
+The owner can add an `order` list to a collection's configuration. Each entry must also be in `fields` and have a declared simple index, or be the primary ID. Use `c:ordered("label", 20, true)` for up to 20 rows in descending order. The limit must be from 1 through 128. This operation reads one indexed snapshot, resolves ties by ID and authorizes both the point and the projected fields for each row. An unauthorized row fails the whole request. An ordered read never falls back to a scan. It returns neither pagination tokens nor query statistics.
+
+The owner can configure `writes = {insert={"label"}, update={"label"}, delete=true}`. Fields are explicit per operation and values must be scalar. Pass an ID with `c:insert(row)`. For an existing record get its revision using `c:getWithRevision(id)`, then call `c:updateIf(id, patch, revision)` or `c:deleteIf(id, revision)`. The guard checks the target ID, write intent, actual changed fields and affected indexes. An update keeps fields absent from the patch. A stale revision is a conflict. Each call performs a single transaction and returns only a success flag. Use one mutation per owner request. The usual commit-certainty result applies if authority changes or delivery fails after a write.
+
 == Trust boundary
 
 The host authenticates the user, supplies the profile and configuration, issues generation-scoped grants and restricts which modules may open providers directly. See `handset-retirement.typ` for the handset storage-worker integration and its verification boundary. The key service owns the opaque key reference. LuaPersist verifies the desired profile at open, enforces that owner's API and denies delivery after revocation. It does not configure CPU or DMA access permissions. Record and index bytes can still share a decrypted page in the authorized worker.
 
-Private mode is initially for an existing store with a known schema. Application writes and ordered query projections need a separate contract and tests before a handset profile can opt in. Verification must demonstrate that denied point reads and batches never deliver a row, an absent field does not reveal its value, and lock schedules retirement when the client is idle.
+Private mode uses a known owner-provided schema. The handset qualifies the bounded interfaces on a disposable encrypted profile before enrolling any production profile. Verification must demonstrate that denied point reads and batches never deliver a row, an absent field does not reveal its value, and lock schedules retirement when the client is idle.
 
 == Release boundary
 

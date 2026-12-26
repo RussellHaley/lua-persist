@@ -202,3 +202,7 @@ An encrypted frame write that leaves a cache slot vacant must clear the detached
 
 == Private point-read admission
 Require an encrypted native LPS3 owner with an opaque provider key reference, a trusted live-grant guard, and a frozen owner-supplied collection schema and field allowlist. A granted request may resolve only declared collections and permitted point or batch reads through the restricted interface. Filter out undisclosed fields, reject structured selected fields, and forbid unrestricted catalog, query, mutation, subscription and maintenance access. Treat point IDs, found flags and requested revisions as part of the granted read contract. Deny access after retirement or authority loss.
+
+
+== Private ordered reads and writes
+Enable ordered reads only on projected fields with an explicit owner allowlist and index. Bound each read to 128 candidates in one snapshot. Require point and field authorization for every candidate before fetching its row. Fail the whole terminal on any denial. Opt in individually to insert, revision-checked update or revision-checked delete. Snapshot and validate allowed scalar inputs before invoking the policy guard. Preserve existing fields outside an update patch. Retain commit certainty and verify denial, stale revisions, bounds, index order and reopen.
