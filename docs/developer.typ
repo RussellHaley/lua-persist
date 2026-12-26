@@ -745,7 +745,9 @@ overhead. The byte budget measures logical encoded data, including derived
 entries, and is not a Lua heap or physical I/O limit. Link validation must be a
 trusted bounded read-only function returning true. It receives the row, phase,
 candidate collection and remaining visit and byte budgets. Return true plus
-additional visits and bytes consumed when performing link reads. The validator
+additional visits and bytes consumed when performing link reads. Return nil,
+"budget" to defer a row to the next step when the remaining budget is too small.
+The validator
 must honor these limits before reading. It must verify the
 application's relevant links and tombstones or explicitly establish that none
 apply. This single-collection API cannot validate external stores atomically.
