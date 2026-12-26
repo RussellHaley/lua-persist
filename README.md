@@ -1,6 +1,6 @@
 # LuaPersist
 
-LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The 0.3 RC3 development branch includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
+LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The 0.3 RC4 release candidate includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
 
 [Developer guide](docs/developer.typ) · [Architecture](docs/architecture.typ) · [Roadmap](docs/roadmap.typ) · [Security review](docs/memory-security-review.typ) · [Experiments](benchmarks/experiments.csv)
 
@@ -22,7 +22,7 @@ assert(messages:get(1)==nil)
 db:close()
 ```
 
-For installation from a local checkout use `luarocks make lua-persist-0.3.0rc3-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices.
+For installation from a local checkout use `luarocks make lua-persist-0.3.0rc4-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices.
 
 ## Verify and measure
 
