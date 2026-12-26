@@ -90,8 +90,17 @@ function P.open(path,opts)
     local profile=opts.security
     assert(profile==nil or profile=="standard" or profile=="private" or profile=="sensitive" or profile=="secret",
         "PERSIST.SECURITY_PROFILE")
-    assert(profile~="sensitive" and profile~="secret","PERSIST.SECURITY_UNAVAILABLE")
-    local private=profile=="private" and privateCollections(opts) or nil
+    if profile=="secret" then return require("persist.secret").open(path,opts,atomic) end
+    local private=(profile=="private" or profile=="sensitive") and privateCollections(opts) or nil
+    local sensitiveGC
+    if profile=="sensitive" then
+        local loaded,native=pcall(require,"lp_native")
+        assert(loaded and type(native)=="table" and type(native.sensitiveGC)=="function",
+            "PERSIST.SECURITY_UNAVAILABLE")
+        sensitiveGC=native.sensitiveGC()
+        assert(sensitiveGC=="incremental" or sensitiveGC=="generational","PERSIST.SECURITY_UNAVAILABLE")
+        assert(opts.gc==nil or opts.gc==sensitiveGC,"PERSIST.SECURITY_PROFILE")
+    end
     if opts.legacySource~=nil then
         assert(opts.legacySource==true and opts.encryption and opts.largeVolume==nil and not opts.trimBytes
             and not opts.mergeLeaves and not opts.policy and not opts.journal,"PERSIST.MIGRATION")
@@ -153,6 +162,7 @@ function P.open(path,opts)
     assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
     db.legacySource=opts.legacySource
     db.privateCollections=private
+    db.sensitiveGC=sensitiveGC
     db.binary=opts.layout=="binary"
     db.slots={}
     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
@@ -400,7 +410,10 @@ function C:preflight(row)
     return result
 end
 function DB:capabilities()
-    return {version=1,securityProfile=self.privateCollections and "private" or "standard",limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+    return {version=1,securityProfile=self.sensitiveGC and "sensitive" or self.privateCollections and "private" or "standard",
+        gcMode=self.sensitiveGC,
+        securityWarning=self.sensitiveGC and "Bounded Lua allocation and wiping increase memory and execution costs" or nil,
+        limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
         compound=self.seek,layout=self.format,
         syncAndClose=(self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose~=nil,
         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},

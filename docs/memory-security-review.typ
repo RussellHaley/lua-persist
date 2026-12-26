@@ -1,7 +1,7 @@
 #import "style.typ": *
 #show: template.with("Memory security review", version:"LPS3 / RC3")
 = What the SDK protects today
-#note[*Decision proposed.* Keep native buffer clearing for every encrypted owner. Tie cleanup to loss of authority. Prototype a separate Lua state for sensitive work. Keep long-lived secrets behind provider operations. The SDK admits Standard explicitly and supports a restricted Private read interface. See `private-mode.typ` for the implemented profile and remaining host controls.]
+#note[*Decision proposed.* Keep native buffer clearing for every encrypted owner. Tie cleanup to loss of authority. Prototype a separate Lua state for sensitive work. Keep long-lived secrets behind provider operations. The SDK admits Standard and restricted Private operations. A trusted host can opt into the Sensitive session or the Secret provider interface. See `private-mode.typ`, `sensitive-mode.typ` and `secret-mode.typ` for their contracts and evidence.]
 
 == Evidence from an encrypted owner
 A host test followed a synthetic 16-byte marker in one private 384 KiB pool. The Lua caller kept the first result throughout. The policy denied a later request before the provider could check the revoked key.
@@ -51,7 +51,7 @@ The handset controls authentication, lock, view retirement and delivery. LuaPers
 = Dedicated Lua state
 Use #link("https://www.lua.org/manual/5.5/manual.html#lua_newstate")[lua_newstate] with its own allocator. A #link("https://www.lua.org/manual/5.5/manual.html#lua_newthread")[coroutine] shares the original state. A second state separates object graphs and makes collective teardown possible. Hardware or OS enforcement must separately restrict memory access.
 
-The host feasibility probe and its measured allocator cost are in `secure-state-prototype.typ`. Sensitive remains unavailable while its execution and placement controls are being qualified.
+The host feasibility probe and its measured allocator cost are in `secure-state-prototype.typ`. The opt-in Sensitive runtime passes the isolated host checks. Handset integration and physical placement still require qualification.
 
 == Allocation and execution contract
 + Create one state on demand for a sensitive session. Run trusted modules only. Allowlist native bindings. Exclude unrestricted module loading, debugging, file access and diagnostic dumps. Audit direct C allocations separately.

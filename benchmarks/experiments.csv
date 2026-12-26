@@ -33,3 +33,4 @@ Random-100 cache study,random100,benchmarks/random100.py,Retain original evictio
 Trusted idle cleanup,idle-cleanup-benchmark,benchmarks/retire.py,Keep the trusted owner retirement path,Encrypted 32-page host only
 Encrypted cache residue,native-cache-cleanup,benchmark-sdk,Clear detached encrypted frame slots,Host latency and synthetic slot checks
 Bounded Lua state,secure-state-prototype,scripts/secure-state.sh,Keep experimental after measuring allocator overhead,Host allocator workload separate from database
+Encrypted Sensitive GC,sensitive-mode,scripts/sensitive.py,Keep incremental and generational selectable,Host research with collector instrumentation

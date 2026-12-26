@@ -7,6 +7,7 @@ check:
 	luarocks lint lua-persist-0.3.0rc2-1.rockspec
 	luarocks lint lua-persist-0.3.0rc3-1.rockspec
 	luarocks lint lua-persist-0.3.0rc4-1.rockspec
+	luarocks lint lua-persist-scm-1.rockspec
 
 test: check
 	sh scripts/test.sh
@@ -201,7 +202,12 @@ regression: host check
 	bash platform/host/check.sh regression
 recovery: host
 	bash platform/host/check.sh recovery
-verify: regression recovery docs report-check
+
+.PHONY: sensitive-check
+sensitive-check: host
+	bash -ec 'source platform/host/env.sh; python3 scripts/sensitive-runtime.py check'
+
+verify: regression recovery sensitive-check docs report-check
 qualify:
 	bash platform/nuttx/qualify.sh
 benchmark: benchmark-full
