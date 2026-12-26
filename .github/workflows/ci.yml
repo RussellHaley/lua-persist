@@ -1,0 +1,45 @@
+name: LuaPersist CI
+
+'on':
+  push:
+    branches: [master, develop]
+  pull_request:
+    branches: [master, develop]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    name: macOS host verification
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install host dependencies
+        shell: bash
+        run: |
+          brew install lua luarocks openssl@3 pkgconf sqlite typst zstd
+          lua_prefix="$(brew --prefix lua)"
+          ssl_prefix="$(brew --prefix openssl@3)"
+          zstd_prefix="$(brew --prefix zstd)"
+          printf '%s\n' "$lua_prefix/bin" >> "$GITHUB_PATH"
+          printf 'PKG_CONFIG_PATH=%s/lib/pkgconfig:%s/lib/pkgconfig:%s/lib/pkgconfig%s\n' \
+            "$lua_prefix" "$ssl_prefix" "$zstd_prefix" "${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+
+      - name: Verify SDK, recovery, and reports
+        run: make verify
+
+      - name: Smoke test the seven-backend harness
+        run: make benchmark-quick
