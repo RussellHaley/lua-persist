@@ -177,3 +177,14 @@ Validate signed lengths before reading caller buffers. Accept the maximum key an
 - Restrict eviction preference to `LP_INTERNAL_RAM32`. Preserve the general policy, format, transaction limits and pool size. Accept unused slots immediately. Bound preference scans and verify progress with 16 and 32 resident pages even if all contain recently accessed branches.
 - Verify random, fixed-stride, sequential, skewed and changing working sets. Compare the current 32-page build with the previous 32-page policy and a 256-page encrypted reference. Include phase times, memory, page loads, updates and reopen checks.
 - Recheck explicit purge, policy denial, issuer revocation, slot invalidation, retained results and release. Separate observations about the instrumented pool from any claim about board isolation or the rest of process memory.
+
+= Offline maintenance acceptance
+Require a frozen, exclusive source and an isolated candidate with distinct
+host-attested identities. Preserve the authoritative source on failure.
+Checkpoint copy and audit progress durably, bound logical visits and bytes,
+and reject oversized rows and unsupported modes. Verify primary identity,
+independent index keys and values, counts and application links. Reopen and
+repeat validation before returning a verified candidate. Test interrupted
+acknowledgements, corrupt entries, stale identities and insufficient capacity.
+Require protected scratch and host-enforced space reservation. Keep activation
+and retirement host-owned. Defer online repair and incremental replay.

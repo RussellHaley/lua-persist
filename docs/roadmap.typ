@@ -7,7 +7,7 @@
 Measure random p95 alongside median reads, cache misses and elapsed time for the whole sequence. Separate index traversal, decryption, decompression, Lua materialization and result validation. Compare latest-20 windows, projections, indexed lookups and bulk reads at several sizes. Report retained memory and collection costs. Keep provider semantics and authorization checks intact.
 
 == 2. Index management
-Inventory existing schema and offline rebuild behavior before extending it. Cover creation, removal, full rebuild, incremental refresh and integrity verification. Test interrupted builds, concurrent writes, stale cursors and bounded resumption. Require an independently validated replacement before publication. Preserve an authoritative recovery path. Measure scratch space, write amplification and observer behavior during online maintenance.
+The first release provides frozen-source, single-collection replacement with bounded checkpoints and independent verification. See the offline maintenance report and developer contract. The host owns authority, activation and retirement.
 
 == 3. Memory hardening
 Start with invalidated slots, stack temporaries and cleanup on errors. Add revocation while idle and retirement of outstanding results, autosave buffers and observer snapshots. Measure a wiping allocator and a separate sensitive Lua state independently. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
@@ -17,6 +17,9 @@ Introduce Standard, Private, Sensitive and Secret policies after their underlyin
 
 == 5. Hardware and cache qualification
 Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on real boards. Evaluate an authenticated encrypted secondary cache in external memory. Require evidence for freshness, power loss and failure handling before deployment.
+== Low priority · deferred online index management
+Online creation, removal and repair remain deferred. Incremental catch-up requires a stable snapshot, atomic transaction deltas including deletes and old keys, bounded replay and a verified watermark. Online repair also needs a transactional catalog epoch, reader retirement and stale cursor handling. Do not enable these capabilities without the protocol and failure tests in the Astra review.
+
 #pagebreak()
 = Portability and release checks
 == Independent repository and build
