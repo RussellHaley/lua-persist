@@ -1,0 +1,703 @@
+#import "style.typ": *
+#show: template.with("Developer guide", version: "0.3 RC3")
+= First live query
+
+Run this example from the repository root using Lua 5.4 or 5.5. It uses only the portable modules. The view watches the two most recent unread rows. A closure remembers the number of refreshes between dispatches.
+
+```lua
+local persist = require("persist")
+local db = persist.open()
+local messages = db:collection("messages", {
+    indexes = {"read", "stamp"}
+})
+local inbox = messages:where("read", false)
+    :orderByDescending("stamp"):take(2)
+
+local refreshes = 0
+local sub = inbox:subscribe(function(event)
+    refreshes = refreshes + 1
+    print(event.revision, #event.added, #event.removed)
+end)
+
+db:transaction(function(tx)
+    for i = 1, 3 do
+        tx.messages:insert({id=i, stamp=i, read=false})
+    end
+end)
+assert(refreshes == 0)
+db:dispatch(8)
+assert(refreshes == 1 and inbox:first().id == 3)
+
+messages:update(3, {read=true})
+db:dispatch(8)
+assert(inbox:first().id == 2)
+sub:close()
+db:close()
+```
+
+The first delivery reports two additions. The second reports one addition and one removal. All three messages remain in storage.
+
+== Choose the environment
+- `persist.open()` creates a fresh in-memory database.
+- `persist.open("demo")` writes portable snapshot files `demo.0` and `demo.1`. Use a new writable base name.
+- `persist.open("demo.mdb", {provider="lmdb"})` loads the optional host binding. Set `LUA_CPATH='./build/?.so;;'` after building it.
+- Pass `{provider=myProvider}` to use a module implementing the architecture contract. Keep a single owner for each path.
+#pagebreak()
+= Records and queries
+
+== Edit a record
+```lua
+local person = people:edit(42)
+person.address.city = "Parksville"
+if persist.isDirty(person) then
+    persist.save(person)
+end
+```
+
+Register a collection before accessing it through `tx`. Use `insert(row)`, `update(id, patch)` and `delete(id)` for writes. An update replaces supplied top-level fields. Use a draft to remove a field by assigning nil. A draft is valid outside transactions. Its metatable keeps field names available to the application, so save, revert and dirty checks are module functions. `get(id)` returns detached data or nil. `persist.revert(draft)` restores the last saved baseline.
+
+Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. Register the same indexes on every reopen. Rebuilding indexes requires an explicit migration. Records cannot contain shared child references, cycles, metatables, floating-point numbers or functions.
+
+== Compose a query
+#table(columns:(1.25fr,2fr),
+  [*Method*],[*Behaviour*],
+  [`where(field, value)`],[Exact equality. A matching index can restrict the key range. Multiple filters combine with AND.],
+  [`where(fn)`, `filter(fn)`],[Run a pure predicate on detached candidate rows. It cannot yield or re-enter the reader.],
+  [`orderBy(field)`, `orderByDescending(field)`],[Require a declared index or `id`. Ties use the primary ID. Ordering takes priority over equality for index selection.],
+  [`select(field)`, `map(fn)`],[Project a non-nil value. The row ID remains the internal identity for diffs.],
+  [`take(n)`, `requireIndex()`],[Stop after n matches. Require an explicit index plan. An ordered traversal may still scan many candidates.],
+  [`explain()`],[Return the chosen index, direction, scan flag and limit without executing.],
+  [`each(fn)`, `toTable()`],[Visit values and IDs until the callback returns false, or explicitly collect values into an array.],
+  [`first()`, `any()`, `count()`],[Execute a fresh query. First returns nil on an empty result.],
+)
+Query clauses describe a single plan. Execution filters, orders through its selected cursor, projects and limits. Repeated projections or orderings replace the prior choice. Repeated limits keep the smaller value.
+#pagebreak()
+= Observers, streams and reactions
+
+```lua
+local badge = db:collection("badge")
+badge:insert({id=1, unread=0})
+
+local stream = messages:stream(function(receive)
+    while true do
+        local event = receive()
+        print("records", event.new)
+    end
+end, {mode="count", initial=true})
+
+local rule = db:reaction("refresh-badge", {
+    watch=messages, writes={"badge"},
+    run=function(event, tx)
+        local n = tx.messages:where("read", false):count()
+        tx.badge:update(1, {unread=n})
+    end
+})
+```
+Register the rule before the writes it should observe. It processes future changes. It rereads current data because the source may already have advanced. Each job receives `chain`, `revision`, `depth` and `items` containing IDs and insert, update or delete operations. Rules run in declaration order for one commit. Each rule has a separate transaction. Volatile rules support `rule:disable()`.
+
+== Choose a notification mode
+- `diff` is the default. Events report added, removed, updated and moved rows by ID and position. Limit the observed query to fit the configured window.
+- `count` compares cardinality. A replacement can leave the count unchanged.
+- `invalidate` sends a dirty hint for changes to the observed collection. It stores no result window.
+
+`initial=true` schedules an initial delivery. A stream starts immediately and should reach `receive()` promptly. Call `pause()`, `resume()` or `close()` on the returned subscription. Use the same controls on callback subscriptions.
+
+== Pump work
+```lua
+local used = db:dispatch(8)
+for _, diagnostic in ipairs(db.errors) do
+    print(diagnostic.code, diagnostic.revision)
+end
+```
+Call dispatch periodically. Drain to zero before shutdown, then close subscriptions and the database. Closing drops undelivered view refreshes. Pending volatile jobs prevent close. Keep network operations and other irreversible effects out of rule transactions.
+#pagebreak()
+= Build and recovery
+
+== Run from the repository root
+#table(columns:(1fr,2.5fr),
+  [*Target*],[*Prerequisites and result*],
+  [`make test`],[Lua, luac, LuaRocks and a POSIX shell. Syntax checks, rockspec lint, memory and file suites.],
+  [`make lmdb`],[Git, C compiler, Lua headers and pkg-config or `LUA_INCLUDE`. Fetch pinned LMDB 0.9.33 into the ignored build directory and run the host suite.],
+  [`make nuttx`],[Python with pexpect and a built NuttX simulator with Lua and a working-directory mount at `/data`. Override `PYTHON` and `NUTTX_SIM` for other layouts.],
+  [`make sanitize`],[Clang sanitizer support and the phone project’s Lua 5.4 sources. Set `LUA_SRC` for a separate checkout.],
+  [`make docs`, `make verify`],[Render five documents. Verify runs the checks. Benchmarks have separate targets.],
+)
+
+== Configure limits
+Pass a `notifications` table as part of the second argument to `persist.open`. Defaults are `maxDepth=8`, `maxJobs=64`, `maxWrites=256`, `maxPending=128`, `maxWindow=128`, `maxObservers=64`, `maxChanges=256` and `maxErrors=16`. The first three govern the whole causal chain. Window size applies to each diff subscription. Errors retain the most recent diagnostics.
+
+== Handle failures
+Wrap application boundaries with `pcall`. On `PERSIST.CONFLICT`, reload and merge edits. On `PERSIST.QUEUE_FULL`, drain work before resubmitting a rejected transaction. Inspect `db.errors` for callback and reaction failures. A suspended rule requires deliberate reconciliation. On uncertain I/O errors, reopen and verify state before retrying. Preserve both files if recovery reports corruption.
+
+== Moving from 0.1
+The 0.2 rockspec installs the portable core. The optional C binding builds separately. The bridge supports `open_or_new`, `open_or_new_db`, key/value access, bulk changes and `as_tracker` with `commit` reserved. It uses the new data format. Export legacy data separately into a fresh destination and compare keys and values. Never point it at the only copy of a legacy store. The original 0.1 code is retained for reference and excluded from the new package.
+#pagebreak()
+= Enable durable reactions
+
+Build the native modules and set `LUA_CPATH='./build/?.so;;'`. Use a new path. Open with the same options on every boot. The following example creates a job, closes before dispatch, then recovers and acknowledges it.
+
+```lua
+local persist = require("persist")
+local function setup()
+    local db = persist.open("demo.tree", {
+        provider="tree", journal=true
+    })
+    local src = db:collection("incoming")
+    db:collection("receipts")
+    db:reaction("receipt", {
+        watch=src, writes={"receipts"}, version=1,
+        run=function(event, tx)
+            tx.receipts:insert({id=event.revision})
+        end
+    })
+    return db, src
+end
+
+local db, src = setup()
+src:insert({id=1})
+db:close()
+db = setup()
+assert(db:resumeReactions() == 1)
+assert(db:dispatch(1) == 1)
+assert(db:collection("receipts"):get(1))
+db:close()
+```
+
+Journal mode requires persistent storage. The first successful mutation freezes the ordered rules. Re-register the entire manifest every time the store reopens. When `db.blocked` is true at startup, confirm authorization and call `resumeReactions()` before dispatch or writes. A caller must keep the same integer version for identical semantics and increase it when semantics change. A changed manifest requires migration.
+
+== Failures
+Inspect `db.errors` after dispatch. On a blocked reaction failure, keep the files, diagnose the failure, then reopen and explicitly resume. Never automatically repeat an external action. On `PERSIST.OUTCOME_UNKNOWN` close the handle and verify the committed generation before retrying. In volatile mode drain pending jobs before close. In durable mode close may leave jobs pending.
+#pagebreak()
+= Native build and measurement
+
+The default phone source path is `$HOME/feature-phone/software`. Override `PHONE_ROOT` and `PYTHON` as needed. Use the same pinned NuttX and apps trees as the phone checkout. The simulator harness stages copies under `build/native-sim` using the existing phone toolchain, Lua tarball, SQLite sources and test VFS.
+
+#table(columns:(1fr,2.2fr),
+  [*Command*],[*What runs*],
+  [`make native`],[Build the macOS module and run the host suites for tree, mapped and SQLite.],
+  [`make native-sim`],[Build the private NuttX image with the lp command. Run contracts, model checks and cross-boot journal cases.],
+  [`make tree-check`],[Run the instrumented Lua runner with native adapter and tree under sanitizers. Stop the process at commit boundaries and test a torn root. SQLite amalgamation and VFS objects are outside sanitizer instrumentation.],
+  [`make benchmark`],[Run the base workload three times per runtime and provider. Save `build/bench-base.csv`.],
+  [`make benchmark-large`],[Run three expanded host trials per provider. Save `build/bench-large.csv`.],
+)
+
+Use the `tree` option for explicit file reads, `mapped` for the macOS read-only experiment or `sqlite` for the prepared SQL provider. All use the same core API. The native test SQLite VFS expects one open database per process. Use synthetic data, individual paths and a single writer. No shared environment registry enforces ownership.
+
+== Reproducing a report
+Run the two benchmark targets sequentially with minimal competing work. The report generator `python3 scripts/results.py` reads the complete CSVs and refreshes the Typst tables. Run `make docs` to render them. The included tables record the reference runs. Treat changes in compiler options, simulator timing or storage configuration as new experiments.
+
+== Comparing SQL and LuaPersist
+Run `make five` on the Mac with Lua development headers, pkg-config, a C compiler and the phone checkout. The harness builds two direct SQL clients and uses three LuaPersist adapters. Run this target separately from builds or tests that could compete for I/O. Results, the memory counters and the same-store control are described in `five.typ`. The published tables can be rendered with `make docs` without rerunning the benchmarks.
+
+#pagebreak()
+= Using compact collections
+```lua
+local persist = require("persist")
+local db = persist.open("scratch.db", {
+    provider="tree", layout="binary"
+})
+local messages = db:collection("messages", {
+    slot=2, version=1, indexes={"stamp"},
+    fields={{"stamp","integer"}, {"body","bytes"},
+            {"read","boolean","optional"}}
+})
+messages:insert({id=1, stamp=42, body="hello", read=false})
+assert(messages:where("stamp",42):first().read == false)
+db:close()
+```
+Use a fresh path for this example. Reuse the exact schema on every open. The ID is implicit. Use signed 32-bit integers, byte strings and booleans. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+
+Binary layout defaults to `codec="compact"`. Select `"legacy"`, `"cbor"` or `"msgpack"` for generic maps under binary keys. These choices persist per collection. Leave layout unset for classic databases. Keep the process locale fixed to C for stable sorting.
+
+== Copy and cutover
+Quiesce writers, resume and drain reactions, and explicitly register every collection on both handles. Give the fresh target no journal, rules or observers. Then call the copier with the complete collection list and a batch size.
+```lua
+local copy = require("persist.migrate")
+local counts = copy(source, target, {"contacts", "messages"}, 20)
+```
+Only listed data moves. IDs survive and indexes rebuild. Revisions restart. Discard old edit handles. Verify counts, relationships and indexes after closing and reopening the target. Switch application ownership only after those checks. On failure discard the partial target and keep the source. Two SQLite handles may exceed the shared 256 KiB limit. The test stages through a separate native tree, closing each SQLite handle before opening the next. Budget space and protect scratch data accordingly.
+
+#pagebreak()
+= Native storage laboratory
+Run `make verify`, `make lua32` and `make study` in the standalone project. The last command checks out pinned dependencies into the ignored build directory, builds a private simulator, runs fault tests, compiles Cortex-M33 objects, collects CSV trials and regenerates the storage report. Use the existing phone checkout and its Python environment with pexpect. Host prerequisites include Homebrew OpenSSL 3 and Zstandard, Lua with pkg-config, the Arm bare-metal GCC toolchain, Typst and the existing simulator tools. See `scripts/study-deps.sh` for exact revisions.
+
+For the host laboratory, put `build/study/?.so` first in Lua's C module path before loading the native provider. The regular module rejects requests for transforms. The private simulator supports packing, prefix coding and LZ4 with optional Mbed TLS. Zstandard is host-only.
+```lua
+local options = {
+    provider="tree", layout="binary", compression="lz4"
+}
+-- Disposable host test key, unique to this synthetic database.
+options.encryption = {keyFile=privateTestKeyPath}
+local db = require("persist").open(freshTestPath, options)
+```
+Use a private directory and an owner-only regular file containing exactly 32 random bytes. The macOS simulator accepts only `/data/test.key` on its temporary host mount. Never use production keys. To isolate authenticated encryption from compression, omit the compression option. To measure packing alone, use `compression="pack"` without encryption. Keep the same transforms for every open. A new format or key needs a fresh store. Treat an open error as a failure. Do not retry with weaker settings.
+
+== Reading measurements
+The CSVs in `build/study` have one timing row per operation and trial. Storage counters and memory peaks repeat across operation rows. Select one row per trial for these fields. The binary workload changes only message bodies. The screen CSV measures page codecs outside the database. The Arm and RAM CSVs contain compiler results. Rebuild all documents with `make docs` from the included Typst tables.
+
+#pagebreak()
+= Reading a bounded inbox
+```lua
+local recent = messages:orderByDescending("stamp"):take(20)
+local full = recent:toTable()
+local peers = recent:select("peer"):toTable()
+```
+The example assumes an indexed stamp and a required peer field. A compact tree collection with a secondary ordering, no filters and a limit through 128 can execute either result in one native call. A projection on a missing optional field still raises `PERSIST.NIL_RESULT`. Use a function when fallback values are needed. Keep callbacks outside the storage transaction for UI work.
+
+== Repeat the seven-path study
+Use the prerequisites of the storage laboratory and run `make seven`. The target runs sanitizer and simulator tests, cross-compiles the STM32 lab adapter, reconstructs earlier source revisions in temporary directories, runs all four phases and collects a separate write trace. The reconstruction uses the version patches bundled in `spec/seven/versions` against this source snapshot. Preserve the snapshot when changing the implementation. The command updates the CSVs, measured tables and report. Narrative figures describe the delivered run.
+
+To retest compatibility, run `python3 scripts/seven-replay.py compat` after the study modules have been built. It creates throwaway stores using the original engine, writes with the new engine and checks the original reader again. The CSV for each phase contains ten operation rows per trial. Repeated memory and file fields apply once per run. Use the measured tables for latency comparisons.
+
+== Hardware test build
+`bash scripts/seven-arm.sh` uses the objects produced by `bash scripts/m33.sh`. The result is a relocatable lab link. Supply `lp_board_rng`, `lp_board_test_key`, the HAL tick, runtime and required HAL support before running on a reserved test target. The key name is a test identifier. Never put production keys into this API. The board must provide exclusive ownership of the peripheral, healthy entropy and a working millisecond timebase. The output lists unresolved symbols in `build/seven/arm/externals.txt`.
+
+#pagebreak()
+= Indexed equality and covering fields
+For a compact native tree, a single equality filter on a secondary index followed by `first()` automatically uses one native call inside the read transaction. A scalar selection also works. Query construction stays in Lua. Existing indexed collections require no schema change to use fusion.
+```lua
+local contacts = db:collection("contacts", {
+    slot=1, indexes={"phone"},
+    fields={{"phone","bytes"}, {"name","bytes"},
+            {"blocked","boolean"}, {"notes","bytes","optional"}},
+    cover={phone={"name","blocked"}}
+})
+local byNumber = contacts:where("phone", normalized):requireIndex()
+local display = byNumber:select("name")
+local plan = display:explain()
+local name = display:first()
+local original = byNumber:first()
+```
+The example assumes a binary layout and normalized phone strings. Define the index first. The cover list names additional fields. The indexed field and ID are implicit. Use a compact schema and list only declared fields. Omitting `cover` retains the original reference-only index. Partial coverage can satisfy a selected name or flag. Reading a complete record requires a primary lookup unless all fields are covered. A missing optional scalar still raises `PERSIST.NIL_RESULT`. A missing row returns nil. Boolean false remains a valid result.
+
+`explain().fusedFirst` indicates whether calling first can take the fused path in the current context. `covering` indicates that index data suffices for this plan. Active writes, custom functions and compound filters retain general evaluation. The API creates no reusable statement handles. Updating the coverage declaration requires verified copy to a new store. Readers without the matching declaration reject the schema.
+
+== Saving and benchmarking
+Insert, update and delete commit automatically outside an explicit transaction. A draft from `edit()` stays private until `persist.save(draft)`. A row returned by a query is detached. Mutating it does not persist anything.
+
+Use `make lookup` to run the checks, rebuild the previous implementation in an isolated directory and compare all eight cases. See `build/lookup/results.csv`. Select one operation per trial for repeated memory fields. The reported timings describe the delivered run.
+
+#pagebreak()
+= Memory-aware Lua usage
+A query may be shared safely between consumers. Derive child queries without mutating the parent. Hold each subscription handle and close it when its view is no longer needed.
+```lua
+local recent = messages:orderByDescending("stamp"):take(20)
+local inbox = recent:subscribe(refreshInbox)
+local preview = recent:subscribe(refreshPreview)
+-- When both views are dismissed
+inbox:close()
+preview:close()
+```
+During dispatch, unfiltered diff subscriptions on the same query object can share the new snapshot when no projection function is present. A separately constructed equivalent query has a separate identity. An invalidation subscription avoids retaining a row window when the view only needs to know that something changed.
+
+== Collector selection
+The dedicated NuttX Lua 5.4 test task selects generational defaults. In a shared VM the runtime owner controls GC. No database open or close changes it. Test alternate settings in a fresh private Lua 5.4 VM. Choose one policy at startup and measure the complete application. The following calls show the generational configuration and the separate incremental lean experiment.
+```lua
+collectgarbage("generational")
+-- In a separate test VM for the incremental experiment
+-- collectgarbage("incremental", 120, 300, 13)
+```
+== Rebuilding the profile
+Run `make memory` with the toolchain from the native study. The build copies Lua into an ignored directory before adding timing hooks. Scripts reconstruct the five historical code stages from the delivered version patches. CSVs 0 through 5 under `build/memory` are successive library stages. File 6 holds collector settings. Files solo2 through solo6 are isolated controls. Stage 1 is its own control.
+
+Read the `all` row once per process. Other rows cover individual phases. Divide phase growth by sample count for bytes per operation. RSS and retained fields repeat across the process. Pause durations and CPU times use nanoseconds. The 8d case uses distinct query objects. Use `make verify`, `make lua32` and `make seven-check` for regression, simulator and sanitizer runs.
+
+#pagebreak()
+= Bulk writes and file sizing
+```lua
+local p = require("persist")
+local db = p.open("activity.db", {
+    provider="tree", layout="binary", compression="lz4",
+    maxBytes=2*1024*1024, trimBytes=16*1024,
+    journal=true, compactJournal=true
+})
+local events = db:collection("events", {
+    slot=1, indexes={"stamp"},
+    fields={{"stamp","integer"},{"text","bytes"}}
+})
+-- Register every durable rule before resuming or writing.
+if db.blocked then db:resumeReactions() end
+if not events:any() then
+    events:insertMany(25, function(i, row)
+        row.id, row.stamp, row.text = i, i, "Event "..i
+    end)
+end
+local s = db:space()
+print(s.fileBytes, s.reusableBytes, s.tailBytes)
+db:close()
+```
+The callback receives a cleared, borrowed table. Fill it synchronously and discard the reference. The count is an integer from zero through the transaction change limit (default 256). Success returns the count. Duplicate keys, invalid fields, exceptions and yields roll back the batch. An enclosing writer also aborts if it catches a batch error. Split imports at explicit commit boundaries when required by queue, dirty page or space budgets.
+
+Compact journal writing requires durable journaling. A new reader accepts mixed old and new descriptors. Drain all compact jobs and chains before downgrading. Record editing and legacy helpers load on first use. The benchmark compiler strips trusted modules for a matching Lua version, number widths, endianness and instruction format. Keep source as the default for development. Rebuild for a different target ABI.
+
+#pagebreak()
+= Native capacity policy
+Use `maxBytes` and `trimBytes` with tree or mapped providers. Reapply them on each open. For unencrypted files choose five through 32,768 units, each 4 KiB for classic or 256 bytes for compressed. Encrypted LPS3 files use 512-byte units and allow 40 KiB through 3 GiB. Allow additional space for the writer, indexes, journals and two recovery generations. A cap below the existing length fails open with `PERSIST.SPACE_LIMIT`. Raise the cap by closing and reopening with a larger valid limit. The default uses the full address range.
+
+An omitted or zero trim threshold disables automatic truncation. A positive integer through the cap specifies the minimum free suffix in bytes. Start with a threshold large enough to avoid repeated truncate and regrow cycles. Trimming runs after a successful dirty commit. It may add a filesystem sync. A maintenance failure increments `trimErrors` and leaves the committed transaction successful. A full classic writer can raise `PERSIST.WRITE`. A framed writer can raise `PERSIST.COMMIT` during publication. Keep the existing recovery procedure for `PERSIST.OUTCOME_UNKNOWN`.
+
+== Reading the metrics
+Call `db:space()` between transactions. Byte counts measure logical file extent and allocated units. Filesystem blocks and erase units may differ.
+#table(columns:(auto,1fr),
+[Field],[Meaning],
+[`fileBytes`, `limitBytes`],[Current length and configured ceiling.],
+[`unitBytes`],[Physical allocation unit.],
+[`liveBytes`],[Data reachable from the newest root, including shared pages.],
+[`previousBytes`],[Data retained only for recovery.],
+[`reusableBytes`],[Free full data units within the file.],
+[`tailBytes`],[Free suffix eligible for return, already included in free space for aligned files.],
+[`trims`, `trimErrors`],[Successful and failed maintenance operations since open.])
+The descriptor slots are separate. A new classic file initially contains one slot. The second is created during first publication. Other providers reject the sizing options. Run `make seven-check` for the fault, recovery and descriptor tests and `make footprint` for the independent controls and stripped simulator run.
+
+#pagebreak()
+= Leaf merging and idle maintenance
+Both policies are optional and available for native tree and mapped stores. Existing files need no migration. The owner decides when the database is idle. The SDK does not create a background thread.
+```lua
+local db = require("persist").open("inbox.db", {
+    provider="tree", mergeLeaves=true, trimBytes=16384
+})
+-- Invoke once per idle opportunity after a purge.
+local function maintain()
+    local done = db:compactStep(4)
+    return done, db:space()
+end
+```
+Set `mergeLeaves=true` to check a sparse leaf after deletion. The default is false. The `merges` field of `db:space()` counts committed joins from both policies since open. Live bytes show the allocation still reachable from the current root. A reduction can precede a drop in file length.
+
+Call `compactStep` between transactions outside dispatch. The optional integer budget defaults to 4 and ranges from 1 to 32 leaf visits. A false result requests another idle opportunity. A true result completes the pass. Later calls on the same unchanged handle do no work. Stop scheduling at completion or on error. A new foreground commit invalidates progress. A busy system can therefore defer completion. Never spin waiting for a quiet database.
+
+Explicit compaction trims eligible suffixes down to a byte when automatic trimming is disabled. A positive configured trim threshold still applies. Maintenance may perform a durable write and sync. Keep spare headroom for both recovery generations and new pages. Merging and relocation can raise transient space usage.
+
+Invalid configuration or budgets report `PERSIST.MERGE_OPTION` or `PERSIST.COMPACT_BUDGET`. An unsupported provider reports `PERSIST.SPACE_PROVIDER`. A busy handle reports `PERSIST.BUSY`. On `PERSIST.COMPACT`, stop, inspect space and I/O health, and schedule a fresh pass only after addressing the cause. On `PERSIST.OUTCOME_UNKNOWN`, close and reopen before further transactions. A post-publication trim error increments `trimErrors` separately.
+
+#pagebreak()
+= Storage capabilities and large reads
+Existing file paths retain their format. Native tree queries with an ordered secondary index, compact schema, explicit positive limit through 2,147,483,647, no predicates and an optional scalar field projection can use the native materializer. Only the first 128 array slots are reserved in advance for large requests. The requested rows still consume memory. A read of 10,000 complete messages exceeded 6 MiB in the host fixture. Use `each` to stream when results do not need to coexist.
+
+For a dedicated raw partition the board service supplies an `LPDevice` from `native/storage.h`. Pass a generation-aware readiness callback, exact sector read/write and a durable flush. The service owns the context and must keep it alive. Provision a dedicated uniformly erased range once using `tree_open_device(&device, 1, method, keyfile)` and close it. This is a trusted platform operation. A normal open uses zero. Never provision a mounted partition. Never reformat after an open failure.
+
+Trusted C code calls `lp_push_device(L, &device)` once per exclusively owned partition. Pass this Lua userdata in place of a path to `persist.open(partition, {provider="tree", compression="lz4"})` for an LZ4-formatted block range. A second active open on the same token fails. Use one token per range and revoke old generations on removal. Close and reacquire after I/O or flush failure. There is no raw-device path constructor in Lua.
+
+`db:space().fixedMedia` distinguishes fixed capacity from a growable file. Omit `trimBytes` and `maxBytes` on fixed media. The latter may only equal the provisioned capacity. Merges free internal units. Compaction does not shrink a partition.
+
+#pagebreak()
+= Using the 0.3 release candidate
+Use the RC1 rockspec and its complete module list from the local candidate. The older rockspec omits the new modules. Native adapters build separately. Run `lua spec/sdk/example.lua` for a complete example. The SDK report includes the same code, operating limits and measured tradeoffs.
+
+#table(columns:(1fr,1.6fr,1fr),inset:4pt,
+[Task],[Public method],[Fixture in spec/sdk],
+[Resolve visible IDs],[`getMany(ids)`],[contract.lua],
+[Compose a page],[`where`, `orderByDescending`, `thenByDescending`, `select`],[large.lua],
+[Directory / interval],[`startsWith`, `between`],[contract.lua],
+[Page navigation],[`page`, `after`, `before`],[example.lua],
+[Bound and diagnose],[`requireBounded`, `explain`, `withStats`],[contract.lua],
+[Live first page],[`take`, `subscribe`, `dispatch`],[reactive.lua],
+[Guard edits],[`getWithRevision`, `updateIf`, `deleteIf`],[contract.lua],
+[Resume a copy],[`require("persist.rebuild")`],[rebuild.lua])
+
+== Data and order
+Pass a dense array of 0 to 256 string or signed integer IDs to `getMany`. One read returns one detached entry per input in order. Each entry contains `id`, `found` and, when found, `value`. Duplicate values are independent. Split larger jobs into batches and guard against inter-batch revision changes. Use ordered windows for contiguous results and `each` for streaming exports.
+
+A named projection accepts 1 to 32 unique nonempty field names. Missing fields are omitted and false is retained. Scalar selection still rejects nil. A compound index has a unique name and 2 to 32 unique required fields. Omit the implicit ID. The encoded compound key must fit 256 bytes. Treat fields as typed within the application. Ranges accept matching integer or string endpoints. Defaults include both ends. Set `includeLow=false` or `includeHigh=false` in the fourth argument to exclude an end. Reversed bounds fail. A prefix may contain arbitrary bytes. An empty prefix matches all strings. Normalize names before storage. Prefix lookup cannot replace arbitrary substring search.
+
+== Work and continuation
+Choose a limit of 1 to 128 for `page(n)`. Use a budget larger than the page. A full page probes for another match. At the ceiling, even an unproven end of data raises `PERSIST.BUDGET`. No partial page is returned. Streaming visitors can already have run, so avoid external effects. Use `take(n)` for nonpaginated windows. A primary order replaces earlier ties. Ties and ID follow the primary direction. Mixed directions fail. Advanced queries require an ordered provider and execute outside a writer. Point reads and existing 0.2 plans retain their transaction behavior.
+
+#pagebreak()
+= Operating a live list
+Keep a trusted subscription to `inbox:take(12)` and dispatch outside a transaction. The callback receives detached added, removed, updated and moved lists with IDs and positions. Moves reflect relative order among surviving IDs. Fetch visible rows after invalidation. Coalescing or resume can set `event.resync` on a change. A net unchanged projection stays quiet. An exhausted refresh budget sends `invalidate=true`, `resync=true` and a code, then pauses the subscription. Replace the plan or explicitly resume after fixing the cause. A callback failure closes the subscription and leaves a sanitized diagnostic. Observe exact counts with `{mode="count"}` on a separate service schedule. A busy count in the same dispatch can delay other observers.
+
+Use a fresh handle and scope string for each authorization context. The service must stop delivery, close subscriptions, discard app buffers and reject queued results on lock, expiry or operator change. Drain only authorized jobs or use journal recovery before closing the database. A scope string binds cursors and grants no access. Never pass handles or tokens to untrusted code. Forward only authorized bounded projections. Durable local reactions cannot authorize external effects. Network or payment operations need an authorized outbox and independent reconciliation.
+
+== Conflict and recovery
+Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call `items:updateIf(id, patch, rev)` or `items:deleteIf(id, rev)` against the same store. A conflict requires reloading and reconciling the draft. An update merges fields and cannot change the ID. Within one transaction use the current staged revision. Use a single transaction for paired updates. `insertMany` borrows a cleared table per invocation and respects the transaction change cap. Each committed batch is independent.
+
+#table(columns:(1fr,1.65fr),inset:4pt,
+[Code after PERSIST.],[Recovery],
+[PLAN / NO_INDEX],[Inspect effective capabilities and correct the declaration. Never weaken record protection.],
+[BUDGET],[Narrow the prefix or revise an approved work limit.],
+[PAGE / TOKEN / STALE],[Discard cursor and refresh from the first page. Anchored subscriptions are rejected.],
+[RANGE / INDEX / PROJECTION / BATCH],[Correct the arguments. Reject holes and duplicate field names.],
+[CONFLICT],[Reload the item before merging.],
+[SCHEMA / MIGRATION / VERIFY],[Keep the original. Check source generation, revisions, schema and staging contents.],
+[RECOVERY_REQUIRED],[Stop delivery and recover. If commit outcome is uncertain, reopen and reconcile durable state before retrying.])
+
+#pagebreak()
+= Offline index upgrade and rollback
+Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. An ordinary open with changed indexes must fail. Test on disposable copies first.
+
+For a single collection, open a separate empty destination without a journal, observers or rules. Declare source and target with the same name and their respective schemas. Use an immutable, unique, nonsecret source-generation identifier. Persist it with the deployment plan. Keep the source frozen across restarts.
+
+```lua
+local step = require("persist.rebuild")
+local done, copied = step(oldThreads, newThreads, generation, 20)
+-- Yield to the maintenance scheduler between calls.
+-- Only a true result permits independent acceptance checks.
+```
+
+One call copies up to 100 rows subject to the change cap. A transaction stores the cursor and rows together. Reopen both handles after interruption and call with the same generation. A changed schema, source revision or unrelated destination revision invalidates the checkpoint. The terminal call performs a complete logical verification and count with bounded row memory. Budget time for that full pass. Repeat it after reopening and compare index queries with an independent reference. Revisions are local to the rebuilt store. Discard old drafts and cursors.
+
+The destination contains a private checkpoint and must remain isolated until verified. The helper cannot prove file identity or detect two different inputs given the same generation identifier. Oversized checkpoint metadata may fail provider limits. For a multi-collection database use the existing `persist.migrate` fresh-copy helper with the complete collection list. It restarts from scratch on failure. The phone SQLite VFS permits a single open main file, so use a verified intermediate export or a different source provider. Do not replace an entire profile with a one-collection copy.
+
+Recheck permissions, protection, search, blocking, deletes and redaction. Switch routing only after acceptance. Keep the old store read-only. Before admitting writes, rollback can restore the old routing. Once new writes exist freeze and reconcile them before rolling back. Never reverse a schema change by opening the upgraded store with the old declaration.
+
+#pagebreak()
+= RC2 inbox options
+Use the RC2 rockspec, including `persist.counts`. No options change existing declarations. Both optimizations are independent. A binary inbox can use either or both.
+
+```lua
+local p = require("persist")
+local db = p.open(nil, {layout="binary"})
+local c = db:collection("threads", {
+    slot=1,
+    fields={{"account","integer"}, {"archived","boolean"},
+            {"activity","integer"}, {"unread","boolean"}},
+    indexes={{name="inbox", compact=true,
+              fields={"account","archived","activity"}}},
+    counts={{unread=true},
+            {account=1, archived=false, unread=true}}
+})
+local unread = c:where("unread",true)
+local visible = unread:where("account",1):where("archived",false)
+assert(visible:explain().countSlot == 2)
+local sub = visible:subscribe(function(e) print(e.new) end,
+                              {mode="count"})
+c:insert({id=1, account=1, archived=false, activity=42, unread=true})
+db:dispatch()
+assert(unread:count()==1 and visible:count()==1)
+sub:close()
+db:close()
+```
+
+A compact compound declaration requires the binary layout. Omit the option for the RC1 representation. Either layout on a stock provider accepts one through eight distinct count definitions with one through eight equality fields each. Omit ID. Supply supported typed scalar values. Absent optional fields do not match false. Predicate values are schema metadata. Custom wrappers reject count declarations. A count is exact only for its declared filter set. Field order is immaterial. Additional, repeated or missing predicates, callbacks, projections, limits, ordering, explicit index guarantees and advanced options retain their regular execution semantics. Inspect `countSlot` for the count terminal. Other explain fields describe the ordinary row plan.
+
+Use `local actual = visible:where(function() return true end):count()` to force a verification scan outside a transaction. Compare it with the fast count after migration. A missing vector on an initialized collection, invalid length, negative value or overflow reports `PERSIST.COUNT_STATE`. Stop using that aggregate, reconcile from the authoritative records and rebuild a verified copy. Valid-looking but incorrect values require an independent scan to detect. The storage format uses signed 32-bit counters. An unpopulated collection with no persisted schema starts at zero.
+
+#pagebreak()
+= RC3 service integration
+Use the RC3 rockspec. Trusted bundles need failure, ranges and policy for the new service features, plus the relevant codecs and providers. Keep generation tools in the maintenance VM. See the RC3 handset integration report and `spec/rc3` for executable examples, measurements and the permission contract.
+
+```lua
+local p = require("persist")
+local opened, db = p.tryOpen(path, {provider="lmdb", mapBytes=16777216})
+if not opened then return false, db end
+local contacts = db:collection("contacts", {indexes={"name"}})
+local ok, response = db:attempt(function()
+    local rows, stats = contacts:where("name", name):requireIndex()
+        :select({"id","active"}):requireBounded(16)
+        :take(12):withStats():toTable()
+    return {rows=rows, stats=stats}
+end)
+db:close()
+return ok, response
+```
+
+This example uses a disposable unprotected LMDB store. Do not substitute it for a protected phone provider. Configure limits in the trusted host. Forward sanitized descriptors to the service error mapper. A pre-commit capacity abort can be retried after resolving the limit and checking previous workflow steps. Unknown publication requires reopening and reconciliation. The advanced cursor now supports equality projection and bounded execution without seek. Deep pages still need seek. All earlier RC1 and RC2 notes describe their respective releases.
+
+#pagebreak()
+= SQLite passthrough add-on
+#note[Planned API for the separate `lua-persist-sqlite` package. The example requires a future SQLite provider capability and a host-provisioned relational table.]
+
+```lua
+local sql = require("persist.sqlite")
+local connection = sql.attach(db)
+local rows = connection:query([[
+  SELECT id, name, email FROM contacts
+  WHERE company = ? AND id > ?
+  ORDER BY id LIMIT ?
+]], {"Pretty Lit", 0, 50})
+
+for _, row in ipairs(rows) do
+    print(row.name, row.email == sql.NULL and "(none)" or row.email)
+end
+local changed = connection:execute(
+    "UPDATE contacts SET email = ? WHERE id = ?", {sql.NULL, 42})
+```
+
+A query returns an ordinary Lua array of ordinary tables keyed by result column name. Empty results return `{}`. Alias duplicate columns to unique names. SQL NULL uses `sql.NULL` to preserve fields and parameter positions. Integers and floats retain their Lua numeric types. Reject integers outside the Lua integer range. Return text and blobs as Lua strings and use `sql.blob(bytes)` to bind binary input. Bind values in placeholder order. Use explicit ordering and keyset pagination for predictable windows.
+
+Editing a result table changes only the local copy. Use `execute` for authorized DML and read its affected-row count. Errors raise a sanitized descriptor. Exceeding the host result budget fails the query without returning a partial list. Close the owning database to invalidate the attachment.
+
+Here `contacts` is an actual SQL table. Creating a LuaPersist collection with that name does not create a relational table. Managed data remains accessible through the collection API. SQL writes do not trigger LuaPersist observers.
+
+#pagebreak()
+= Controlling the native page cache
+Tree and mapped providers start with 16 pages. Larger limits are opt-in and apply after open verification. Use multiples of 16 from 16 through 2048. These limits count 4096-byte logical pages. Include metadata and other consumers in the memory budget.
+
+```lua
+-- opts already contains the application's approved storage settings.
+opts.cachePages = 256
+local db = persist.open(path, opts)
+local before = db:cacheStats()
+-- Run a bounded application read here.
+local after = db:cacheStats()
+print(after.hits - before.hits, after.reads - before.reads)
+print(after.cachePages, after.cacheLimit, after.cacheBytes)
+
+db:cacheLimit(64)       -- release surplus capacity now
+db:cacheLimit(16, true) -- also wipe remaining cached pages
+db:cacheLimit(256)      -- permit later growth on demand
+db:close()
+```
+
+The owner calls `cacheLimit` between transactions outside dispatch. A lower limit frees whole surplus blocks. Increasing a limit allocates nothing immediately. The optional boolean requests a complete cache purge. A purged cache can refill on subsequent reads. Close and revoke access separately when locking. Lua values already returned to consumers survive a purge.
+
+`cacheStats()` returns a detached table. Hits, reads, evictions and growthFailures are cumulative since open. Reads count requests that reached the storage layer. Evictions count replacements. `cacheBytes` includes slots and their sparse offsets. `nativeBytes` and `nativePeak` measure requested live and high-water owner allocations, including cache, dirty pages, frames and LZ4. Exclude Lua, library internals, stack and allocator overhead when comparing these counters. Provision those costs separately.
+
+Invalid limits, invalid purge values, unsupported providers and overlapping operations report `PERSIST.CACHE_LIMIT`, `PERSIST.CACHE_PURGE`, `PERSIST.CACHE_PROVIDER` and `PERSIST.BUSY` respectively. An optional expansion failure increments the counter and leaves existing capacity usable. A board can decline every expansion without changing the file format.
+
+#pagebreak()
+= Handset integration after RC3
+Use the accompanying `handoff.typ` report for key-provider callback requirements, recovery evidence, failure codes and benchmark methodology. The following operations are available in the post-RC3 SDK checkout.
+
+```lua
+local ok, db = persist.tryOpen(path, {
+    provider = "tree", layout = "binary", compression = "lz4",
+    encryption = {keyRef = assert(issuedReference)}
+})
+if not ok then return false, db end
+local limits = db:capabilities().limits
+local c = db:collection("receipts", {
+    slot = 1, fields = {{"receipt","bytes"}, {"body","bytes"}},
+    indexes = {"receipt"}
+})
+local plan = c:preflight(largestExpectedRow)
+if not plan.fits then
+    db:close()
+    return false, plan.code
+end
+local saved, result = db:attempt(function()
+    return db:transaction(function()
+        local id = c:where("receipt", incoming.receipt)
+            :requireIndex():requireBounded(1):select("id"):first()
+        if id then return id end
+        c:insert(incoming)
+        return incoming.id
+    end)
+end)
+db:close()
+return saved, result
+```
+The host supplies an opaque reference bound to device, profile, generation and epoch. It retains the issuer context through close. Pause work on lock, close the database and invalidate application copies. A revoked owner cannot be reactivated. Keep file keys confined to synthetic test builds.
+
+Use representative worst-case encoded values in preflight. Include optional data and worst-case escaping. Check actual transaction outcomes independently. If a failure reports `reconcile`, reopen and inspect durable state before deciding whether to retry. The sanitized `code` and `cause` explain a known reason without changing commit certainty.
+
+Advanced writer queries require indexed equality plus a positive visit budget. Scalar or field-list projections can observe pending writes. A failed bounded visit aborts the writer even when caught. Leave range, ordered and paged queries outside the writer. Protected providers still enforce their per-operation policy.
+
+#pagebreak()
+= Opening a multi-gigabyte native database
+Encrypted native opens use LPS3. The prior `largeVolume=true` setting remains valid. An explicit false is rejected for encrypted opens. LPS3 requires a native tree and encryption. Use the host-issued key reference for deployed data.
+
+```lua
+local options = {
+    provider = "tree", layout = "binary",
+    compression = "lz4", encryption = {keyRef = assert(keyRef)},
+    cachePages = 64, mergeLeaves = true, trimBytes = 65536
+}
+local ok, db = persist.tryOpen(path, options)
+if not ok then return false, db end
+local limits = db:capabilities().limits
+assert(limits.largeVolume and limits.unitBytes == 512)
+local bytes = db:space()
+print(bytes.metadataBytes, bytes.liveBytes, bytes.previousBytes)
+db:close()
+```
+The file adapter requires at least 64-bit file offsets. On NuttX use `CONFIG_FS_LARGEFILE=y` and verify the filesystem and block driver. The separate SDK study simulator enables this setting. Fixed media require a dedicated 512-byte-sector partition provisioned once with `tree_open_large`. Existing media must open with create disabled. Omit trimBytes on fixed media. The SDK never autoformats an existing partition.
+
+The optional file ceiling is a multiple of 512 bytes between 40 KiB and 3 GiB inclusive. Leave headroom for both committed generations, metadata, contiguous allocations and the next transaction. Check `limitBytes` for the configured limit. Track `metadataBytes` separately from payload. Tail bytes overlap reusable capacity. A smaller cache does not raise the dirty-page limit. The 16-page default and 256-page example are memory policies independent of the volume ceiling.
+
+Use offline verified generation copy to migrate. Quiesce writers, choose a new destination and distinct key generation, copy every collection in bounded batches, verify links and records, then activate through the host. Keep the original until activation is durable. Changing an option on an old file cannot migrate it. LPS3 supports merge-on-delete and safe tail trimming. Call `db:compactStep(4)` once per idle interval until it returns true. A later commit permits a fresh pass. Each call can write and synchronize data.
+
+= Trusted service access
+See `docs/access.typ` for policy callbacks, operation coverage, bounded request lifetime, transaction certainty and examples. Keep connection ownership and authorization in the trusted service. Use `owner:request(binding, fn)` to isolate sequential principals.
+
+== Moving an earlier encrypted store
+Quiesce the service and drain reaction work. Choose distinct file paths or partitions and independent key generations. Use the original record layout and codecs for the reader. Register every collection on both handles, including any relationships, declared indexes and counts. The following example uses a single collection.
+
+```lua
+local src = persist.open(oldPath, {
+    provider="tree", layout="binary", compression="lz4",
+    encryption={keyRef=oldRef}, legacySource=true
+})
+local dst = persist.open(newPath, {
+    provider="tree", layout="binary", compression="lz4",
+    encryption={keyRef=newRef}
+})
+src:collection("items", schema)
+dst:collection("items", schema)
+local copy = require("persist.upgrade")
+repeat
+    local done, total = copy(src, dst, {"items"}, migrationId,
+                             25, verifyLinks)
+until done
+dst:close()
+src:close()
+```
+
+Supply `verifyLinks(name, row, collections)` returning true only for valid references. Persist a unique migrationId with the source and target identities at the host. Each call copies one batch or verifies the entire catalog. On interruption reopen both owners with identical declarations and the same migrationId. Handle errors by retaining the active source. Verify the reopened destination before host activation. Invalidate old row revisions and page tokens. Retire old data only after the host can recover the activation record. The helper refuses an omitted stored collection. It never activates or erases either generation.
+
+= Direct native calls
+Supply a live exclusive Tree handle and valid buffer lifetimes. Initialize Item.n to 0 through 256 bytes for a lookup, insert or deletion. A put also requires Item.m from 0 through 1728. A delete ignores the value. Use 0 or 1 for boolean flags. Exact tree_find uses direction 0 and strict 0. Ordered predecessor and successor use directions -1 and 1, respectively. Strict excludes an exact match. A negative result is an error. Abort a writer after a rejected edit. Reconcile an unknown publication before retry.
+
+Zero-initialize TreeCursor. Provide the initial key on the first tree_next call. Continue with the same owner, direction and read transaction. Treat cursor state as opaque. A result of 1 supplies an item, 0 signals completion and a negative status signals failure. The SDK checks bounds and cell boundaries. Callers remain responsible for valid object lifetimes, stable cursors and serialized access.
+
+See `qualification.typ` for candidate and rollback digests, activation steps, the exact request failure matrix and cancellation limits. See `tuning.typ` for performance and reproduction.
+
+= Checked shutdown of an inactive native store
+Use this operation on the storage worker after finishing transactions and draining volatile reactions. It is available on the direct database and the trusted policy owner. A request proxy has no shutdown authority. Check support before starting an installation that depends on it.
+
+```lua
+local function finishStage(owner)
+    if not owner:capabilities().syncAndClose then
+        return false, "unsupported"
+    end
+    local accepted, ok, bits = pcall(owner.syncAndClose, owner)
+    if not accepted then
+        -- Rejected before I/O. Resolve the cause or release the owner.
+        return false, "rejected", ok
+    end
+    -- The handle is consumed on both returned outcomes.
+    if not ok then return false, "storage", bits end
+    return true
+end
+```
+
+Only `true, 0` from `syncAndClose()` means every applicable step succeeded. On `false, bits` test each bit independently. Bit 1 indicates failed file sync or device flush, bit 2 failed unmap and bit 4 failed file close. For example, 5 reports both sync and descriptor failures. Never retry the descriptor. Preserve the source and withhold publication. Reopen a known inactive destination and repeat verification before considering activation. Check vaults and directory persistence separately.
+
+A busy owner raises `PERSIST.BUSY`. Pending volatile work raises `PERSIST.PENDING`. An uncertain owner raises `PERSIST.RECOVERY_REQUIRED` and a revoked key raises `PERSIST.DENIED`. Use ordinary close for cleanup and reconcile from a fresh open when required. Unsupported providers, legacy sources and older native modules lack the capability. The current Lua wrapper rejects them with `PERSIST.CLOSE_PROVIDER`. Existing `close()` remains best effort.
+
+For C, pass the address of the owning pointer to `tree_sync_close`. A negative status preserves the pointer. Check `LP_CLOSE_BUSY`, `LP_CLOSE_DENIED` or `LP_CLOSE_RECOVERY`. A nonnegative result clears the pointer and uses the flags `LP_CLOSE_SYNC`, `LP_CLOSE_UNMAP` and `LP_CLOSE_FD`. Zero indicates success. Invalidate all aliases and cursors.
+
+= Sensitive record lifetimes
+A returned table owns its own Lua values. Purging the page cache, closing the store, revoking the key or collecting garbage cannot recall a row that callers still hold. Limit projections, avoid retained query results for sensitive views, cancel pending deliveries and clear application references on lock. Avoid passing secret values to logs or generic observers. Keep operations on key material in the trusted provider.
+
+See `docs/memory-security-review.typ` for measured clearing costs, proposed security profiles and the dedicated Lua state design. The profiles are proposals and have no runtime selector.
+
+The current native `cacheLimit(pages,true)` clears cached pages, frame wire, plaintext, scratch and LZ4 state. The previous SDK cleared only cached pages on explicit purge. Neither operation revokes an application reference. Earlier experimental measurements are in `memory-hardening.typ`. For the implemented configuration and costs see `ram32.typ`.
+
+= Internal SRAM build
+Compile both native translation units with `LP_FRAMES`, `LP_INTERNAL_RAM32` and consistent LZ4 configuration. The tests used `LZ4_MEMORY_USAGE=12` in both the SDK and LZ4. Use an authorized key reference for deployment. Omit `LP_PLATFORM_ALLOCATOR`. Provide a dedicated internal SRAM region for `.lp_internal` with 512-byte alignment, at least 384 KiB and exclusive end symbols `__lp_sram_start` and `__lp_sram_end`. Adapt the synthetic linker example in `spec/ram32/link.ld` to the verified board map. Exclude this region from the heap, stacks and DMA buffers. Check the link map and hardware access controls. The address guard trusts the linker. Never define `LP_RAM32_HOST_TEST` in firmware. It bypasses the linker check in host tests and the isolated simulator.
+
+```lua
+local p = require("persist")
+local d = p.open(path, {
+    provider="tree", layout="binary", compression="lz4",
+    encryption={keyRef=reference}, cachePages=32
+})
+assert(d:capabilities().limits.dirtyPages == 34)
+-- Stop new work, drain volatile jobs and retire application views first.
+d:cacheLimit(32, true)
+local ok, failures = d:syncAndClose()
+assert(ok, failures)
+```
+
+The build selects a single encrypted LZ4 LPS3 native owner. The pool starts at 16 pages and can grow to 32. Omit the per-open setting for the 32-page ceiling. A value above 32 raises `PERSIST.CACHE_LIMIT`. A second native owner or invalid pool range fails allocation. Unsupported native formats and custom allocators fail admission. Choose the general build for multi-owner migration or legacy reads. SQLite and LMDB manage their own memory outside this pool.
+
+Scope writes to at most 34 dirty pages including index and metadata changes. This is a page budget, independent of row count. On `PERSIST.DIRTY_LIMIT` roll back the transaction, inspect the outcome and reduce the batch only when separate commits preserve application invariants. A purge releases extra cache pages and clears working buffers while leaving the owner usable. Revocation triggers cleanup when detected. Checked shutdown also wipes the full pool. Ordinary Lua references, callback results, stack locals, crypto libraries and graphics buffers have independent lifetimes.
+
+== Branch-aware eviction
+The internal SRAM build now prefers retaining branch pages during scattered reads. Reusing a message page temporarily restores ordinary CLOCK eviction. Rebuild with the same flags to use it. The general build and public methods are unchanged. Setting `cachePages=32` on the general build selects a ceiling only. Use the same authorization, lock and shutdown handling regardless of eviction policy.
+
+A service request ending or returning `DENIED` does not establish that pages were erased. Block further delivery, clear views, invalidate authority and retire the owner on the serialized worker after work has quiesced. The policy owner can close directly. It does not expose `cacheLimit` outside a request. After key revocation, checked sync-and-close may reject before consuming the owner. Use ordinary close for cleanup if necessary, preserve any uncertain state and withhold publication. Never depend on an already revoked client grant to perform cleanup. A held result table remains accessible after this sequence.
+
+See `branch-cache.typ` for measured tradeoffs and the outstanding hardening review.

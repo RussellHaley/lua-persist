@@ -1,3 +1,6 @@
 test/random-data
 test/data-numbers
 test/data-words
+
+/build/
+/scripts/__pycache__/

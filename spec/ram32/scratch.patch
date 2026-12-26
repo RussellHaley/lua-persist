@@ -1,0 +1,42 @@
+--- native/tree.c
++++ native/tree.c
+@@ -171,14 +171,8 @@
+     t->requests=t->misses=t->quiet=0;
+     return 0;
+ }
+-#ifdef LP_FRAMES
+-static void clear_workspace(Tree *);
+-#endif
+ void tree_cache_purge(Tree *t) {
+     if (!t) return;
+-#ifdef LP_FRAMES
+-    clear_workspace(t);
+-#endif
+     while (t->pages>GROUP) drop_block(t);
+     clear_block(&t->base);
+     memset(t->buckets,0,sizeof t->buckets);
+@@ -242,14 +236,6 @@
+ #ifdef LP_FRAMES
+ static unsigned large_alloc(Tree *,unsigned);
+ #include "frames.inc"
+-static void clear_workspace(Tree *t) {
+-    Frames *f=t->frames;
+-    if (!f) return;
+-    wipe(f->plain,sizeof f->plain);
+-    wipe(f->scratch,sizeof f->scratch);
+-    wipe(f->wire,sizeof f->wire);
+-    if (f->lz) wipe(f->lz,LZ4_sizeofState());
+-}
+ #endif
+ const char *tree_cause(Tree *t,const char *fallback) {
+     return t && t->cause?t->cause:fallback;
+@@ -572,6 +558,9 @@
+         t->denied=1;
+         t->cause="PERSIST.DENIED";
+         tree_cache_purge(t);
++        wipe(f->plain,sizeof f->plain);
++        wipe(f->scratch,sizeof f->scratch);
++        if (f->lz) wipe(f->lz,LZ4_sizeofState());
+         return 0;
+     }
+ #endif

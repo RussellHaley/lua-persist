@@ -1,0 +1,376 @@
+--- native/frames.inc
++++ native/frames.inc
+@@ -124,14 +124,12 @@
+         EVP_CipherInit_ex(ctx,EVP_aes_256_gcm(),NULL,f->key,h+16,enc)==1 &&
+         EVP_CipherUpdate(ctx,NULL,&n,h,32)==1 &&
+         EVP_CipherUpdate(ctx,out,&n,in,length)==1 && n==length &&
+-        (enc || EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_TAG,16,tag)==1);
+-    int authenticated=ok && EVP_CipherFinal_ex(ctx,out+n,&tail)==1;
+-    int authFailure=!enc && ok && !authenticated;
+-    ok=authenticated && tail==0 &&
++        (enc || EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_TAG,16,tag)==1) &&
++        EVP_CipherFinal_ex(ctx,out+n,&tail)==1 && tail==0 &&
+         (!enc || EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_GET_TAG,16,tag)==1);
+     EVP_CIPHER_CTX_free(ctx);
+     if (!ok) wipe(f->plain,sizeof f->plain);
+-    return ok?0:(authFailure?1:-1);
++    return ok?0:-1;
+ #elif defined(LP_MBED_SIM) && defined(CONFIG_ARCH_SIM) && defined(CONFIG_HOST_MACOS)
+     /* Darwin simulator only. Never fall back to tick-derived entropy. */
+     extern int CCRandomGenerateBytes(void *,size_t);
+@@ -141,8 +139,7 @@
+         return mbedtls_gcm_crypt_and_tag(&f->gcm,MBEDTLS_GCM_ENCRYPT,length,
+             h+16,12,h,32,f->plain,text,16,tag);
+     }
+-    int rc=mbedtls_gcm_auth_decrypt(&f->gcm,length,h+16,12,h,32,tag,16,text,f->plain);
+-    return rc==MBEDTLS_ERR_GCM_AUTH_FAILED?1:rc;
++    return mbedtls_gcm_auth_decrypt(&f->gcm,length,h+16,12,h,32,tag,16,text,f->plain);
+ #elif defined(LP_STM32_LAB)
+     return lp_stm32_frame(f->wire,f->plain,f->key,enc,length);
+ #else
+@@ -224,7 +221,7 @@
+     unsigned count=sectors(len,unit);
+     if (!root) {
+         *location=frame_alloc(t,count);
+-        if (!*location) { t->cause="PERSIST.CAPACITY"; return -1; }
++        if (!*location) return -1;
+     }
+     unsigned id=*location;
+     memcpy(h,unit==512?"LPB2":"LPF1",4);
+@@ -238,7 +235,7 @@
+     } else memcpy(h+HDR,f->plain,len);
+     invalidate(t,id);
+     size_t bytes=count*unit;
+-    if (storage_write(&t->io,h,bytes,(size_t)id*unit)) { t->cause="PERSIST.IO"; return -1; }
++    if (storage_write(&t->io,h,bytes,(size_t)id*unit)) return -1;
+ #ifdef LP_WRITE_TRACE
+     fprintf(stderr,"FRAME,%s,%d,%d,%zu\n",root?"root":branch(page)?"branch":"leaf",n,len,bytes);
+ #endif
+@@ -250,15 +247,14 @@
+     unsigned char *h=f->wire;
+     unsigned unit=frame_unit(t);
+     size_t off=(size_t)id*unit;
+-    if (storage_read(&t->io,h,unit,off)) { t->cause="PERSIST.IO"; return -1; }
+-    if (memcmp(h,unit==512?"LPB2":"LPF1",4) || get32(h+4)!=id ||
++    if (storage_read(&t->io,h,unit,off) || memcmp(h,unit==512?"LPB2":"LPF1",4) || get32(h+4)!=id ||
+         h[8]!=f->method || h[9]!=f->sealed || h[10]>1 || h[11]) return -1;
+     int n=get16(h+12),len=get16(h+14);
+     if (n<HEAD || n>PS || len<1 || len>n || (id<2 && (n!=28 || h[10]))) return -1;
+     unsigned count=sectors(len,unit);
+     if (id+count>t->limit) return -1;
+     size_t tail=(count-1)*unit;
+-    if (tail && storage_read(&t->io,h+unit,tail,off+unit)) { t->cause="PERSIST.IO"; return -1; }
++    if (tail && storage_read(&t->io,h+unit,tail,off+unit)) return -1;
+     if (f->sealed) {
+         int rc=protect(f,0,len);
+         if (rc) {
+--- native/lp_native.c
++++ native/lp_native.c
+@@ -72,7 +72,9 @@
+             lua_setiuservalue(L,-2,1);
+         }
+         const char *error="PERSIST.TREE_OPEN";
+-        s->tree=tree_open_checked(path,!strcmp(mode,"mapped"),method,key,part?&part->io:NULL,ref,&error);
++        if (ref) s->tree=tree_open_key(path,part?&part->io:NULL,0,method,ref,&error);
++        else if (part) s->tree=tree_open_device(&part->io,0,method,key);
++        else s->tree=(method||key)?tree_open_frames(path,method,key):tree_open(path,!strcmp(mode,"mapped"));
+         if (!s->tree) return luaL_error(L,"%s",error);
+         tree_merge(s->tree,merge);
+         if ((cap || threshold) && tree_limit(s->tree,(unsigned)cap,(unsigned)threshold)) {
+@@ -103,11 +105,6 @@
+     }
+     return 1;
+ }
+-static int last_cause(lua_State *L) {
+-    Store *s=handle(L);
+-    lua_pushstring(L,tree_cause(s->tree,NULL));
+-    return 1;
+-}
+ static int authorize(lua_State *L) {
+     Store *s=handle(L);
+     if (!s->tree || !tree_authorized(s->tree)) return luaL_error(L,"PERSIST.DENIED");
+@@ -118,7 +115,7 @@
+     if (s->active) return luaL_error(L,"PERSIST.BUSY");
+     int w=lua_toboolean(L,2);
+     if (s->sql) exec_sql(L,s,w?"BEGIN IMMEDIATE":"BEGIN");
+-    else if (tree_begin(s->tree)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.REOPEN"));
++    else if (tree_begin(s->tree)) return luaL_error(L,tree_authorized(s->tree)?"PERSIST.REOPEN":"PERSIST.DENIED");
+     s->active=w?2:1;
+     s->generation++;
+     return 0;
+@@ -131,7 +128,7 @@
+         if (!sqlite3_get_autocommit(s->sql)) exec_sql(L,s,commit?"COMMIT":"ROLLBACK");
+     } else if (commit) {
+         int rc=tree_commit(s->tree);
+-        if (rc) return luaL_error(L,"%s",rc==-2?"PERSIST.OUTCOME_UNKNOWN":tree_cause(s->tree,"PERSIST.COMMIT"));
++        if (rc) return luaL_error(L,rc==-2?"PERSIST.OUTCOME_UNKNOWN":"PERSIST.COMMIT");
+     } else tree_abort(s->tree);
+     s->active=0;
+     return 0;
+@@ -180,13 +177,13 @@
+         number=(uint32_t)integer32(L,5)^0x80000000u;
+     }
+     memcpy(r.key,k,8);r.n=8;memcpy(r.value,raw,n);r.m=(int)n;
+-    if(tree_change(s->tree,&r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
++    if(tree_change(s->tree,&r,0)) return luaL_error(L,"PERSIST.WRITE");
+     if(indexed){
+         r.key[0]='x';r.key[3]=(unsigned char)*tag;r.key[4]='i';
+         store_be(r.key+5,number,4);
+         memcpy(r.key+9,k+3,5);r.n=14;
+         memcpy(r.value,k+3,5);r.m=5;
+-        if(tree_change(s->tree,&r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
++        if(tree_change(s->tree,&r,0)) return luaL_error(L,"PERSIST.WRITE");
+     }
+     return 0;
+ }
+@@ -203,7 +200,7 @@
+         memcpy(r.value,v,n); r.m=(int)n;
+     }
+     if (s->sql?operate(s,del?6:5,&r):tree_change(s->tree,&r,del))
+-        return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
++        return luaL_error(L,"PERSIST.WRITE");
+     return 0;
+ }
+ static int seek(lua_State *L) {
+@@ -213,7 +210,7 @@
+     read_key(L,&r);
+     int dir=luaL_checkinteger(L,3),strict=lua_toboolean(L,4);
+     int rc=s->sql?operate(s,dir?(dir>0?1:3)+strict:0,&r):tree_find(s->tree,&r,dir,strict);
+-    if (rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
++    if (rc<0) return luaL_error(L,"PERSIST.READ");
+     if (!rc) return 0;
+     if(!dir && lua_toboolean(L,5)){
+         lua_pushlstring(L,(char *)r.value,r.m);
+@@ -243,7 +240,7 @@
+         }
+     }
+     int rc=tree_next(s->tree,&scan->cursor,&r,scan->reverse);
+-    if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
++    if(rc<0) return luaL_error(L,"PERSIST.READ");
+     if(!rc || (size_t)r.n<len || memcmp(r.key,prefix,len)){scan->done=1;return 0;}
+     lua_pushlstring(L,(const char *)r.key,r.n);
+     lua_pushlstring(L,(const char *)r.value,r.m);
+@@ -272,7 +269,7 @@
+     if (!s->tree || s->active) return luaL_error(L,"PERSIST.BUSY");
+     s->generation++;
+     int rc=tree_compact(s->tree,(unsigned)budget);
+-    if (rc<0) return luaL_error(L,"%s",rc==-2?"PERSIST.OUTCOME_UNKNOWN":tree_cause(s->tree,"PERSIST.COMPACT"));
++    if (rc<0) return luaL_error(L,rc==-2?"PERSIST.OUTCOME_UNKNOWN":"PERSIST.COMPACT");
+     lua_pushboolean(L,rc==0);
+     return 1;
+ }
+@@ -334,7 +331,7 @@
+     return 1;
+ }
+ int luaopen_lp_native(lua_State *L) {
+-    static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
++    static const luaL_Reg methods[]={{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
+         {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+     luaL_newmetatable(L,HANDLE);
+     luaL_setfuncs(L,methods,0);
+--- native/tree.c
++++ native/tree.c
+@@ -218,9 +218,6 @@
+ #ifdef LP_FRAMES
+ #include "frames.inc"
+ #endif
+-const char *tree_cause(Tree *t,const char *fallback) {
+-    return t && t->cause?t->cause:fallback;
+-}
+ static int load_slot(Tree *t,unsigned id,Page *p) {
+     t->stats.reads++;
+     size_t off=(size_t)id*PS;
+@@ -229,7 +226,7 @@
+         if (frame_read(t,id,p)) return -1;
+     } else
+ #endif
+-    if (storage_read(&t->io,p,PS,off)) { t->cause="PERSIST.IO"; return -1; }
++    if (storage_read(&t->io,p,PS,off)) return -1;
+     if (!t->frames) { p->units=1; memset(p->nonce,0,12); }
+     if (get32(p->b)!=sum(t,p->b)) return -1;
+     return remember(t,id,p);
+@@ -256,15 +253,9 @@
+     invalidate(t,id);
+     put32(p->b,sum(t,p->b));
+     t->stats.written+=PS;
+-    if (storage_write(&t->io,p,PS,(size_t)id*PS)) { t->cause="PERSIST.IO"; return -1; }
+-    return 0;
+-}
+-static int barrier(Tree *t) {
+-    t->stats.syncs++;
+-    if (!storage_sync(&t->io)) return 0;
+-    t->cause="PERSIST.IO";
+-    return -1;
+-}
++    return storage_write(&t->io,p,PS,(size_t)id*PS);
++}
++static int barrier(Tree *t) { t->stats.syncs++; return storage_sync(&t->io); }
+ static int valid(Tree *t,const Page *p) {
+     int last=end(p);
+     if (last<HEAD || last>PS || branch(p)>1 || (branch(p)&&last==HEAD)) return -1;
+@@ -308,10 +299,9 @@
+     if (mapped) return NULL;
+ #endif
+     if ((!path)==(!device) || (mapped && (device || method || keyfile)) || (create && !device)) return NULL;
+-    if (ref && (keyfile || mapped)) return NULL;
+     if (a && (!a->allocate || !a->release)) return NULL;
+     Tree *t=reserve(a,LP_OWNER,sizeof *t);
+-    if (!t) { if (error) *error="PERSIST.ALLOCATION"; return NULL; }
++    if (!t) return NULL;
+     if (a) t->allocator=*a;
+     t->blocks[0]=&t->base;
+     t->pages=t->ceiling=GROUP;
+@@ -377,7 +367,6 @@
+         if (best<0 || seq[i]>seq[best]) best=i;
+     }
+     if (best<0 || !online(&t->io)) goto fail;
+-    t->cause=NULL;
+     t->seq=seq[best]; t->root=root[best];
+     if (t->root && mark(t,t->root,1,0,refs[best])) goto fail;
+     if (root[1-best] && mark(t,root[1-best],2,0,refs[1-best])) goto fail;
+@@ -399,14 +388,6 @@
+     a=lp_platform_allocator();
+ #endif
+     return open_impl(path,0,method,NULL,device,create,a,ref,error);
+-}
+-Tree *tree_open_checked(const char *path,int mapped,const char *method,const char *keyfile,
+-                        const LPDevice *device,const LPKeyRef *ref,const char **error) {
+-    const LPAllocator *a=NULL;
+-#ifdef LP_PLATFORM_ALLOCATOR
+-    a=lp_platform_allocator();
+-#endif
+-    return open_impl(path,mapped,method,keyfile,device,0,a,ref,error);
+ }
+ int tree_authorized(Tree *t) {
+     if (t->denied) return 0;
+@@ -439,13 +420,7 @@
+ Tree *tree_open_device(const LPDevice *d,int create,const char *method,const char *keyfile) {
+     return d?open_tree(NULL,0,method,keyfile,d,create):NULL;
+ }
+-int tree_begin(Tree *t) {
+-    t->work=t->root;
+-    if (!tree_authorized(t)) return -1;
+-    t->cause=NULL;
+-    if (!online(&t->io)) { t->cause="PERSIST.IO"; return -1; }
+-    return t->dead?-1:0;
+-}
++int tree_begin(Tree *t) { t->work=t->root; return !tree_authorized(t) || t->dead || !online(&t->io)?-1:0; }
+ void tree_abort(Tree *t) {
+     t->nr=t->pendingMerges=0;
+     int had_dirty=t->nd!=0;
+@@ -474,9 +449,9 @@
+ static Dirty *copy_page(Tree *t,unsigned old) {
+     if (t->frames) {
+         if (old>=MAXP) return old-MAXP<t->nd?t->dirty[old-MAXP]:NULL;
+-        if (t->nd>=MAXDIRTY) { t->cause="PERSIST.DIRTY_LIMIT"; return NULL; }
++        if (t->nd>=MAXDIRTY) return NULL;
+         Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
+-        if (!d) { t->cause="PERSIST.ALLOCATION"; return NULL; }
++        if (!d) return NULL;
+         if (old && read_page(t,old,&d->p)) { tree_free(t,LP_DIRTY,d,sizeof *d); return NULL; }
+         if (!old) put16(d->p.b+4,HEAD);
+         d->id=MAXP+t->nd; d->old=old;
+@@ -488,13 +463,13 @@
+         for (unsigned i=0;i<t->nd;i++) if (t->dirty[i]->id==old) return t->dirty[i];
+         return NULL;
+     }
+-    if (t->nd>=MAXDIRTY) { t->cause="PERSIST.DIRTY_LIMIT"; return NULL; }
++    if (t->nd>=MAXDIRTY) return NULL;
+     for (unsigned i=2;i<t->limit;i++) {
+         unsigned id=t->hint++;
+         if (t->hint>=t->limit) t->hint=2;
+         if (t->state[id]) continue;
+         Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
+-        if (!d) { t->cause="PERSIST.ALLOCATION"; return NULL; }
++        if (!d) return NULL;
+         if (old && read_page(t,old,&d->p)) { tree_free(t,LP_DIRTY,d,sizeof *d); return NULL; }
+         if (!old) put16(d->p.b+4,HEAD);
+         d->id=id; d->old=old;
+@@ -503,7 +478,6 @@
+         if (t->stats.peak<t->nd) t->stats.peak=t->nd;
+         return d;
+     }
+-    t->cause="PERSIST.CAPACITY";
+     return NULL;
+ }
+ static int compare(const unsigned char *x,const Item *r) {
+--- native/tree.h
++++ native/tree.h
+@@ -20,8 +20,6 @@
+ void lp_push_key(struct lua_State *,const LPKeyRef *);
+ Tree *tree_open_key(const char *,const LPDevice *,int,const char *,const LPKeyRef *,const char **);
+ int tree_authorized(Tree *);
+-const char *tree_cause(Tree *,const char *);
+-Tree *tree_open_checked(const char *,int,const char *,const char *,const LPDevice *,const LPKeyRef *,const char **);
+ /* Callbacks are per owner. Return suitably aligned memory or NULL.
+  * Context remains valid through close. No reentry from either callback. */
+ typedef enum { LP_OWNER, LP_DIRTY, LP_TRANSFORM, LP_CACHE } LPRegion;
+--- native/window.inc
++++ native/window.inc
+@@ -22,7 +22,7 @@
+     for(int i=1;i<=count;i++){
+         if(!s->tree || s->active!=1 || s->generation!=generation) return luaL_error(L,"PERSIST.EXPIRED");
+         int rc=tree_next(s->tree,&c,&r,reverse);
+-        if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
++        if(rc<0) return luaL_error(L,"PERSIST.READ");
+         if(!rc || (size_t)r.n<len || memcmp(r.key,prefix,len)) break;
+         size_t offset=0,ref=r.m;
+         if(packed){
+@@ -37,7 +37,7 @@
+         memcpy(r.key+3,r.value+offset,ref); r.n=3+ref;
+         if(!covered){
+             rc=tree_find(s->tree,&r,0,0);
+-            if(rc!=1) return luaL_error(L,"%s",rc?tree_cause(s->tree,"PERSIST.READ"):"PERSIST.STALE_INDEX");
++            if(rc!=1) return luaL_error(L,rc?"PERSIST.READ":"PERSIST.STALE_INDEX");
+             offset=0;
+         } else offset+=ref;
+         lua_pushvalue(L,5);
+--- persist/failure.lua
++++ persist/failure.lua
+@@ -1,7 +1,6 @@
+ -- Return only closed-set categories. Never forward provider messages.
+ local M={}
+ local categories={
+-    DIRTY_LIMIT="dirty",KEY_LIMIT="item",VALUE_LIMIT="item",ALLOCATION="memory",
+     AUTH="authentication",KEY_HANDLE="denied",
+     CAPACITY="capacity",MAP_LIMIT="capacity",SPACE_LIMIT="capacity",IO="io",
+     READ="io",DEVICE_BUSY="busy",WRITE="storage",REOPEN="storage",TREE_OPEN="io",SQLITE_OPEN="io",BUSY="busy",CONFLICT="conflict",
+@@ -12,13 +11,11 @@
+ function M.describe(err,ctx)
+     local code=type(err)=="string" and err:match("PERSIST%.([A-Z_]+)$")
+     local category=categories[code] or "other"
+-    local reason=ctx.cause and ctx.cause:match("PERSIST%.([A-Z_]+)$") or code
+-    local cause=categories[reason]
+     local certainty=ctx.certainty
+     if certainty=="unknown" or code=="OUTCOME_UNKNOWN" then
+         certainty,category="unknown","unknown"
+     end
+-    return {category=category,cause=cause or false,code=categories[reason] and reason or false,phase=ctx.phase,certainty=certainty,
++    return {category=category,phase=ctx.phase,certainty=certainty,
+         reconcile=certainty=="unknown" or certainty=="committed" or category=="unknown",
+         stats=ctx.stats or false}
+ end
+--- persist/init.lua
++++ persist/init.lua
+@@ -506,10 +506,7 @@
+     self.bound,self.tallies=nil,nil
+     self.writer,self.pending,self.activeRule,self.failed=nil,nil,nil,nil
+     if not ok then
+-        if capture and capture.certainty=="unknown" then
+-            self.blocked=true
+-            if self.env.lastCause then capture.cause=self.env:lastCause() end
+-        end
++        if capture and capture.certainty=="unknown" then self.blocked=true end
+         t:abort()
+         error(result,0)
+     end
+--- persist/providers/native.lua
++++ persist/providers/native.lua
+@@ -25,7 +25,6 @@
+         end
+     end
+     if opts.provider~="sqlite" then
+-        if h.cause then function env:lastCause() return h:cause() end end
+         function env:compactStep(budget) return h:compactStep(budget) end
+         if h.cacheLimit then
+             function env:cacheLimit(pages,purge) h:cacheLimit(pages,purge) end

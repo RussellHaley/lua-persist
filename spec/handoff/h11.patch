@@ -1,0 +1,37 @@
+--- persist/ranges.lua
++++ persist/ranges.lua
+@@ -224,16 +224,8 @@
+ local function run(q,fn,page)
+     local c=q.base or q
+     local db=c.db
++    assert(not db.writer,"PERSIST.PLAN")
+     local p=plan(q)
+-    if db.writer then
+-        -- No continuation tokens or arbitrary callbacks across staged revisions.
+-        assert(not page and not q.anchor and not q.order and not q.range and not q.ties
+-            and q.indexed and q.budget and p.index and #p.equalityPrefix>0
+-            and type(q.projection)~="function","PERSIST.PLAN")
+-        for _,f in ipairs(q.filters) do assert(f.field and not f.fn,"PERSIST.PLAN") end
+-        -- Memory providers build ordered directories only at commit.
+-        if db.provider=="memory" or db.provider=="file" then p.seek=false end
+-    end
+     local stats={visited=0,returned=0,primaryFetches=0,decodedBytes=0,physicalBytes=false}
+     if q.stats and db.capture then db.capture.stats=stats end
+     local anchor=q.anchor
+@@ -334,15 +326,5 @@
+     assert(math.type(n)=="integer" and n>0 and n<=128 and not q.limit,"PERSIST.PAGE")
+     return run(q,nil,n)
+ end
+-function M.visit(q,fn)
+-    local db=(q.base or q).db
+-    if not db.writer then return run(q,fn) end
+-    local ok,n,stats=pcall(run,q,fn)
+-    if not ok then
+-        -- A caught admission failure must not commit any preceding writes.
+-        db.failed=true
+-        error(n,0)
+-    end
+-    return n,stats
+-end
++function M.visit(q,fn) return run(q,fn) end
+ return M

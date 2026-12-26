@@ -1,0 +1,7 @@
+#ifndef LP_MBED_CONFIG_H
+#define LP_MBED_CONFIG_H
+#define MBEDTLS_AES_C
+#define MBEDTLS_AES_ROM_TABLES
+#define MBEDTLS_BLOCK_CIPHER_C
+#define MBEDTLS_GCM_C
+#endif

@@ -1,0 +1,4 @@
+config LP_PROBE
+    bool "LuaPersist native storage experiment"
+    depends on INTERPRETERS_LUA
+    default n

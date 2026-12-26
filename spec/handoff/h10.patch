@@ -1,0 +1,121 @@
+--- native/lp_native.c
++++ native/lp_native.c
+@@ -276,19 +276,6 @@
+     lua_pushboolean(L,rc==0);
+     return 1;
+ }
+-static int limits(lua_State *L) {
+-    Store *s=handle(L);
+-    if (!s->tree) return luaL_error(L,"PERSIST.PLAN");
+-    TreeLimits m=tree_limits(s->tree);
+-    lua_createtable(L,0,8);
+-#define LIMIT(k) lua_pushinteger(L,m.k); lua_setfield(L,-2,#k)
+-    LIMIT(keyBytes); LIMIT(valueBytes); LIMIT(dirtyPages); LIMIT(unitBytes);
+-    LIMIT(volumeBytes); LIMIT(limitBytes);
+-#undef LIMIT
+-    lua_pushboolean(L,m.framed); lua_setfield(L,-2,"framed");
+-    lua_pushboolean(L,m.fixedMedia); lua_setfield(L,-2,"fixedMedia");
+-    return 1;
+-}
+ static int space(lua_State *L) {
+     Store *s=handle(L);
+     Space m;
+@@ -348,7 +335,7 @@
+ }
+ int luaopen_lp_native(lua_State *L) {
+     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
+-        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
++        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+     luaL_newmetatable(L,HANDLE);
+     luaL_setfuncs(L,methods,0);
+     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
+--- native/tree.c
++++ native/tree.c
+@@ -779,12 +779,6 @@
+ #endif
+     return PS;
+ }
+-TreeLimits tree_limits(Tree *t) {
+-    unsigned unit=unit_bytes(t);
+-    TreeLimits limits={sizeof(((Item *)0)->key),sizeof(((Item *)0)->value),
+-        MAXDIRTY,unit,MAXP*unit,t->limit*unit,t->frames!=NULL,fixed(&t->io)};
+-    return limits;
+-}
+ int tree_limit(Tree *t,unsigned bytes,unsigned threshold) {
+     unsigned unit=unit_bytes(t);
+     size_t extent;
+--- native/tree.h
++++ native/tree.h
+@@ -60,11 +60,6 @@
+     unsigned fixedMedia,merges,trims,trimErrors,unitBytes;
+ } Space;
+ int tree_limit(Tree *,unsigned,unsigned);
+-typedef struct {
+-    unsigned keyBytes,valueBytes,dirtyPages,unitBytes,volumeBytes,limitBytes;
+-    int framed,fixedMedia;
+-} TreeLimits;
+-TreeLimits tree_limits(Tree *);
+ int tree_space(Tree *,Space *);
+ Metrics tree_metrics(Tree *);
+ /* Single owner, between transactions. 16..2048 pages in steps of 16. */
+--- persist/init.lua
++++ persist/init.lua
+@@ -261,47 +261,8 @@
+     assert(self.env.capacity,"PERSIST.PLAN")
+     return self.env:capacity()
+ end
+--- Measure a caller-supplied worst-case row with the registered codecs.
+--- No transaction, writes or record callbacks. Return sizes, never values.
+-function C:preflight(row)
+-    local db=self.db
+-    assert(not db.closed and not db.writer and not db.reading,"PERSIST.BUSY")
+-    assert((db.provider=="tree" or db.provider=="mapped") and db.env.limits,"PERSIST.PLAN")
+-    if db.env.checkKey then db.env:checkKey() end
+-    assert(type(row)=="table" and not getmetatable(row),"PERSIST.TREE")
+-    local limits=db.env:limits()
+-    local result={keyBytes=0,valueBytes=0,entries=0,fits=true}
+-    local function measure(k,v)
+-        result.entries=result.entries+1
+-        result.keyBytes=math.max(result.keyBytes,#k)
+-        result.valueBytes=math.max(result.valueBytes,#v)
+-        if #k>limits.keyBytes then result.fits,result.code=false,"KEY_LIMIT"
+-        elseif #v>limits.valueBytes then result.fits,result.code=false,"VALUE_LIMIT" end
+-    end
+-    local function inspect()
+-        measure("s"..self.tag,self.schema)
+-        measure("n"..self.tag,self.name)
+-        if self.counts then measure(self.countKey,string.rep("\0",4*#self.counts)) end
+-        if self.binary then measure("N"..self.name,self.tag) end
+-        local k=key(self,row.id)
+-        local ref=self.binary and k:sub(4) or k
+-        measure(k,self.encode({data=row,rev=2147483647}))
+-        for _,ik in ipairs(indexKeys(self,row)) do
+-            local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+-            local value=ik:byte()==122 and type(row.id)=="number" and "" or ref
+-            measure(ik,cover and cover.value(row,ref) or value)
+-        end
+-    end
+-    local ok,err=pcall(inspect)
+-    if not ok then
+-        local code=type(err)=="string" and err:match("PERSIST%.([A-Z_]+)$")
+-        if code~="KEY_LIMIT" and code~="VALUE_LIMIT" then error(err,0) end
+-        result.fits,result.code,result.incomplete=false,code,true
+-    end
+-    return result
+-end
+ function DB:capabilities()
+-    return {version=1,limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
++    return {version=1,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+         compound=self.seek,layout=self.format,
+         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},
+         pageProjection=self.seek and "portable" or false,projection=self.env.window and "native" or "portable",
+--- persist/providers/native.lua
++++ persist/providers/native.lua
+@@ -25,7 +25,6 @@
+         end
+     end
+     if opts.provider~="sqlite" then
+-        if h.limits then function env:limits() return h:limits() end end
+         if h.cause then function env:lastCause() return h:cause() end end
+         function env:compactStep(budget) return h:compactStep(budget) end
+         if h.cacheLimit then

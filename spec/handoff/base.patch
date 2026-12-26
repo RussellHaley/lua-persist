@@ -1,0 +1,374 @@
+--- native/cursor.inc
++++ native/cursor.inc
+@@ -18,7 +18,6 @@
+     return prev;
+ }
+ int tree_next(Tree *t,TreeCursor *c,Item *r,int reverse) {
+-    if (!tree_authorized(t)) return -1;
+     if (!t->root || c->depth<0) return 0;
+     int initial=!c->page[0],descend=initial;
+     if (initial) c->page[0]=t->root;
+--- native/frames.inc
++++ native/frames.inc
+@@ -14,7 +14,6 @@
+ typedef struct Frames {
+     unsigned method;
+     int sealed;
+-    LPKeyRef ref;
+     unsigned char wire[BUFFER],plain[PS],scratch[PS],key[32];
+     void *lz;
+ #ifdef LP_MBED_SIM
+@@ -41,7 +40,7 @@
+ #endif
+     wipe(f,sizeof *f); tree_free(t,LP_TRANSFORM,f,sizeof *f);
+ }
+-static Frames *frames_open(Tree *t,const char *method,const char *keyfile,const LPKeyRef *ref) {
++static Frames *frames_open(Tree *t,const char *method,const char *keyfile) {
+     Frames *f=tree_alloc(t,LP_TRANSFORM,sizeof *f);
+     if (!f) return NULL;
+ #ifdef LP_MBED_SIM
+@@ -62,11 +61,7 @@
+     }
+ #endif
+     else goto fail;
+-    if (ref) {
+-        if (!ref->valid || !ref->frame || ref->valid(ref)!=1) goto fail;
+-        f->ref=*ref;
+-        f->sealed=1;
+-    } else if (keyfile) {
++    if (keyfile) {
+ #ifdef LP_HOST_TRANSFORMS
+         /* Host experiment only. One fresh random key file per synthetic DB. */
+         int fd=open(keyfile,O_RDONLY|O_NOFOLLOW|O_NONBLOCK);
+@@ -108,12 +103,6 @@
+     return bytes;
+ }
+ static int protect(Frames *f,int enc,int length) {
+-    if (f->ref.frame) {
+-        int rc=f->ref.valid(&f->ref)==1?
+-            f->ref.frame(&f->ref,f->wire,f->plain,enc,length):-1;
+-        if (rc) wipe(f->plain,sizeof f->plain);
+-        return rc;
+-    }
+ #ifdef LP_HOST_TRANSFORMS
+     unsigned char *h=f->wire,*tag=h+32,*text=h+HDR;
+     unsigned char *in=enc?f->plain:text,*out=enc?text:f->plain;
+@@ -256,11 +245,7 @@
+     size_t tail=(count-1)*unit;
+     if (tail && storage_read(&t->io,h+unit,tail,off+unit)) return -1;
+     if (f->sealed) {
+-        int rc=protect(f,0,len);
+-        if (rc) {
+-            if (rc==1) t->cause="PERSIST.AUTH";
+-            return -1;
+-        }
++        if (protect(f,0,len)) return -1;
+     } else memcpy(f->plain,h+HDR,len);
+     memset(page,0,sizeof *page);
+     memcpy(page->nonce,h+16,12);
+--- native/lp_native.c
++++ native/lp_native.c
+@@ -8,14 +8,6 @@
+ extern unsigned long lp_sql_bytes,lp_sql_syncs;
+ #define HANDLE "lp.native"
+ #define DEVICE "lp.partition"
+-#define KEYREF "lp.key.v1"
+-void lp_push_key(lua_State *L,const LPKeyRef *ref) {
+-    LPKeyRef *copy=lua_newuserdatauv(L,sizeof *copy,0);
+-    *copy=*ref;
+-    luaL_newmetatable(L,KEYREF);
+-    lua_pushboolean(L,0); lua_setfield(L,-2,"__metatable");
+-    lua_setmetatable(L,-2);
+-}
+ typedef struct { LPDevice io; int busy; } Partition;
+ void lp_push_device(lua_State *L,const LPDevice *io) {
+     Partition *p=lua_newuserdatauv(L,sizeof *p,0);
+@@ -56,10 +48,8 @@
+     Partition *part=luaL_testudata(L,1,DEVICE);
+     const char *path=part?NULL:luaL_checkstring(L,1),*mode=luaL_checkstring(L,2);
+     if (part && (part->busy || strcmp(mode,"tree"))) return luaL_error(L,"PERSIST.DEVICE_BUSY");
+-    const LPKeyRef *ref=luaL_testudata(L,4,KEYREF);
+-    if (lua_isuserdata(L,4) && !ref) return luaL_error(L,"PERSIST.DENIED");
+-    const char *method=luaL_optstring(L,3,NULL),*key=ref?NULL:luaL_optstring(L,4,NULL);
+-    luaL_argcheck(L,(!method && !key && !ref) || !strcmp(mode,"tree"),2,"unsupported transform");
++    const char *method=luaL_optstring(L,3,NULL),*key=luaL_optstring(L,4,NULL);
++    luaL_argcheck(L,(!method && !key) || !strcmp(mode,"tree"),2,"unsupported transform");
+     lua_Integer cap=luaL_optinteger(L,5,0),threshold=luaL_optinteger(L,6,0);
+     luaL_argcheck(L,cap>=0 && cap<=134217728 && threshold>=0 && threshold<=134217728,5,"PERSIST.SPACE_LIMIT");
+     int merge=lua_toboolean(L,7);
+@@ -70,12 +60,9 @@
+         if (part) {
+             lua_pushvalue(L,1);
+             lua_setiuservalue(L,-2,1);
+-        }
+-        const char *error="PERSIST.TREE_OPEN";
+-        if (ref) s->tree=tree_open_key(path,part?&part->io:NULL,0,method,ref,&error);
+-        else if (part) s->tree=tree_open_device(&part->io,0,method,key);
+-        else s->tree=(method||key)?tree_open_frames(path,method,key):tree_open(path,!strcmp(mode,"mapped"));
+-        if (!s->tree) return luaL_error(L,"%s",error);
++            s->tree=tree_open_device(&part->io,0,method,key);
++        } else s->tree=(method||key)?tree_open_frames(path,method,key):tree_open(path,!strcmp(mode,"mapped"));
++        if (!s->tree) return luaL_error(L,"PERSIST.TREE_OPEN");
+         tree_merge(s->tree,merge);
+         if ((cap || threshold) && tree_limit(s->tree,(unsigned)cap,(unsigned)threshold)) {
+             tree_close(s->tree);
+@@ -105,17 +92,12 @@
+     }
+     return 1;
+ }
+-static int authorize(lua_State *L) {
+-    Store *s=handle(L);
+-    if (!s->tree || !tree_authorized(s->tree)) return luaL_error(L,"PERSIST.DENIED");
+-    return 0;
+-}
+ static int begin(lua_State *L) {
+     Store *s=handle(L);
+     if (s->active) return luaL_error(L,"PERSIST.BUSY");
+     int w=lua_toboolean(L,2);
+     if (s->sql) exec_sql(L,s,w?"BEGIN IMMEDIATE":"BEGIN");
+-    else if (tree_begin(s->tree)) return luaL_error(L,tree_authorized(s->tree)?"PERSIST.REOPEN":"PERSIST.DENIED");
++    else if (tree_begin(s->tree)) return luaL_error(L,"PERSIST.REOPEN");
+     s->active=w?2:1;
+     s->generation++;
+     return 0;
+@@ -331,7 +313,7 @@
+     return 1;
+ }
+ int luaopen_lp_native(lua_State *L) {
+-    static const luaL_Reg methods[]={{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
++    static const luaL_Reg methods[]={{"begin",begin},{"finish",finish},{"put",put},
+         {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+     luaL_newmetatable(L,HANDLE);
+     luaL_setfuncs(L,methods,0);
+--- native/tree.c
++++ native/tree.c
+@@ -40,8 +40,6 @@
+ typedef struct { Slot slots[GROUP]; } Block;
+ struct Tree {
+     LPAllocator allocator;
+-    const char *cause;
+-    int denied;
+     Storage io;
+     int dead;
+     struct Frames *frames;
+@@ -287,14 +285,7 @@
+         if (mark(t,child(p.b+i),role,depth+1,p.b+i+size(p.b+i)-(t->sealed?12:0))) return -1;
+     return 0;
+ }
+-static Tree *open_impl(const char *path,int mapped,const char *method,const char *keyfile,
+-                       const LPDevice *device,int create,const LPAllocator *a,
+-                       const LPKeyRef *ref,const char **error) {
+-    if (error) *error="PERSIST.TREE_OPEN";
+-    if (ref && (!ref->valid || !ref->frame || ref->valid(ref)!=1)) {
+-        if (error) *error="PERSIST.DENIED";
+-        return NULL;
+-    }
++Tree *tree_open_alloc(const char *path,int mapped,const char *method,const char *keyfile,const LPDevice *device,int create,const LPAllocator *a) {
+ #ifdef __NuttX__
+     if (mapped) return NULL;
+ #endif
+@@ -318,9 +309,9 @@
+         t->crc[k][i]=t->crc[0][v&255]^(v>>8);
+     }
+ #endif
+-    if (method || keyfile || ref) {
+-#ifdef LP_FRAMES
+-        t->frames=frames_open(t,method,keyfile,ref);
++    if (method || keyfile) {
++#ifdef LP_FRAMES
++        t->frames=frames_open(t,method,keyfile);
+         if (!t->frames) goto fail;
+         t->sealed=t->frames->sealed;
+ #else
+@@ -372,38 +363,8 @@
+     if (root[1-best] && mark(t,root[1-best],2,0,refs[1-best])) goto fail;
+     return t;
+ fail:
+-    if (error && t->cause) *error=t->cause;
+     tree_close(t);
+     return NULL;
+-}
+-Tree *tree_open_alloc(const char *path,int mapped,const char *method,const char *keyfile,
+-                      const LPDevice *device,int create,const LPAllocator *a) {
+-    return open_impl(path,mapped,method,keyfile,device,create,a,NULL,NULL);
+-}
+-Tree *tree_open_key(const char *path,const LPDevice *device,int create,const char *method,
+-                    const LPKeyRef *ref,const char **error) {
+-    if (!ref) { if (error) *error="PERSIST.DENIED"; return NULL; }
+-    const LPAllocator *a=NULL;
+-#ifdef LP_PLATFORM_ALLOCATOR
+-    a=lp_platform_allocator();
+-#endif
+-    return open_impl(path,0,method,NULL,device,create,a,ref,error);
+-}
+-int tree_authorized(Tree *t) {
+-    if (t->denied) return 0;
+-#ifdef LP_FRAMES
+-    Frames *f=t->frames;
+-    if (f && f->ref.valid && f->ref.valid(&f->ref)!=1) {
+-        t->denied=1;
+-        t->cause="PERSIST.DENIED";
+-        tree_cache_purge(t);
+-        wipe(f->plain,sizeof f->plain);
+-        wipe(f->scratch,sizeof f->scratch);
+-        if (f->lz) wipe(f->lz,LZ4_sizeofState());
+-        return 0;
+-    }
+-#endif
+-    return 1;
+ }
+ static Tree *open_tree(const char *path,int mapped,const char *method,const char *keyfile,
+                        const LPDevice *device,int create) {
+@@ -420,7 +381,7 @@
+ Tree *tree_open_device(const LPDevice *d,int create,const char *method,const char *keyfile) {
+     return d?open_tree(NULL,0,method,keyfile,d,create):NULL;
+ }
+-int tree_begin(Tree *t) { t->work=t->root; return !tree_authorized(t) || t->dead || !online(&t->io)?-1:0; }
++int tree_begin(Tree *t) { t->work=t->root; return t->dead || !online(&t->io)?-1:0; }
+ void tree_abort(Tree *t) {
+     t->nr=t->pendingMerges=0;
+     int had_dirty=t->nd!=0;
+@@ -629,7 +590,6 @@
+     return replace(t,d,pos,n,remove?NULL:r,out);
+ }
+ int tree_change(Tree *t,const Item *r,int remove) {
+-    if (!tree_authorized(t)) return -1;
+     Split split;
+     if (edit(t,t->work,r,remove,0,&split)) return -1;
+     t->work=split.left;
+@@ -690,7 +650,6 @@
+     return 1;
+ }
+ int tree_find(Tree *t,Item *r,int dir,int strict) {
+-    if (!tree_authorized(t)) return -1;
+     if(!dir && t->root && t->root==t->work && !t->nd) return point(t,r);
+     return t->work?seek(t,t->work,r,dir,strict,0):0;
+ }
+@@ -810,7 +769,6 @@
+     else t->trims++;
+ }
+ int tree_commit(Tree *t) {
+-    if (!tree_authorized(t)) return -1;
+     if (!t->nd) return 0;
+     if (t->dead || t->seq==UINT32_MAX) return -1;
+ #ifdef LP_FRAMES
+@@ -944,7 +902,6 @@
+     return 0;
+ }
+ int tree_compact(Tree *t,unsigned budget) {
+-    if (!tree_authorized(t)) return -1;
+     if (t->dead || !online(&t->io) || t->nd || !budget || budget>32) return -1;
+     if (!t->root) return 0;
+     if (!t->idleStarted || t->idleSeq!=t->seq) {
+--- native/tree.h
++++ native/tree.h
+@@ -4,22 +4,6 @@
+ #include <stddef.h>
+ #include "storage.h"
+ typedef struct Tree Tree;
+-/* A trusted host issues and validates the full tuple. The context and
+- * provider slot must outlive all copies. Never reuse a revoked epoch.
+- * frame: wire[0:32] AAD (fresh 12-byte nonce at 16 on seal), tag at
+- * 32, ciphertext at 48. Return 0 success, 1 failed authentication,
+- * negative provider failure. Plaintext must not escape failed opens. */
+-typedef struct LPKeyRef {
+-    void *context;
+-    uint64_t device,profile,generation,epoch;
+-    int (*valid)(const struct LPKeyRef *);
+-    int (*frame)(const struct LPKeyRef *,unsigned char *wire,
+-                 unsigned char *plain,int seal,int length);
+-} LPKeyRef;
+-struct lua_State;
+-void lp_push_key(struct lua_State *,const LPKeyRef *);
+-Tree *tree_open_key(const char *,const LPDevice *,int,const char *,const LPKeyRef *,const char **);
+-int tree_authorized(Tree *);
+ /* Callbacks are per owner. Return suitably aligned memory or NULL.
+  * Context remains valid through close. No reentry from either callback. */
+ typedef enum { LP_OWNER, LP_DIRTY, LP_TRANSFORM, LP_CACHE } LPRegion;
+--- persist/failure.lua
++++ persist/failure.lua
+@@ -1,7 +1,6 @@
+ -- Return only closed-set categories. Never forward provider messages.
+ local M={}
+ local categories={
+-    AUTH="authentication",KEY_HANDLE="denied",
+     CAPACITY="capacity",MAP_LIMIT="capacity",SPACE_LIMIT="capacity",IO="io",
+     READ="io",DEVICE_BUSY="busy",WRITE="storage",REOPEN="storage",TREE_OPEN="io",SQLITE_OPEN="io",BUSY="busy",CONFLICT="conflict",
+     PLAN="plan",NO_INDEX="plan",NO_ORDER_INDEX="plan",BUDGET="budget",
+--- persist/init.lua
++++ persist/init.lua
+@@ -38,10 +38,9 @@
+     if opts.encryption~=nil or opts.compression~=nil then
+         assert(provider=="tree","PERSIST.TRANSFORM_PROVIDER")
+         if opts.encryption~=nil then
+-            local e=opts.encryption
+-            assert(type(e)=="table" and ((type(e.keyRef)=="userdata" and e.keyFile==nil)
+-                or (e.keyRef==nil and type(e.keyFile)=="string" and e.keyFile~=""
+-                and not e.keyFile:find("%z"))),"PERSIST.KEY_HANDLE")
++            assert(type(opts.encryption)=="table" and type(opts.encryption.keyFile)=="string"
++                and opts.encryption.keyFile~="" and not opts.encryption.keyFile:find("%z"),
++                "PERSIST.KEY_HANDLE")
+         end
+         if opts.compression~=nil then
+             assert(({pack=true,prefix=true,lz4=true,zstd=true})[opts.compression],"PERSIST.COMPRESSION")
+@@ -487,7 +486,6 @@
+             return assert(self.collections[name],"PERSIST.COLLECTION")
+         end})
+         local value=atomic(fn,scope)
+-        if self.env.checkKey then self.env:checkKey() end
+         assert(not self.failed,"PERSIST.ABORTED")
+         if not next(self.pending) and not (job and self.journal) then t:abort() return value end
+         if capture then capture.phase="prepare" end
+@@ -497,7 +495,6 @@
+         if self.revision==0 then t:put("format",self.format) end
+         t:put("revision",tostring(self.revision+1))
+         if self.policy then assert(self.env:authority()==self.authority,"PERSIST.DENIED") end
+-        if self.env.checkKey then self.env:checkKey() end
+         if capture then capture.phase,capture.certainty="commit","unknown" end
+         t:commit()
+         if capture then capture.phase,capture.certainty="publish","committed" end
+--- persist/observe.lua
++++ persist/observe.lua
+@@ -82,7 +82,6 @@
+     return value
+ end
+ local function refresh(s,shared)
+-    if s.db.env.checkKey then s.db.env:checkKey() end
+     -- Reuse only identical declarative windows in this dispatch. Each
+     -- subscriber still owns its previous state and receives a separate diff.
+     local cache=shared and not s.q.stats and not s.db.policy and s.mode=="diff" and not s.q.filters
+@@ -277,7 +276,6 @@
+         reaction=job and job.rule.name,chain=job and job.chain.root}
+ end
+ function DB:dispatch(limit)
+-    if self.env.checkKey then self.env:checkKey() end
+     assert(not self.dispatching and not self.writer and not self.reading and not self.closed,
+         "PERSIST.BUSY")
+     assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+--- persist/providers/native.lua
++++ persist/providers/native.lua
+@@ -4,22 +4,17 @@
+     if opts.compression or opts.encryption then
+         assert(native.frames==1,"PERSIST.TRANSFORM_UNAVAILABLE")
+     end
+-    local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves)
++    local h=native.open(path,opts.provider,opts.compression,opts.encryption and opts.encryption.keyFile,opts.maxBytes,opts.trimBytes,opts.mergeLeaves)
+     if opts.cachePages then
+         if not h.cacheLimit then h:close() error("PERSIST.CACHE_PROVIDER") end
+         h:cacheLimit(opts.cachePages)
+     end
+-    local guarded=opts.encryption and opts.encryption.keyRef
+     local active
+     local env={compact=native.compact,largeWindows=native.largeWindows}
+-    if guarded then
+-        function env:checkKey() h:authorize() end
+-    end
+     if opts.provider~="sqlite" and h.window then
+-        function env:window(...) if guarded then h:authorize() end return h:window(...) end
++        function env:window(...) return h:window(...) end
+         if native.lookup then
+             function env:lookup(prefix,read,projection,packed,covered)
+-                if guarded then h:authorize() end
+                 return h:window(prefix,false,1,read,projection,packed,covered,true)
+             end
+         end
