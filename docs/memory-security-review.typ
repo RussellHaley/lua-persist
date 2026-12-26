@@ -66,6 +66,8 @@ Measure cold start, warm requests, exhaustion, state shutdown, peak internal byt
 #pagebreak()
 = Hardening plan and acceptance tests
 == 1. Revoke while idle
+The SDK now provides `owner:retire()` for the trusted policy owner. It closes admission and drives cleanup without another client request when the host schedules it on the owner worker. Host lock-event wiring and retirement of copies held by other components remain integration work. See `developer.typ` for status handling and `idle-cleanup-benchmark.typ` for the encrypted host study.
+
 Invalidate the session generation and block delivery immediately. Schedule cleanup on the serialized owner without waiting for the next request. Close sensitive subscriptions, discard queued results and retire UI references. Reconcile in-flight writes using checked outcomes. Do not replay an uncertain commit. Purge and close when safe. Quarantine an owner on cleanup failure and report it without sensitive values. Never return its pool for reuse until cleared.
 
 Test idle lock, profile switch, revocation during reads and commits, suspended observers and failed sync or close. Verify zero stale deliveries and measure both denial latency and cleanup latency. Include a test where no further client call arrives.

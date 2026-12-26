@@ -8,14 +8,15 @@ local function deny(db)
     error("PERSIST.DENIED",0)
 end
 local function valid(db,phase)
+    if db.retiring then return false end
     local guard=db.guard
-    if guard:authority()~=db.authority then return false end
+    if guard:authority()~=db.authority or db.retiring then return false end
     if db.binding and db.binding.denied then return false end
     if db.binding and guard.valid then
         local b=db.binding
-        return guard:valid(b.token,phase)==true
+        if guard:valid(b.token,phase)~=true then return false end
     end
-    return true
+    return not db.retiring
 end
 function M.live(db,phase)
     local ok,yes=pcall(valid,db,phase)

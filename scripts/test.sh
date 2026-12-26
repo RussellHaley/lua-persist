@@ -28,6 +28,7 @@ for backend in "$@"; do
     fi
 done
 lua spec/sdk/security.lua
+lua spec/sdk/retire.lua
 lua spec/sdk/maintenance-faults.lua "$temp/maintenance-fault"
 lua spec/sdk/maintenance-recovery.lua "$temp/maintenance-recovery"
 lua spec/faults.lua "$temp/damage"

@@ -600,6 +600,7 @@ function DB:_write(fn,job)
         t:put("revision",tostring(self.revision+1))
         if self.policy then self.policy.live(self,"commit") end
         if self.env.checkKey then self.env:checkKey() end
+        if self.retiring then self.policy.live(self,"commit") end
         if capture then capture.phase,capture.certainty="commit","unknown" end
         t:commit()
         if capture then capture.phase,capture.certainty="publish","committed" end

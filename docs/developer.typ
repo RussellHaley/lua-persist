@@ -677,6 +677,25 @@ See `docs/memory-security-review.typ` for measured clearing costs, cache policy 
 
 The current native `cacheLimit(pages,true)` clears cached pages, frame wire, plaintext, scratch and LZ4 state. The previous SDK cleared only cached pages on explicit purge. Neither operation revokes an application reference. Earlier experimental measurements are in `memory-hardening.typ`. For the implemented configuration and costs see `ram32.typ`.
 
+== Trusted lock and revocation
+Use the owner returned by `persist.open(path, {policy=guard, ...})`. The handset or service invalidates its own authority generation and schedules `owner:retire()` on the owner’s serialized worker, even if there are no client requests. Retire an owner once per authority lifetime. Unlock creates a new owner after successful cleanup and any required reconciliation.
+
+```lua
+-- Run on the serialized storage worker after invalidating the grant.
+local ok, status = owner:retire()
+if not status.closed then
+    -- Keep admission closed. Retry on the worker when the operation unwinds.
+elseif status.reconcile then
+    -- Reconcile storage state before reopening for the next authority.
+elseif ok and status.checked then
+    -- The old owner has been released and checked shutdown succeeded.
+end
+```
+
+Retirement fences request admission immediately. When called during an active request it returns `BUSY`, suppresses delivery, and retries cleanup as the request unwinds. The caller can call retire again to inspect the outcome. Responses report whether the handle was consumed (`closed`), whether checked shutdown ran (`checked`), a stable `code`, native close `flags`, and whether storage recovery is needed (`reconcile`). A consumed owner must be reopened to resume. An unchecked teardown can release memory after a revoked key or an uncertain commit. It provides no new durability evidence. The service owns reconciliation and must suppress UI or transport delivery from stale generations. A Lua row previously returned to a caller remains readable there.
+
+The request proxy has no retire method. Discover support through `owner:capabilities().policy.retire`. Run `spec/sdk/retire.lua` and the host recovery suite to exercise idle cleanup and the encrypted pool.
+
 = Internal SRAM build
 Compile both native translation units with `LP_FRAMES`, `LP_INTERNAL_RAM32` and consistent LZ4 configuration. The tests used `LZ4_MEMORY_USAGE=12` in both the SDK and LZ4. Use an authorized key reference for deployment. Omit `LP_PLATFORM_ALLOCATOR`. Provide a dedicated internal SRAM region for `.lp_internal` with 512-byte alignment, at least 384 KiB and exclusive end symbols `__lp_sram_start` and `__lp_sram_end`. Adapt the synthetic linker example in `spec/ram32/link.ld` to the verified board map. Exclude this region from the heap, stacks and DMA buffers. Check the link map and hardware access controls. The address guard trusts the linker. Never define `LP_RAM32_HOST_TEST` in firmware. It bypasses the linker check in host tests and the isolated simulator.
 

@@ -30,3 +30,4 @@ Standalone CRUD,specification,benchmark-full,Versioned v2 baseline,Host default 
 SDK lifecycle,specification,benchmark-sdk,Keep lifecycle and forced collection separate,Standalone encrypted owner
 Million-row workload,specification,benchmark-scale,Verify capacity apart from provider rankings,Encrypted only
 Random-100 cache study,random100,benchmarks/random100.py,Retain original eviction policy,Small workloads regressed
+Trusted idle cleanup,idle-cleanup-benchmark,benchmarks/retire.py,Keep the trusted owner retirement path,Encrypted 32-page host only
