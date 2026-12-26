@@ -256,6 +256,30 @@ static int seek(lua_State *L) {
     lua_pushlstring(L,(char *)r.value,r.m);
     return 2;
 }
+/* Batch exact reads in one binding call. The caller owns the transaction. */
+static int many(lua_State *L) {
+    Store *s=handle(L);
+    if(s->active!=1 || !s->tree) return luaL_error(L,"PERSIST.READ_ONLY");
+    luaL_checktype(L,2,LUA_TTABLE);
+    size_t n=lua_rawlen(L,2);
+    luaL_argcheck(L,n<=256,2,"batch");
+    lua_createtable(L,(int)n,0);
+    int out=lua_gettop(L);
+    for(size_t i=1;i<=n;i++){
+        Item r;
+        lua_rawgeti(L,2,(lua_Integer)i);
+        luaL_checktype(L,-1,LUA_TSTRING);
+        size_t len;
+        const char *key=luaL_checklstring(L,-1,&len);
+        luaL_argcheck(L,len<=sizeof r.key,2,"key");
+        memcpy(r.key,key,len);r.n=(int)len;
+        int rc=tree_find(s->tree,&r,0,0);
+        if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
+        if(rc){lua_pushlstring(L,(char *)r.value,r.m);lua_rawseti(L,out,(lua_Integer)i);}
+        lua_pop(L,1);
+    }
+    return 1;
+}
 typedef struct {TreeCursor cursor;unsigned generation;int reverse,done;} Scan;
 static int next_item(lua_State *L) {
     Store *s=luaL_checkudata(L,lua_upvalueindex(1),HANDLE);
@@ -382,7 +406,7 @@ static int now(lua_State *L) {
 }
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
-        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+        {"window",window},{"cursor",cursor},{"seek",seek},{"many",many},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
     luaL_newmetatable(L,HANDLE);
     luaL_setfuncs(L,methods,0);
     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
@@ -397,6 +421,7 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushboolean(L,1); lua_setfield(L,-2,"staging");
     lua_pushboolean(L,1); lua_setfield(L,-2,"largeWindows");
     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
+    lua_pushboolean(L,1); lua_setfield(L,-2,"many");
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
     lua_pushcfunction(L,open_db); lua_setfield(L,-2,"open");
     lua_pushcfunction(L,now); lua_setfield(L,-2,"clock");

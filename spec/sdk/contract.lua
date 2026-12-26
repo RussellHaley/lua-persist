@@ -52,6 +52,19 @@ fails("PLAN",function() q:thenBy("id"):page(12) end)
 fails("PROJECTION",function() q:select({"id","id"}) end)
 local many=c:getMany({2,90,2})
 assert(many[1].found and not many[2].found and many[3].value.id==2 and many[1].value~=many[3].value)
+local ids={}
+for i=1,100 do ids[i]=i%3==0 and 90 or 2 end
+local function checkMany()
+    local rows,stats=c:getMany(ids,{stats=true})
+    assert(stats.lookups==100 and stats.found==67 and stats.decodedBytes>0)
+    for i,id in ipairs(ids) do
+        assert(rows[i].id==id and rows[i].found==(id==2))
+        if id==2 then assert(rows[i].value.id==2) end
+    end
+    assert(rows[1].value~=rows[2].value)
+end
+checkMany()
+db:transaction(checkMany)
 assert(not pcall(db.transaction,db,function() c:update(36,{archived=true}) error("rollback") end))
 assert(q:first().id==36)
 local row,revision=c:getWithRevision(36)

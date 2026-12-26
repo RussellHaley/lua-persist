@@ -353,9 +353,16 @@ function C:getMany(ids,opts)
     local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
     local rows=self.db:_read(function(t)
         local results={}
+        local values
+        if t.many and not self.db.writer then
+            local keys={}
+            for i=1,n do keys[i]=key(self,ids[i]) end
+            values=t:many(keys)
+        end
         for i=1,n do
             local id=ids[i]
-            local raw=t:get(key(self,id))
+            local raw
+            if values then raw=values[i] else raw=t:get(key(self,id)) end
             if stats then
                 stats.lookups=stats.lookups+1
                 if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
