@@ -17,7 +17,7 @@ Introduce Standard, Private, Sensitive and Secret policies after their underlyin
 
 == 5. Hardware and cache qualification
 Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on real boards. Evaluate an authenticated encrypted secondary cache in external memory. Require evidence for freshness, power loss and failure handling before deployment.
-== Deferred · online index management
+== Low priority · deferred online index management
 Online creation, removal and repair remain deferred. Incremental catch-up requires a stable snapshot, atomic transaction deltas including deletes and old keys, bounded replay and a verified watermark. Online repair also needs a transactional catalog epoch, reader retirement and stale cursor handling. Do not enable these capabilities without the protocol and failure tests in the Astra review.
 
 #pagebreak()
