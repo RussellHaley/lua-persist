@@ -1,0 +1,14 @@
+#import "style.typ": *
+#show: template.with("Handset lock and storage retirement", version:"0.4 design")
+
+= The lock event owns cleanup
+
+The handset fences application access and revokes its profile key lease. It signals the serialized storage worker even when there are no pending requests. The worker cancels queued operations that have yet to enter the backend, waits for an admitted operation to unwind, then retires the storage VM under the database mutex before reporting worker completion. Desktop teardown releases the profile ownership lock and the key lease. The NuttX simulator path closes its storage VM and frees the frame-provider cipher context under the same worker discipline.
+
+The current handset uses a guarded storage wrapper. It releases that wrapper's owner on revocation. The SDK Private profile uses its own trusted `owner:retire()` contract. Opting the handset into Private requires a separate integration and qualification of its application read and write contracts. A release after key revocation frees the owner and leaves durability to the recorded transaction outcome. When a write result is interrupted, the handset reports the available certainty and retains reconciliation responsibility.
+
+== Desktop simulator evidence
+
+Isolated builds with the current handset pin and the development candidate used disposable encrypted LPS3 profiles. The test exercised manual F6 lock, idle timeout, focus loss, suspension, and opaque key revocation. For each event, it verified that the process held the profile before the event and that a second process could acquire the file lock while the handset remained alive and blocked in its test script. The script issued no storage request after the event. A fresh process reopened the same profile and verified its committed draft. This demonstrates release before process exit or another storage request. The protected LMDB path also passed the same manual-lock, live-release and reopen checks on both builds.
+
+The operator, LPS3 operator, access integration, RC3 storage and tree recovery CTests also passed in the candidate build. Reproduce with CTest `phone-lp-idle-retirement` in an isolated LPS3 fixture build. Relevant code is in `services/contact_worker.c`, `ui/native/phone_store.c`, and `ui/native/persist_bridge.inc` in the handset repository. The fixture lives in `tests/idle_storage_retirement.py` and its Lua companion. In the NuttX simulator, `tools/handset-dev sim ce` built the CE and IE fixtures and passed the integrated run. Four create and restart cases reported idle storage retirement. The lock fixture waited for worker completion, checked that the service VM and cipher were released, and submitted no storage request. The run also checked the existing startup rejection for an altered app bundle. Physical hardware isolation remains a board qualification task.
