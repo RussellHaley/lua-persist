@@ -1,0 +1,288 @@
+{
+  "sdk/before": {
+    "persist/codec.lua": [
+      "spec/history/sdk/before/persist/codec.lua",
+      "90c763850bee31512eb8cd2353b67c8d8122c453bf35d1d887349acbb9391a93"
+    ],
+    "persist/compat.lua": [
+      "spec/history/sdk/before/persist/compat.lua",
+      "8f11638e39593cae74deb92deaff2a630f2b49a21df78940830ae575b3253f0e"
+    ],
+    "persist/defaults.lua": [
+      "spec/history/sdk/before/persist/defaults.lua",
+      "1728ada6d242a127803ef58bacd35fea1a3c714638421c91f64184f4e518798e"
+    ],
+    "persist/errors.lua": [
+      "spec/history/sdk/before/persist/errors.lua",
+      "e3c83d13afd6989ce442409318a398ba22d92552b77f3fb1a285285ae291cef6"
+    ],
+    "persist/init.lua": [
+      "spec/history/sdk/before/persist/init.lua",
+      "37e17f22e46bb0ba448d3d208f4cec82bca1b3924500a3db0ee09f912f476347"
+    ],
+    "persist/intent.lua": [
+      "spec/history/sdk/before/persist/intent.lua",
+      "ac86ace00cf0a54c3c93e05b9c0a933c581274c08ceb7474c93141cf736ce644"
+    ],
+    "persist/interchange.lua": [
+      "spec/history/sdk/before/persist/interchange.lua",
+      "45d6e1aad90264080628c511516ed3322931409cc525ee1660b0a70fcf75b57b"
+    ],
+    "persist/journal.lua": [
+      "spec/history/sdk/before/persist/journal.lua",
+      "eab7a3b6be2e1b60dcdf70cebd34f5b8c051bf07a9acb8e4e9fd3f8ade83580f"
+    ],
+    "persist/legacy.lua": [
+      "spec/history/sdk/before/persist/legacy.lua",
+      "89a140b9de84ffe4fc1bc2b98d535ff331edf2344a94442cce8571aa4cc01edf"
+    ],
+    "persist/lmdb-flags.lua": [
+      "spec/history/sdk/before/persist/lmdb-flags.lua",
+      "e714aff55847318638385f2a9c741e9e8c4818957bc333eb3b7669c73efc85a9"
+    ],
+    "persist/migrate.lua": [
+      "spec/history/sdk/before/persist/migrate.lua",
+      "7008f4aa22f4f5f8b0aceca722a81363d1595cb60d04756a2b197b707e60bf4c"
+    ],
+    "persist/observe.lua": [
+      "spec/history/sdk/before/persist/observe.lua",
+      "df56eb277568f20708bc75e6373a61ebec7dddaf81a5a9f921a6aa75564c1ab2"
+    ],
+    "persist/packed.lua": [
+      "spec/history/sdk/before/persist/packed.lua",
+      "c7cc04934ba138b6a59818aec06cf4c750ebc0b399e9b90a233ef39281466f02"
+    ],
+    "persist/printpath.lua": [
+      "spec/history/sdk/before/persist/printpath.lua",
+      "a5bf04bde35880ddcdc83c1216ba3f192e504acab0956939d89e7b4814a49fbc"
+    ],
+    "persist/providers/lmdb.lua": [
+      "spec/history/sdk/before/persist/providers/lmdb.lua",
+      "86e634cf9c682bb52a1e9a92ce0028998c9ee56276ae1d18ae365c5fa3b75fa3"
+    ],
+    "persist/providers/memory.lua": [
+      "spec/history/sdk/before/persist/providers/memory.lua",
+      "9c311ed2753f133049621784d0499151941fb4522948d7bbf77628768d4ad012"
+    ],
+    "persist/providers/native.lua": [
+      "spec/history/sdk/before/persist/providers/native.lua",
+      "06d0b12f6eceac7536519645d0ce9cbe95b1cffac20749de7abb3211582e16d7"
+    ],
+    "persist/ptable.lua": [
+      "spec/history/sdk/before/persist/ptable.lua",
+      "6a6508647c7e63df3fab940cf6bbe254c9d722d1b3d69f60107e837e7d27af84"
+    ],
+    "persist/query.lua": [
+      "spec/history/sdk/before/persist/query.lua",
+      "e0c8ce56691864a4de71da9ee3657203b5ac22756d4e0ec31d7f08ca5716fe35"
+    ],
+    "persist/record.lua": [
+      "spec/history/sdk/before/persist/record.lua",
+      "0984a7f3a9956a67245bca2179fdf7347c9b81fe7efad793cf8730f8a3581fad"
+    ],
+    "persist/serpent.lua": [
+      "spec/history/sdk/before/persist/serpent.lua",
+      "b6758852c468b79b4f70346c4fa63256bb1744362387ad3f650b86f20177c236"
+    ],
+    "persist/serpent_helpers.lua": [
+      "spec/history/sdk/before/persist/serpent_helpers.lua",
+      "2c3b9fec9b70ac4a2f5745d4289b799ad756084d27fd80825a0da320d6d7e9d9"
+    ]
+  },
+  "cost/rc1": {
+    "persist/codec.lua": [
+      "spec/history/sdk/before/persist/codec.lua",
+      "90c763850bee31512eb8cd2353b67c8d8122c453bf35d1d887349acbb9391a93"
+    ],
+    "persist/compat.lua": [
+      "spec/history/sdk/before/persist/compat.lua",
+      "8f11638e39593cae74deb92deaff2a630f2b49a21df78940830ae575b3253f0e"
+    ],
+    "persist/defaults.lua": [
+      "spec/history/sdk/before/persist/defaults.lua",
+      "1728ada6d242a127803ef58bacd35fea1a3c714638421c91f64184f4e518798e"
+    ],
+    "persist/errors.lua": [
+      "spec/history/sdk/before/persist/errors.lua",
+      "e3c83d13afd6989ce442409318a398ba22d92552b77f3fb1a285285ae291cef6"
+    ],
+    "persist/init.lua": [
+      "spec/history/cost/rc1/persist/init.lua",
+      "c2bca147540aa49de16338fb283dc2a96b9e4495ee54e0af4c024ab793888482"
+    ],
+    "persist/intent.lua": [
+      "spec/history/sdk/before/persist/intent.lua",
+      "ac86ace00cf0a54c3c93e05b9c0a933c581274c08ceb7474c93141cf736ce644"
+    ],
+    "persist/interchange.lua": [
+      "spec/history/sdk/before/persist/interchange.lua",
+      "45d6e1aad90264080628c511516ed3322931409cc525ee1660b0a70fcf75b57b"
+    ],
+    "persist/journal.lua": [
+      "spec/history/sdk/before/persist/journal.lua",
+      "eab7a3b6be2e1b60dcdf70cebd34f5b8c051bf07a9acb8e4e9fd3f8ade83580f"
+    ],
+    "persist/legacy.lua": [
+      "spec/history/sdk/before/persist/legacy.lua",
+      "89a140b9de84ffe4fc1bc2b98d535ff331edf2344a94442cce8571aa4cc01edf"
+    ],
+    "persist/lmdb-flags.lua": [
+      "spec/history/sdk/before/persist/lmdb-flags.lua",
+      "e714aff55847318638385f2a9c741e9e8c4818957bc333eb3b7669c73efc85a9"
+    ],
+    "persist/migrate.lua": [
+      "spec/history/sdk/before/persist/migrate.lua",
+      "7008f4aa22f4f5f8b0aceca722a81363d1595cb60d04756a2b197b707e60bf4c"
+    ],
+    "persist/observe.lua": [
+      "spec/history/cost/rc1/persist/observe.lua",
+      "0708c06704b4ab63cbd4b3c9240e6803ed57b4a6c43942fe5eca27a082c8b7c6"
+    ],
+    "persist/packed.lua": [
+      "spec/history/cost/rc1/persist/packed.lua",
+      "ae9a8b10799af8ed873d0cbdc1d72c4ed2276c16762e005072bbe21ac56570ac"
+    ],
+    "persist/printpath.lua": [
+      "spec/history/sdk/before/persist/printpath.lua",
+      "a5bf04bde35880ddcdc83c1216ba3f192e504acab0956939d89e7b4814a49fbc"
+    ],
+    "persist/providers/lmdb.lua": [
+      "spec/history/sdk/before/persist/providers/lmdb.lua",
+      "86e634cf9c682bb52a1e9a92ce0028998c9ee56276ae1d18ae365c5fa3b75fa3"
+    ],
+    "persist/providers/memory.lua": [
+      "spec/history/cost/rc1/persist/providers/memory.lua",
+      "1ee2ade9bbb4fa40ac3726e4e93b29f8c51144311eba566564350c59af9aba27"
+    ],
+    "persist/providers/native.lua": [
+      "spec/history/cost/rc1/persist/providers/native.lua",
+      "d349162d4187075a14c96e68bb13e6fbae3a95af48970d86aec32240f8cb97aa"
+    ],
+    "persist/ptable.lua": [
+      "spec/history/sdk/before/persist/ptable.lua",
+      "6a6508647c7e63df3fab940cf6bbe254c9d722d1b3d69f60107e837e7d27af84"
+    ],
+    "persist/query.lua": [
+      "spec/history/cost/rc1/persist/query.lua",
+      "ad4b4bb0e11034e42a1e338b354d3f0ac3dfc9028b1eb36a073300e969a8e6c1"
+    ],
+    "persist/ranges.lua": [
+      "spec/history/cost/rc1/persist/ranges.lua",
+      "710cc7fe80cdd73fa4cc972a54fe1482f2885934c325c67b9c73f0c313e0d0ec"
+    ],
+    "persist/rebuild.lua": [
+      "spec/history/cost/rc1/persist/rebuild.lua",
+      "a69925e2677c0ed29bb3f9817c967e73cf70492515b668bfdece13cc90989e96"
+    ],
+    "persist/record.lua": [
+      "spec/history/sdk/before/persist/record.lua",
+      "0984a7f3a9956a67245bca2179fdf7347c9b81fe7efad793cf8730f8a3581fad"
+    ],
+    "persist/serpent.lua": [
+      "spec/history/sdk/before/persist/serpent.lua",
+      "b6758852c468b79b4f70346c4fa63256bb1744362387ad3f650b86f20177c236"
+    ],
+    "persist/serpent_helpers.lua": [
+      "spec/history/sdk/before/persist/serpent_helpers.lua",
+      "2c3b9fec9b70ac4a2f5745d4289b799ad756084d27fd80825a0da320d6d7e9d9"
+    ]
+  },
+  "cost/write": {
+    "persist/codec.lua": [
+      "spec/history/sdk/before/persist/codec.lua",
+      "90c763850bee31512eb8cd2353b67c8d8122c453bf35d1d887349acbb9391a93"
+    ],
+    "persist/compat.lua": [
+      "spec/history/sdk/before/persist/compat.lua",
+      "8f11638e39593cae74deb92deaff2a630f2b49a21df78940830ae575b3253f0e"
+    ],
+    "persist/defaults.lua": [
+      "spec/history/sdk/before/persist/defaults.lua",
+      "1728ada6d242a127803ef58bacd35fea1a3c714638421c91f64184f4e518798e"
+    ],
+    "persist/errors.lua": [
+      "spec/history/sdk/before/persist/errors.lua",
+      "e3c83d13afd6989ce442409318a398ba22d92552b77f3fb1a285285ae291cef6"
+    ],
+    "persist/init.lua": [
+      "spec/history/cost/write/persist/init.lua",
+      "91949bd093f936f6e99cdc5707eb035887ba150c67e9b8e178965af804d8ee9c"
+    ],
+    "persist/intent.lua": [
+      "spec/history/sdk/before/persist/intent.lua",
+      "ac86ace00cf0a54c3c93e05b9c0a933c581274c08ceb7474c93141cf736ce644"
+    ],
+    "persist/interchange.lua": [
+      "spec/history/sdk/before/persist/interchange.lua",
+      "45d6e1aad90264080628c511516ed3322931409cc525ee1660b0a70fcf75b57b"
+    ],
+    "persist/journal.lua": [
+      "spec/history/sdk/before/persist/journal.lua",
+      "eab7a3b6be2e1b60dcdf70cebd34f5b8c051bf07a9acb8e4e9fd3f8ade83580f"
+    ],
+    "persist/legacy.lua": [
+      "spec/history/sdk/before/persist/legacy.lua",
+      "89a140b9de84ffe4fc1bc2b98d535ff331edf2344a94442cce8571aa4cc01edf"
+    ],
+    "persist/lmdb-flags.lua": [
+      "spec/history/sdk/before/persist/lmdb-flags.lua",
+      "e714aff55847318638385f2a9c741e9e8c4818957bc333eb3b7669c73efc85a9"
+    ],
+    "persist/migrate.lua": [
+      "spec/history/sdk/before/persist/migrate.lua",
+      "7008f4aa22f4f5f8b0aceca722a81363d1595cb60d04756a2b197b707e60bf4c"
+    ],
+    "persist/observe.lua": [
+      "spec/history/cost/rc1/persist/observe.lua",
+      "0708c06704b4ab63cbd4b3c9240e6803ed57b4a6c43942fe5eca27a082c8b7c6"
+    ],
+    "persist/packed.lua": [
+      "spec/history/cost/rc1/persist/packed.lua",
+      "ae9a8b10799af8ed873d0cbdc1d72c4ed2276c16762e005072bbe21ac56570ac"
+    ],
+    "persist/printpath.lua": [
+      "spec/history/sdk/before/persist/printpath.lua",
+      "a5bf04bde35880ddcdc83c1216ba3f192e504acab0956939d89e7b4814a49fbc"
+    ],
+    "persist/providers/lmdb.lua": [
+      "spec/history/sdk/before/persist/providers/lmdb.lua",
+      "86e634cf9c682bb52a1e9a92ce0028998c9ee56276ae1d18ae365c5fa3b75fa3"
+    ],
+    "persist/providers/memory.lua": [
+      "spec/history/cost/rc1/persist/providers/memory.lua",
+      "1ee2ade9bbb4fa40ac3726e4e93b29f8c51144311eba566564350c59af9aba27"
+    ],
+    "persist/providers/native.lua": [
+      "spec/history/cost/rc1/persist/providers/native.lua",
+      "d349162d4187075a14c96e68bb13e6fbae3a95af48970d86aec32240f8cb97aa"
+    ],
+    "persist/ptable.lua": [
+      "spec/history/sdk/before/persist/ptable.lua",
+      "6a6508647c7e63df3fab940cf6bbe254c9d722d1b3d69f60107e837e7d27af84"
+    ],
+    "persist/query.lua": [
+      "spec/history/cost/rc1/persist/query.lua",
+      "ad4b4bb0e11034e42a1e338b354d3f0ac3dfc9028b1eb36a073300e969a8e6c1"
+    ],
+    "persist/ranges.lua": [
+      "spec/history/cost/write/persist/ranges.lua",
+      "4491bd72cd8d96edf2e10bf23a0c0e7538c815f10967b892f9acddf4498a1654"
+    ],
+    "persist/rebuild.lua": [
+      "spec/history/cost/rc1/persist/rebuild.lua",
+      "a69925e2677c0ed29bb3f9817c967e73cf70492515b668bfdece13cc90989e96"
+    ],
+    "persist/record.lua": [
+      "spec/history/sdk/before/persist/record.lua",
+      "0984a7f3a9956a67245bca2179fdf7347c9b81fe7efad793cf8730f8a3581fad"
+    ],
+    "persist/serpent.lua": [
+      "spec/history/sdk/before/persist/serpent.lua",
+      "b6758852c468b79b4f70346c4fa63256bb1744362387ad3f650b86f20177c236"
+    ],
+    "persist/serpent_helpers.lua": [
+      "spec/history/sdk/before/persist/serpent_helpers.lua",
+      "2c3b9fec9b70ac4a2f5745d4289b799ad756084d27fd80825a0da320d6d7e9d9"
+    ]
+  }
+}
