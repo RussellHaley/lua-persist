@@ -10,7 +10,7 @@ Measure random p95 alongside median reads, cache misses and elapsed time for the
 The first release provides frozen-source, single-collection replacement with bounded checkpoints and independent verification. See the offline maintenance report and developer contract. The host owns authority, activation and retirement.
 
 == 3. Memory hardening
-Start with invalidated slots, stack temporaries and cleanup on errors. Add revocation while idle and retirement of outstanding results, autosave buffers and observer snapshots. Measure a wiping allocator and a separate sensitive Lua state independently. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
+Trusted idle retirement and wiping of detached encrypted cache slots are implemented. Next audit native stack temporaries and error paths, and retire outstanding results and autosave buffers at their owners. Measure a wiping allocator and a separate sensitive Lua state independently. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
 
 == 4. Security configuration
 The open API accepts Standard as an explicit selection of existing behavior. Private, Sensitive and Secret are reserved and rejected before provider open.

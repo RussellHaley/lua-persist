@@ -31,3 +31,4 @@ SDK lifecycle,specification,benchmark-sdk,Keep lifecycle and forced collection s
 Million-row workload,specification,benchmark-scale,Verify capacity apart from provider rankings,Encrypted only
 Random-100 cache study,random100,benchmarks/random100.py,Retain original eviction policy,Small workloads regressed
 Trusted idle cleanup,idle-cleanup-benchmark,benchmarks/retire.py,Keep the trusted owner retirement path,Encrypted 32-page host only
+Encrypted cache residue,native-cache-cleanup,benchmark-sdk,Clear detached encrypted frame slots,Host latency and synthetic slot checks
