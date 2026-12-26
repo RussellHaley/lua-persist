@@ -3,7 +3,7 @@ from hashlib import sha256
 import re,os
 base=Path("build/sdk")
 base.mkdir(parents=True,exist_ok=True)
-rock=Path("lua-persist-0.3.0rc3-1.rockspec")
+rock=Path("lua-persist-0.3.0rc4-1.rockspec")
 modules=[Path(f) for f in re.findall(r'"(persist/[^"]+.lua)"',rock.read_text())]
 lm=Path("build/lmdb/libraries/liblmdb")
 phone=Path(os.environ.get("PHONE_ROOT",Path.home()/"feature-phone/software"))

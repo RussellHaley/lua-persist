@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("SDK roadmap", version:"0.3 RC3")
+#show: template.with("SDK roadmap", version:"0.3 RC4")
 = LuaPersist development priorities
 #note[*Current baseline.* The working SDK includes observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
 
