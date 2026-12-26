@@ -188,7 +188,7 @@ function M.step(source,target,generation,budget,links)
         return {verified=true,rows=s.count,generation=generation,sourceId=identity[7],
             candidateId=codec.decode(s.id)[6],sourceRevision=identity[2],candidateRevision=s.rev}
     end
-    local rows,keys,used,visits,last={}, {},0,0,s.key
+    local rows,keys,sizes,used,visits,last={}, {},{},0,0,s.key
     if s.phase=="copy" or s.phase=="primary" or s.phase=="links" then
         using(source,function(db,c,id)
             assert(codec.encode({generation,db.revision,db.format,c.name,c.tag,c.schema,id})==codec.encode(identity),"PERSIST.MIGRATION")
@@ -204,6 +204,7 @@ function M.step(source,target,generation,budget,links)
                     if used+n>budget.bytes or visits+1>budget.visits then break end
                     rows[#rows+1]=row
                     keys[#keys+1]=k
+                    sizes[#sizes+1]=n
                     used,visits,last=used+n,visits+1,k
                 end
             end)
@@ -216,9 +217,9 @@ function M.step(source,target,generation,budget,links)
             local accepted,cost,work=0,0,0
             for i,row in ipairs(rows) do
                 local es=entries(c,row)
-                local n=#primary(c,row.id)+#c.encode({data=row,rev=db.revision+1})
+                local n=sizes[i]+#primary(c,row.id)+#c.encode({data=row,rev=db.revision+1})
                 for _,e in ipairs(es) do n=n+#e[1]+#e[2] end
-                local v=#es+1
+                local v=#es+2
                 assert(n<=budget.bytes and v<=budget.visits,"PERSIST.OVERSIZED")
                 if cost+n>budget.bytes or work+v>budget.visits then break end
                 accepted,cost,work=i,cost+n,work+v
@@ -241,10 +242,10 @@ function M.step(source,target,generation,budget,links)
                     local raw=t:get(pk)
                     check(raw and codec.encode(c.decode(raw,row.id).data)==codec.encode(row))
                     local es=entries(c,row)
-                    local n=#pk+#raw
+                    local n=sizes[j]+#pk+#raw
                     for _,e in ipairs(es) do n=n+#e[1]+#e[2] end
-                    assert(#es+1<=budget.visits and n<=budget.bytes,"PERSIST.OVERSIZED")
-                    if cost+n>budget.bytes or work+#es+1>budget.visits then break end
+                    assert(#es+2<=budget.visits and n<=budget.bytes,"PERSIST.OVERSIZED")
+                    if cost+n>budget.bytes or work+#es+2>budget.visits then break end
                     for _,e in ipairs(es) do check(t:get(e[1])==e[2]) end
                     accepted,cost,work=j,cost+n,work+#es+1
                     s.expected=s.expected+#es
