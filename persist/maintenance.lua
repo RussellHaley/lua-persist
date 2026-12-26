@@ -185,7 +185,8 @@ function M.step(source,target,generation,budget,links)
         check(codec.encode({identity,db.format,c.name,c.tag,c.schema,id})==s.id)
     end
     if s.phase=="verified" then
-        return {verified=true,rows=s.count,generation=generation,sourceRevision=identity[2],candidateRevision=s.rev}
+        return {verified=true,rows=s.count,generation=generation,sourceId=identity[7],
+            candidateId=codec.decode(s.id)[6],sourceRevision=identity[2],candidateRevision=s.rev}
     end
     local rows,keys,used,visits,last={}, {},0,0,s.key
     if s.phase=="copy" or s.phase=="primary" or s.phase=="links" then
@@ -196,10 +197,10 @@ function M.step(source,target,generation,budget,links)
                 while #rows<(s.phase=="links" and 1 or budget.rows) do
                     local k,v=t:seek(last or c.prefix,false,last~=nil)
                     if not k or k:sub(1,#c.prefix)~=c.prefix then break end
-                    local row=c.decode(v,idOf(c,k)).data
-                    check(primary(c,row.id)==k)
                     local n=#k+#v
                     assert(n<=budget.bytes and budget.visits>=1,"PERSIST.OVERSIZED")
+                    local row=c.decode(v,idOf(c,k)).data
+                    check(primary(c,row.id)==k)
                     if used+n>budget.bytes or visits+1>budget.visits then break end
                     rows[#rows+1]=row
                     keys[#keys+1]=k
