@@ -60,10 +60,6 @@ struct Tree {
     int denied;
     Storage io;
     int dead,begun;
-#ifdef LP_INTERNAL_RAM32
-    /* Positive for branch pressure, negative during leaf reuse. */
-    int branchBudget;
-#endif
     struct Frames *frames;
     int sealed;
     unsigned root,work,seq,hint,nd,limit,threshold,trims,trimErrors;
@@ -172,9 +168,6 @@ int tree_cache_limit(Tree *t,unsigned pages) {
     if (!t || pages<GROUP || pages>MAX_CACHE || pages%GROUP) return -1;
     while (t->pages>pages) drop_block(t);
     t->ceiling=pages;
-#ifdef LP_INTERNAL_RAM32
-    t->branchBudget=0;
-#endif
     t->requests=t->misses=t->quiet=0;
     return 0;
 }
@@ -185,9 +178,6 @@ void tree_cache_purge(Tree *t) {
     if (!t) return;
 #ifdef LP_FRAMES
     clear_workspace(t);
-#ifdef LP_INTERNAL_RAM32
-    t->branchBudget=0;
-#endif
 #endif
     while (t->pages>GROUP) drop_block(t);
     clear_block(&t->base);
@@ -216,18 +206,10 @@ static void adapt(Tree *t) {
 }
 static int cached(Tree *t,unsigned id) {
     adapt(t);
-#ifdef LP_INTERNAL_RAM32
-    if (t->branchBudget>0) t->branchBudget--;
-    else if (t->branchBudget<0) t->branchBudget++;
-#endif
     for (unsigned link=t->buckets[id%BUCKETS];link;) {
         Slot *s=entry(t,link-1);
         if (s->tag==id+1) {
             s->recent=1;
-#ifdef LP_INTERNAL_RAM32
-            /* A leaf hit signals reuse. Let CLOCK retain that working set. */
-            if (!branch(&s->page)) t->branchBudget=-GROUP;
-#endif
             t->stats.hits++;
             return (int)link-1;
         }
@@ -240,11 +222,9 @@ static int remember(Tree *t,unsigned id,const Page *p) {
     Slot *s;
     unsigned last;
 #ifdef LP_INTERNAL_RAM32
-    /* A stream of leaves can evict the branches shared by later lookups.
-     * Prefer leaves for at most two sweeps. Periodically run ordinary
-     * CLOCK so a previous working set cannot pin branches indefinitely. */
-    if (branch(p) && t->branchBudget>=0) t->branchBudget=GROUP;
-    unsigned prefer=t->branchBudget>0 && t->stats.reads%64 ? 2*t->pages : 0;
+    /* Retain shared branches during leaf streams. Periodically run ordinary
+     * CLOCK so obsolete branches cannot remain pinned indefinitely. */
+    unsigned prefer=t->stats.reads%64 ? 2*t->pages : 0;
 #endif
     do {
         last=t->hand;
