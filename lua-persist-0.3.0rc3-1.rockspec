@@ -26,6 +26,7 @@ build = {
         ["persist.generation"] = "persist/generation.lua",
         ["persist.counts"] = "persist/counts.lua",
         ["persist.ranges"] = "persist/ranges.lua",
+        ["persist.maintenance"] = "persist/maintenance.lua",
         ["persist.rebuild"] = "persist/rebuild.lua",
         ["persist.query"] = "persist/query.lua",
         ["persist.record"] = "persist/record.lua",
