@@ -1,0 +1,1465 @@
+--- a/native/cursor.inc
++++ b/native/cursor.inc
+@@ -1,19 +1,9 @@
+ /* Positions are valid only during a single read transaction. Store physical
+  * IDs and offsets, never pointers that outlive cache replacement. */
+-static int advance(Tree *t,int slot,int pos,int reverse) {
+-    const Page *p=t->cache+slot;
++static int advance(const Page *p,int pos,int reverse) {
+     if (!reverse) return pos+size(p->b+pos);
+     if (pos==HEAD) return 0;
+     int prev=HEAD;
+-    /* A reverse walk used to rescan every preceding entry. Build the
+-     * same sparse offsets as point reads, then back up at most 16 pairs. */
+-    if (t->steps[slot]<=1) index_offsets(t,slot);
+-    int lo=0,hi=t->steps[slot]-1;
+-    while (lo<hi) {
+-        int mid=(lo+hi)/2;
+-        if (t->offsets[slot][mid]<pos) lo=mid+1; else hi=mid;
+-    }
+-    if (lo) prev=t->offsets[slot][lo-1];
+     while (prev+size(p->b+prev)<pos) prev+=size(p->b+prev);
+     return prev;
+ }
+@@ -28,8 +18,8 @@
+         int slot=borrow(t,c->page[d]);
+         if(slot<0) return -1;
+         const Page *p=t->cache+slot;
+-        if (!descend) pos=advance(t,slot,c->offset[d],reverse);
+-        else if (initial && branch(p)) pos=branch_pos(t,slot,r);
++        if (!descend) pos=advance(p,c->offset[d],reverse);
++        else if (initial && branch(p)) pos=locate(p,r);
+         else {
+             pos=HEAD;
+             if (reverse) {
+--- a/native/frames.inc
++++ b/native/frames.inc
+@@ -1,12 +1,12 @@
+ /* Optional physical frame layer. Called only by the single tree owner.
+- * Two fixed descriptor slots, then contiguous runs of 256-byte file or 512-byte device sectors.
++ * Two fixed descriptor slots, then contiguous runs of 256 byte sectors.
+  * The first sector state stores run length in high bits, role in low bits.
+  * Prepared dirty nodes have virtual IDs outside this physical address space.
+  */
+ #ifdef LP_WRITE_TRACE
+ #include <stdio.h>
+ #endif
+-enum { HDR=48, BUFFER=PS+512, PACK=1, PREFIX, LZ4_PAGE, ZSTD_PAGE };
++enum { UNIT=256, HDR=48, BUFFER=PS+UNIT, PACK=1, PREFIX, LZ4_PAGE, ZSTD_PAGE };
+ #ifdef LP_STM32_LAB
+ extern int lp_stm32_open(const char *,unsigned char *);
+ extern int lp_stm32_frame(unsigned char *,unsigned char *,const unsigned char *,int,int);
+@@ -169,8 +169,7 @@
+     }
+     return used==n?0:-1;
+ }
+-static unsigned frame_unit(Tree *t) { return fixed(&t->io)?512:256; }
+-static int sectors(int bytes,unsigned unit) { return (bytes+HDR+unit-1)/unit; }
++static int sectors(int bytes) { return (bytes+HDR+UNIT-1)/UNIT; }
+ static unsigned frame_alloc(Tree *t,unsigned count) {
+     unsigned run=0;
+     for (unsigned i=2;i<t->limit;i++) {
+@@ -185,7 +184,6 @@
+     return 0;
+ }
+ static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
+-    unsigned unit=frame_unit(t);
+     Frames *f=t->frames;
+     int root=*location<2;
+     int n=root?28:end(page);
+@@ -205,15 +203,15 @@
+             if (!ZSTD_isError(z)) trial=(int)z;
+         }
+ #endif
+-        if (trial>0 && sectors(trial,unit)<sectors(n,unit)) { len=trial; compressed=1; }
+-    }
+-    unsigned count=sectors(len,unit);
++        if (trial>0 && sectors(trial)<sectors(n)) { len=trial; compressed=1; }
++    }
++    unsigned count=sectors(len);
+     if (!root) {
+         *location=frame_alloc(t,count);
+         if (!*location) return -1;
+     }
+     unsigned id=*location;
+-    memcpy(h,unit==512?"LPB2":"LPF1",4);
++    memcpy(h,"LPF1",4);
+     put32(h+4,id);
+     h[8]=f->method; h[9]=f->sealed; h[10]=compressed;
+     put16(h+12,n); put16(h+14,len);
+@@ -223,8 +221,8 @@
+         if (nonce) memcpy(nonce,h+16,12);
+     } else memcpy(h+HDR,f->plain,len);
+     for (unsigned i=0;i<16;i++) if (t->tags[i]==id+1) t->tags[i]=0;
+-    size_t bytes=count*unit;
+-    if (storage_write(&t->io,h,bytes,(size_t)id*unit)) return -1;
++    size_t bytes=count*UNIT;
++    if (pwrite(t->fd,h,bytes,(off_t)id*UNIT)!=(ssize_t)bytes) return -1;
+ #ifdef LP_WRITE_TRACE
+     fprintf(stderr,"FRAME,%s,%d,%d,%zu\n",root?"root":branch(page)?"branch":"leaf",n,len,bytes);
+ #endif
+@@ -234,16 +232,15 @@
+ static int frame_read(Tree *t,unsigned id,Page *page) {
+     Frames *f=t->frames;
+     unsigned char *h=f->wire;
+-    unsigned unit=frame_unit(t);
+-    size_t off=(size_t)id*unit;
+-    if (storage_read(&t->io,h,unit,off) || memcmp(h,unit==512?"LPB2":"LPF1",4) || get32(h+4)!=id ||
++    off_t off=(off_t)id*UNIT;
++    if (pread(t->fd,h,UNIT,off)!=UNIT || memcmp(h,"LPF1",4) || get32(h+4)!=id ||
+         h[8]!=f->method || h[9]!=f->sealed || h[10]>1 || h[11]) return -1;
+     int n=get16(h+12),len=get16(h+14);
+     if (n<HEAD || n>PS || len<1 || len>n || (id<2 && (n!=28 || h[10]))) return -1;
+-    unsigned count=sectors(len,unit);
+-    if (id+count>t->limit) return -1;
+-    size_t tail=(count-1)*unit;
+-    if (tail && storage_read(&t->io,h+unit,tail,off+unit)) return -1;
++    unsigned count=sectors(len);
++    if (id+count>MAXP) return -1;
++    size_t tail=(count-1)*UNIT;
++    if (tail && pread(t->fd,h+UNIT,tail,off+UNIT)!=(ssize_t)tail) return -1;
+     if (f->sealed) {
+         if (protect(f,0,len)) return -1;
+     } else memcpy(f->plain,h+HDR,len);
+--- a/native/lp_lmdb.c
++++ b/native/lp_lmdb.c
+@@ -3,21 +3,13 @@
+ #include <lauxlib.h>
+ #include <lmdb.h>
+ #include <string.h>
+-#include <stdint.h>
+-#include <sys/stat.h>
+-#include <errno.h>
+ #define ENV "lp.env"
+ #define TX "lp.tx"
+ typedef struct { MDB_env *env; int busy; } Env;
+ typedef struct { Env *owner; MDB_txn *txn; MDB_dbi db; } Tx;
+ 
+ static void check(lua_State *L,int rc) {
+-    if (!rc) return;
+-    if (rc==MDB_MAP_FULL || rc==MDB_TXN_FULL || rc==ENOSPC || rc==EDQUOT)
+-        luaL_error(L,"PERSIST.CAPACITY");
+-    if (rc==MDB_READERS_FULL || rc==EBUSY || rc==EAGAIN)
+-        luaL_error(L,"PERSIST.BUSY");
+-    luaL_error(L,"PERSIST.IO");
++    if (rc) luaL_error(L,"LMDB: %s",mdb_strerror(rc));
+ }
+ static MDB_val arg(lua_State *L,int i) {
+     MDB_val v;
+@@ -31,48 +23,11 @@
+ }
+ static int open_env(lua_State *L) {
+     const char *path=luaL_checkstring(L,1);
+-    lua_Integer ceiling=0;
+-    if (lua_istable(L,2)) {
+-        lua_getfield(L,2,"mapBytes");
+-        if (!lua_isnil(L,-1)) {
+-            ceiling=lua_tointeger(L,-1);
+-            if (!lua_isinteger(L,-1) || ceiling<65536 || ceiling%4096 ||
+-                    (uint64_t)ceiling>SIZE_MAX)
+-                return luaL_error(L,"PERSIST.MAP_LIMIT");
+-            struct stat st;
+-            if (!stat(path,&st) && st.st_size>ceiling)
+-                return luaL_error(L,"PERSIST.MAP_LIMIT");
+-        }
+-        lua_pop(L,1);
+-    }
+     Env *e=lua_newuserdatauv(L,sizeof *e,0);
+     *e=(Env){0};
+     luaL_setmetatable(L,ENV);
+     check(L,mdb_env_create(&e->env));
+-    int rc=ceiling?mdb_env_set_mapsize(e->env,(size_t)ceiling):0;
+-    if (!rc) rc=mdb_env_open(e->env,path,MDB_NOSUBDIR|MDB_NOTLS,0600);
+-    MDB_envinfo info;
+-    if (!rc) rc=mdb_env_info(e->env,&info);
+-    if (rc || (ceiling && info.me_mapsize!=(size_t)ceiling)) {
+-        mdb_env_close(e->env); e->env=NULL;
+-        if (rc) check(L,rc);
+-        return luaL_error(L,"PERSIST.MAP_LIMIT");
+-    }
+-    return 1;
+-}
+-static int capacity(lua_State *L) {
+-    Env *e=luaL_checkudata(L,1,ENV);
+-    if (!e->env || e->busy) return luaL_error(L,"PERSIST.BUSY");
+-    MDB_envinfo info;
+-    MDB_stat stats;
+-    check(L,mdb_env_info(e->env,&info));
+-    check(L,mdb_env_stat(e->env,&stats));
+-    size_t end=(info.me_last_pgno+1)*stats.ms_psize;
+-    lua_newtable(L);
+-    lua_pushinteger(L,info.me_mapsize); lua_setfield(L,-2,"mapBytes");
+-    lua_pushinteger(L,stats.ms_psize); lua_setfield(L,-2,"pageBytes");
+-    lua_pushinteger(L,end); lua_setfield(L,-2,"highWaterBytes");
+-    lua_pushinteger(L,end<info.me_mapsize?info.me_mapsize-end:0); lua_setfield(L,-2,"tailBytes");
++    check(L,mdb_env_open(e->env,path,MDB_NOSUBDIR|MDB_NOTLS,0600));
+     return 1;
+ }
+ static int close_env(lua_State *L) {
+@@ -133,27 +88,6 @@
+     if (rc!=MDB_NOTFOUND) check(L,rc);
+     return 0;
+ }
+-/* One lower/upper-bound operation. Never retain cursor or mapped bytes. */
+-static int seek_key(lua_State *L) {
+-    Tx *t=live(L,1);
+-    MDB_val wanted=arg(L,2),k=wanted,v;
+-    int rev=lua_toboolean(L,3),strict=lua_toboolean(L,4);
+-    MDB_cursor *c;
+-    check(L,mdb_cursor_open(t->txn,t->db,&c));
+-    int rc=mdb_cursor_get(c,&k,&v,MDB_SET_RANGE);
+-    if (rev && rc==MDB_NOTFOUND) rc=mdb_cursor_get(c,&k,&v,MDB_LAST);
+-    else if (!rc) {
+-        int equal=k.mv_size==wanted.mv_size && !memcmp(k.mv_data,wanted.mv_data,k.mv_size);
+-        if (rev && (!equal || strict)) rc=mdb_cursor_get(c,&k,&v,MDB_PREV);
+-        else if (!rev && equal && strict) rc=mdb_cursor_get(c,&k,&v,MDB_NEXT);
+-    }
+-    mdb_cursor_close(c);
+-    if (rc==MDB_NOTFOUND) return 0;
+-    check(L,rc);
+-    lua_pushlstring(L,k.mv_data,k.mv_size);
+-    lua_pushlstring(L,v.mv_data,v.mv_size);
+-    return 2;
+-}
+ /* Reseek by key so no native cursor survives a Lua yield or exception. */
+ #define UP(i) lua_upvalueindex(i)
+ static int step(lua_State *L) {
+@@ -185,8 +119,8 @@
+     lua_pushcclosure(L,step,5);
+     return 1;
+ }
+-static const luaL_Reg env_methods[]={{"capacity",capacity},{"begin",begin},{"close",close_env},{"__gc",close_env},{NULL,NULL}};
+-static const luaL_Reg tx_methods[]={{"seek",seek_key},{"get",get},{"put",put},{"del",del},{"cursor",cursor},
++static const luaL_Reg env_methods[]={{"begin",begin},{"close",close_env},{"__gc",close_env},{NULL,NULL}};
++static const luaL_Reg tx_methods[]={{"get",get},{"put",put},{"del",del},{"cursor",cursor},
+     {"abort",cancel},{"commit",commit},{"__gc",cancel},{NULL,NULL}};
+ static void methods(lua_State *L,const char *name,const luaL_Reg *entries) {
+     luaL_newmetatable(L,name); luaL_setfuncs(L,entries,0);
+--- a/native/lp_native.c
++++ b/native/lp_native.c
+@@ -7,18 +7,8 @@
+ #include "compact.inc"
+ extern unsigned long lp_sql_bytes,lp_sql_syncs;
+ #define HANDLE "lp.native"
+-#define DEVICE "lp.partition"
+-typedef struct { LPDevice io; int busy; } Partition;
+-void lp_push_device(lua_State *L,const LPDevice *io) {
+-    Partition *p=lua_newuserdatauv(L,sizeof *p,0);
+-    p->io=*io; p->busy=0;
+-    luaL_newmetatable(L,DEVICE);
+-    lua_pushboolean(L,0); lua_setfield(L,-2,"__metatable");
+-    lua_setmetatable(L,-2);
+-}
+ typedef struct {
+     Tree *tree;
+-    Partition *partition;
+     sqlite3 *sql;
+     sqlite3_stmt *stmts[7];
+     int active;
+@@ -32,7 +22,6 @@
+ static int close_db(lua_State *L) {
+     Store *s=luaL_checkudata(L,1,HANDLE);
+     if (s->tree) tree_close(s->tree);
+-    if (s->partition) s->partition->busy=0;
+     if (s->sql) {
+         for (int i=0;i<7;i++) sqlite3_finalize(s->stmts[i]);
+         sqlite3_close(s->sql);
+@@ -45,23 +34,17 @@
+         luaL_error(L,"SQL: %s",sqlite3_errmsg(s->sql));
+ }
+ static int open_db(lua_State *L) {
+-    Partition *part=luaL_testudata(L,1,DEVICE);
+-    const char *path=part?NULL:luaL_checkstring(L,1),*mode=luaL_checkstring(L,2);
+-    if (part && (part->busy || strcmp(mode,"tree"))) return luaL_error(L,"PERSIST.DEVICE_BUSY");
++    const char *path=luaL_checkstring(L,1),*mode=luaL_checkstring(L,2);
+     const char *method=luaL_optstring(L,3,NULL),*key=luaL_optstring(L,4,NULL);
+     luaL_argcheck(L,(!method && !key) || !strcmp(mode,"tree"),2,"unsupported transform");
+     lua_Integer cap=luaL_optinteger(L,5,0),threshold=luaL_optinteger(L,6,0);
+     luaL_argcheck(L,cap>=0 && cap<=134217728 && threshold>=0 && threshold<=134217728,5,"PERSIST.SPACE_LIMIT");
+     int merge=lua_toboolean(L,7);
+-    Store *s=lua_newuserdatauv(L,sizeof *s,part?1:0);
++    Store *s=lua_newuserdatauv(L,sizeof *s,0);
+     memset(s,0,sizeof *s);
+     luaL_setmetatable(L,HANDLE);
+     if (strcmp(mode,"sqlite")) {
+-        if (part) {
+-            lua_pushvalue(L,1);
+-            lua_setiuservalue(L,-2,1);
+-            s->tree=tree_open_device(&part->io,0,method,key);
+-        } else s->tree=(method||key)?tree_open_frames(path,method,key):tree_open(path,!strcmp(mode,"mapped"));
++        s->tree=(method||key)?tree_open_frames(path,method,key):tree_open(path,!strcmp(mode,"mapped"));
+         if (!s->tree) return luaL_error(L,"PERSIST.TREE_OPEN");
+         tree_merge(s->tree,merge);
+         if ((cap || threshold) && tree_limit(s->tree,(unsigned)cap,(unsigned)threshold)) {
+@@ -69,7 +52,6 @@
+             s->tree=NULL;
+             return luaL_error(L,"PERSIST.SPACE_LIMIT");
+         }
+-        if (part) { part->busy=1; s->partition=part; }
+     } else {
+         lp_sql_bytes=lp_sql_syncs=0;
+         sqlite3_hard_heap_limit64(256*1024);
+@@ -261,7 +243,6 @@
+     if (!s->tree || s->active || tree_space(s->tree,&m)) return luaL_error(L,"PERSIST.SPACE");
+     lua_newtable(L);
+ #define FIELD(k) lua_pushinteger(L,m.k); lua_setfield(L,-2,#k)
+-    lua_pushboolean(L,m.fixedMedia); lua_setfield(L,-2,"fixedMedia");
+     FIELD(fileBytes); FIELD(limitBytes); FIELD(liveBytes); FIELD(previousBytes);
+     FIELD(reusableBytes); FIELD(tailBytes); FIELD(merges); FIELD(trims); FIELD(trimErrors); FIELD(unitBytes);
+ #undef FIELD
+@@ -306,7 +287,6 @@
+     lua_pushinteger(L,1); lua_setfield(L,-2,"frames");
+ #endif
+     lua_pushboolean(L,1); lua_setfield(L,-2,"staging");
+-    lua_pushboolean(L,1); lua_setfield(L,-2,"largeWindows");
+     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
+     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
+     lua_pushcfunction(L,open_db); lua_setfield(L,-2,"open");
+--- a/native/read.inc
++++ b/native/read.inc
+@@ -7,13 +7,6 @@
+     if(read_page(t,id,&tmp)) return -1;
+     return (t->hand-1)%16;
+ }
+-static void index_offsets(Tree *t,int slot) {
+-    const Page *p=t->cache+slot;
+-    unsigned n=0;
+-    t->steps[slot]=1;
+-    for(int i=HEAD;i<end(p);i+=size(p->b+i))
+-        if(n++%16==0) t->offsets[slot][t->steps[slot]++-1]=i;
+-}
+ static int lower_start(Tree *t,int slot,const Item *r) {
+     const Page *p=t->cache+slot;
+     uint16_t *offset=t->offsets[slot];
+@@ -22,7 +15,11 @@
+         t->steps[slot]=1;
+         return HEAD;
+     }
+-    if(t->steps[slot]==1) index_offsets(t,slot);
++    if(t->steps[slot]==1){
++        int n=0;
++        for(int i=HEAD;i<end(p);i+=size(p->b+i))
++            if(n++%16==0) offset[t->steps[slot]++-1]=i;
++    }
+     int a=0,b=t->steps[slot]-1;
+     while(a<b){
+         int mid=(a+b)/2;
+@@ -31,26 +28,22 @@
+     }
+     return a?offset[a-1]:HEAD;
+ }
+-static int branch_pos(Tree *t,int slot,const Item *r) {
+-    const Page *p=t->cache+slot;
+-    int pos=lower_start(t,slot,r);
+-    for(int j=pos+size(p->b+pos);j<end(p);j+=size(p->b+j)){
+-        if(compare(p->b+j,r)>0) break;
+-        pos=j;
+-    }
+-    return pos;
+-}
+ static int point(Tree *t,Item *r) {
+     unsigned id=t->root;
+     for(int depth=0;depth<=HEIGHT;depth++){
+         int slot=borrow(t,id);
+         if(slot<0) return -1;
+         const Page *p=t->cache+slot;
++        int pos=lower_start(t,slot,r);
+         if(branch(p)){
+-            id=child(p->b+branch_pos(t,slot,r));
++            for(int j=pos+size(p->b+pos);j<end(p);j+=size(p->b+j)){
++                if(compare(p->b+j,r)>0) break;
++                pos=j;
++            }
++            id=child(p->b+pos);
+             continue;
+         }
+-        for(int j=lower_start(t,slot,r);j<end(p);j+=size(p->b+j)){
++        for(int j=pos;j<end(p);j+=size(p->b+j)){
+             const unsigned char *x=p->b+j;
+             int d=compare(x,r);
+             if(d>0) break;
+--- a/native/tree.c
++++ b/native/tree.c
+@@ -3,10 +3,6 @@
+  * lower bound and child page number. Boundaries survive empty child leaves.
+  */
+ #include "tree.h"
+-#if defined(__aarch64__) && defined(__ARM_FEATURE_CRC32) && defined(__AARCH64EL__) && !defined(LP_PORTABLE_CRC)
+-#include <arm_acle.h>
+-#define LP_ARM_CRC 1
+-#endif
+ #ifdef LP_FRAMES
+ #include <lz4.h>
+ #ifdef LP_MBED_SIM
+@@ -30,10 +26,8 @@
+ enum { PS=4096, HEAD=12, MAXP=32768, MAXDIRTY=128, HEIGHT=10 };
+ typedef struct { unsigned char b[PS]; unsigned char nonce[12],units; } Page;
+ typedef struct { unsigned id,old; Page p; } Dirty;
+-#include "storage.inc"
+ struct Tree {
+-    Storage io;
+-    int dead;
++    int fd,dead;
+     struct Frames *frames;
+     int sealed;
+     unsigned root,work,seq,hint,nd,limit,threshold,trims,trimErrors;
+@@ -42,14 +36,15 @@
+     uint16_t retired[MAXDIRTY];
+     unsigned char state[MAXP]; /* free, live, previous, staging */
+     Dirty *dirty[MAXDIRTY];
++    const unsigned char *map;
++    size_t length;
++    int mapped;
+     Page cache[16];
+     unsigned tags[16], hand;
+     Metrics stats;
+     uint16_t offsets[16][64];
+     unsigned char steps[16];
+-#ifndef LP_ARM_CRC
+     uint32_t crc[4][256];
+-#endif
+ };
+ static unsigned get16(const unsigned char *p) { return p[0]+256u*p[1]; }
+ static void put16(unsigned char *p,unsigned n) { p[0]=n; p[1]=n>>8; }
+@@ -57,20 +52,10 @@
+ static void put32(unsigned char *p,unsigned n) { put16(p,n); put16(p+2,n>>16); }
+ static uint32_t sum(Tree *t,const unsigned char *p) {
+     uint32_t s=~0u;
+-#ifdef LP_ARM_CRC
+-    (void)t;
+-    s=__crc32w(s,get32(p+4));
+-    for (int i=8;i<PS;i+=8) {
+-        uint64_t word;
+-        memcpy(&word,p+i,sizeof word);
+-        s=__crc32d(s,word);
+-    }
+-#else
+     for (int i=4;i<PS;i+=4) {
+         s^=get32(p+i);
+         s=t->crc[3][s&255]^t->crc[2][(s>>8)&255]^t->crc[1][(s>>16)&255]^t->crc[0][s>>24];
+     }
+-#endif
+     return ~s;
+ }
+ static int cmp(const unsigned char *a,int an,const unsigned char *b,int bn) {
+@@ -83,6 +68,20 @@
+ #ifdef LP_FRAMES
+ #include "frames.inc"
+ #endif
++static void remap(Tree *t) {
++#ifndef __NuttX__
++    if (!t->mapped) return;
++    if (t->map) munmap((void *)t->map,t->length);
++    t->map=NULL;
++    struct stat st;
++    if (fstat(t->fd,&st) || st.st_size<=0) return;
++    t->length=(size_t)st.st_size;
++    void *p=mmap(NULL,t->length,PROT_READ,MAP_SHARED,t->fd,0);
++    if (p!=MAP_FAILED) t->map=p;
++#else
++    (void)t;
++#endif
++}
+ static int read_page(Tree *t,unsigned id,Page *p) {
+     if (id>=MAXP) {
+         if (!t->frames || id-MAXP>=t->nd) return -1;
+@@ -107,7 +106,8 @@
+         if (frame_read(t,id,p)) return -1;
+     } else
+ #endif
+-    if (storage_read(&t->io,p,PS,off)) return -1;
++    if (t->map && off+PS<=t->length) memcpy(p,t->map+off,PS);
++    else if (pread(t->fd,p,PS,off)!=PS) return -1;
+     if (!t->frames) { p->units=1; memset(p->nonce,0,12); }
+     if (get32(p->b)!=sum(t,p->b)) return -1;
+     unsigned slot=t->hand++%16;
+@@ -120,9 +120,9 @@
+     for (unsigned i=0;i<16;i++) if (t->tags[i]==id+1) t->tags[i]=0;
+     put32(p->b,sum(t,p->b));
+     t->stats.written+=PS;
+-    return storage_write(&t->io,p,PS,(size_t)id*PS);
+-}
+-static int barrier(Tree *t) { t->stats.syncs++; return storage_sync(&t->io); }
++    return pwrite(t->fd,p,PS,(off_t)id*PS)==PS?0:-1;
++}
++static int barrier(Tree *t) { t->stats.syncs++; return fsync(t->fd); }
+ static int valid(Tree *t,const Page *p) {
+     int last=end(p);
+     if (last<HEAD || last>PS || branch(p)>1 || (branch(p)&&last==HEAD)) return -1;
+@@ -136,7 +136,7 @@
+ }
+ static unsigned child(const unsigned char *x) { return get32(x+4+get16(x)); }
+ static int mark(Tree *t,unsigned id,unsigned char role,int depth,const unsigned char *expected) {
+-    if (id<2 || id>=t->limit || depth>HEIGHT) return -1;
++    if (id<2 || id>=MAXP || depth>HEIGHT) return -1;
+     if (!t->frames && t->state[id]==1 && role==2) return 0;
+     Page p;
+     if (read_page(t,id,&p) || valid(t,&p)) return -1;
+@@ -154,13 +154,12 @@
+         if (mark(t,child(p.b+i),role,depth+1,p.b+i+size(p.b+i)-(t->sealed?12:0))) return -1;
+     return 0;
+ }
+-static Tree *open_tree(const char *path,int mapped,const char *method,const char *keyfile,const LPDevice *device,int create) {
++static Tree *open_tree(const char *path,int mapped,const char *method,const char *keyfile) {
+ #ifdef __NuttX__
+     if (mapped) return NULL;
+ #endif
+     Tree *t=calloc(1,sizeof *t);
+     if (!t) return NULL;
+-#ifndef LP_ARM_CRC
+     for (unsigned i=0;i<256;i++) {
+         uint32_t c=i;
+         for (int b=0;b<8;b++) c=(c>>1)^((c&1)?0xedb88320u:0);
+@@ -170,7 +169,6 @@
+         uint32_t v=t->crc[k-1][i];
+         t->crc[k][i]=t->crc[0][v&255]^(v>>8);
+     }
+-#endif
+     if (method || keyfile) {
+ #ifdef LP_FRAMES
+         t->frames=frames_open(method,keyfile);
+@@ -180,13 +178,13 @@
+         free(t); return NULL;
+ #endif
+     }
+-    t->io.fd=-1;
+-    size_t bytes;
+-    if (storage_open(&t->io,path,mapped,device,t->frames!=NULL) || storage_size(&t->io,&bytes)) goto fail;
+-    t->limit=device?(unsigned)(bytes/(t->frames?512:PS)):MAXP;
++    t->limit=MAXP;
++    t->fd=open(path,O_RDWR|O_CREAT,0600);
++    struct stat st;
++    if (t->fd<0 || fstat(t->fd,&st)) goto fail;
++    t->mapped=mapped;
+     t->hint=2;
+-    if (device && create && !storage_blank(&t->io)) goto fail;
+-    if (device?create:!bytes) {
++    if (!st.st_size) {
+         Page p={0};
+         memcpy(p.b+4,"LPB1",4);
+ #ifdef LP_FRAMES
+@@ -198,13 +196,21 @@
+         } else
+ #endif
+         if (write_page(t,0,&p) || barrier(t)) goto fail;
+-        if (!device) {
+-            t->stats.syncs++;
+-            if (storage_created(path)) goto fail;
+-        }
+-    }
+-    storage_remap(&t->io);
+-    if (mapped && !t->io.map) goto fail;
++        char dir[512];
++        if (strlen(path)>=sizeof dir) goto fail;
++        strcpy(dir,path);
++        char *slash=strrchr(dir,'/');
++        if (slash) { if (slash==dir) slash[1]=0; else *slash=0; }
++        else strcpy(dir,".");
++        int fd=open(dir,O_RDONLY|O_DIRECTORY);
++        if (fd<0) goto fail;
++        t->stats.syncs++;
++        int rc=fsync(fd);
++        close(fd);
++        if (rc) goto fail;
++    }
++    remap(t);
++    if (mapped && !t->map) goto fail;
+     unsigned seq[2]={0},root[2]={0};
+     unsigned char refs[2][12]={{0}};
+     int best=-1;
+@@ -220,7 +226,7 @@
+         if ((seq[i]&1)!=(unsigned)i || (!!seq[i]!=!!root[i])) continue;
+         if (best<0 || seq[i]>seq[best]) best=i;
+     }
+-    if (best<0 || !online(&t->io)) goto fail;
++    if (best<0) goto fail;
+     t->seq=seq[best]; t->root=root[best];
+     if (t->root && mark(t,t->root,1,0,refs[best])) goto fail;
+     if (root[1-best] && mark(t,root[1-best],2,0,refs[1-best])) goto fail;
+@@ -229,14 +235,11 @@
+     tree_close(t);
+     return NULL;
+ }
+-Tree *tree_open(const char *path,int mapped) { return open_tree(path,mapped,NULL,NULL,NULL,0); }
++Tree *tree_open(const char *path,int mapped) { return open_tree(path,mapped,NULL,NULL); }
+ Tree *tree_open_frames(const char *path,const char *method,const char *keyfile) {
+-    return open_tree(path,0,method,keyfile,NULL,0);
+-}
+-Tree *tree_open_device(const LPDevice *d,int create,const char *method,const char *keyfile) {
+-    return d?open_tree(NULL,0,method,keyfile,d,create):NULL;
+-}
+-int tree_begin(Tree *t) { t->work=t->root; return t->dead || !online(&t->io)?-1:0; }
++    return open_tree(path,0,method,keyfile);
++}
++int tree_begin(Tree *t) { t->work=t->root; return t->dead?-1:0; }
+ void tree_abort(Tree *t) {
+     t->nr=t->pendingMerges=0;
+     int had_dirty=t->nd!=0;
+@@ -256,7 +259,10 @@
+ void tree_close(Tree *t) {
+     if (!t) return;
+     tree_abort(t);
+-    storage_close(&t->io);
++#ifndef __NuttX__
++    if (t->map) munmap((void *)t->map,t->length);
++#endif
++    if (t->fd>=0) close(t->fd);
+ #ifdef LP_FRAMES
+     frames_free(t->frames);
+     if (t->sealed) wipe(t,sizeof *t);
+@@ -563,7 +569,7 @@
+ #endif
+ static unsigned unit_bytes(Tree *t) {
+ #ifdef LP_FRAMES
+-    if (t->frames) return frame_unit(t);
++    if (t->frames) return UNIT;
+ #else
+     (void)t;
+ #endif
+@@ -571,11 +577,10 @@
+ }
+ int tree_limit(Tree *t,unsigned bytes,unsigned threshold) {
+     unsigned unit=unit_bytes(t);
+-    size_t extent;
+-    if (fixed(&t->io)) return threshold || (bytes && bytes!=t->io.length)?-1:0;
++    struct stat st;
+     unsigned limit=bytes?bytes/unit:MAXP;
+     if (limit<5 || limit>MAXP || bytes%unit || t->nd ||
+-        storage_size(&t->io,&extent) || extent>(limit*unit)) return -1;
++        fstat(t->fd,&st) || st.st_size>(off_t)(limit*unit)) return -1;
+     t->limit=limit;
+     t->threshold=threshold;
+     return 0;
+@@ -586,13 +591,12 @@
+     return units;
+ }
+ int tree_space(Tree *t,Space *s) {
+-    size_t extent;
++    struct stat st;
+     unsigned unit=unit_bytes(t);
+-    if (t->dead || t->nd || storage_size(&t->io,&extent) || extent>(t->limit*unit)) return -1;
++    if (t->dead || t->nd || fstat(t->fd,&st) || st.st_size>(off_t)(t->limit*unit)) return -1;
+     memset(s,0,sizeof *s);
+-    s->fixedMedia=fixed(&t->io);
+     s->unitBytes=unit;
+-    s->fileBytes=(unsigned)extent;
++    s->fileBytes=(unsigned)st.st_size;
+     s->limitBytes=t->limit*unit;
+     s->merges=t->merges;
+     s->trims=t->trims;
+@@ -612,17 +616,21 @@
+ /* Maintenance follows the durable root. Its failure never asks callers
+  * to retry a transaction that already committed. */
+ static void trim_tail(Tree *t) {
+-    if (!t->threshold || fixed(&t->io)) return;
+-    size_t extent;
++    if (!t->threshold) return;
++    struct stat st;
+     unsigned unit=unit_bytes(t);
+-    if (storage_size(&t->io,&extent) || extent>(unit*t->limit)) {
++    if (fstat(t->fd,&st) || st.st_size>(off_t)(unit*t->limit)) {
+         t->trimErrors++;
+         return;
+     }
+-    unsigned bytes=(unsigned)extent;
++    unsigned bytes=(unsigned)st.st_size;
+     unsigned end=protected_end(t,bytes/unit)*unit;
+     if (end>=bytes || bytes-end<t->threshold) return;
+-    if (storage_shrink(&t->io,end) || barrier(t)) t->trimErrors++;
++#ifndef __NuttX__
++    if (t->map && munmap((void *)t->map,t->length)) { t->trimErrors++; return; }
++    t->map=NULL;
++#endif
++    if (ftruncate(t->fd,end) || barrier(t)) t->trimErrors++;
+     else t->trims++;
+ }
+ int tree_commit(Tree *t) {
+@@ -666,7 +674,7 @@
+     rotate_retired(t);
+     t->hint=2;
+     trim_tail(t);
+-    storage_remap(&t->io);
++    remap(t);
+     return 0;
+ }
+ Metrics tree_metrics(Tree *t) {
+@@ -756,7 +764,7 @@
+     return 0;
+ }
+ int tree_compact(Tree *t,unsigned budget) {
+-    if (t->dead || !online(&t->io) || t->nd || !budget || budget>32) return -1;
++    if (t->dead || t->nd || !budget || budget>32) return -1;
+     if (!t->root) return 0;
+     if (!t->idleStarted || t->idleSeq!=t->seq) {
+         memset(t->idlePos,0,sizeof t->idlePos);
+@@ -798,7 +806,7 @@
+     if (t->nd) rc=tree_commit(t);
+     else {
+         rc=0;
+-        if (!more) { trim_tail(t); storage_remap(&t->io); }
++        if (!more) { trim_tail(t); remap(t); }
+     }
+     t->threshold=saved;
+     if (rc) goto fail;
+--- a/native/tree.h
++++ b/native/tree.h
+@@ -2,15 +2,12 @@
+ #define LP_TREE_H
+ #include <stdint.h>
+ #include <stddef.h>
+-#include "storage.h"
+ typedef struct Tree Tree;
+ typedef struct {
+     unsigned char key[256], value[1728];
+     int n, m;
+ } Item;
+ typedef struct { unsigned long reads,written,syncs,peak,workspace; } Metrics;
+-/* create!=0 requires a blank fixed range. Existing media must open with zero. */
+-Tree *tree_open_device(const LPDevice *,int create,const char *method,const char *keyfile);
+ Tree *tree_open(const char *path,int mapped);
+ Tree *tree_open_frames(const char *,const char *,const char *);
+ void tree_close(Tree *);
+@@ -25,7 +22,7 @@
+ int tree_next(Tree *,TreeCursor *,Item *,int);
+ typedef struct {
+     unsigned fileBytes,limitBytes,liveBytes,previousBytes,reusableBytes,tailBytes;
+-    unsigned fixedMedia,merges,trims,trimErrors,unitBytes;
++    unsigned merges,trims,trimErrors,unitBytes;
+ } Space;
+ int tree_limit(Tree *,unsigned,unsigned);
+ int tree_space(Tree *,Space *);
+--- a/native/window.inc
++++ b/native/window.inc
+@@ -9,12 +9,12 @@
+     luaL_argcheck(L,(single?(len>4 && len<=256):len==4) && prefix[0]=='x' && (unsigned char)prefix[3]!=255,2,"index");
+     int reverse=lua_toboolean(L,3);
+     lua_Integer count=luaL_checkinteger(L,4);
+-    luaL_argcheck(L,count>=0 && count<=INT32_MAX,4,"window size");
++    luaL_argcheck(L,count>=0 && count<=128,4,"window size");
+     luaL_argcheck(L,lua_tocfunction(L,5)==compact_decode,5,"compact decoder");
+     luaL_argcheck(L,!single || (!reverse && count==1),4,"lookup");
+     luaL_argcheck(L,!covered || packed,8,"cover");
+     lua_settop(L,6);
+-    if(!single) lua_createtable(L,count<=128?(int)count:128,0);
++    if(!single) lua_createtable(L,(int)count,0);
+     Item r;
+     TreeCursor c={0};
+     memcpy(r.key,prefix,len); r.n=(int)len;
+--- a/persist/init.lua
++++ b/persist/init.lua
+@@ -22,16 +22,9 @@
+     if not ok then error(value,0) end
+     return value
+ end
+-function P.tryOpen(path,opts)
+-    local ok,v=pcall(P.open,path,opts)
+-    if ok then return true,v end
+-    return false,require("persist.failure").describe(v,{phase="open",certainty="none"})
+-end
+-function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
+ function P.open(path,opts)
+     opts=opts or {}
+     local provider=opts.provider or (path and "file" or "memory")
+-    assert(opts.mapBytes==nil or provider=="lmdb" or type(provider)=="table","PERSIST.MAP_LIMIT")
+     if opts.encryption~=nil or opts.compression~=nil then
+         assert(provider=="tree","PERSIST.TRANSFORM_PROVIDER")
+         if opts.encryption~=nil then
+@@ -46,7 +39,7 @@
+     if opts.maxBytes~=nil or opts.trimBytes~=nil or opts.mergeLeaves~=nil then
+         assert(opts.mergeLeaves==nil or type(opts.mergeLeaves)=="boolean","PERSIST.MERGE_OPTION")
+         assert(provider=="tree" or provider=="mapped","PERSIST.SPACE_PROVIDER")
+-        local unit=(opts.compression or opts.encryption) and (type(path)=="userdata" and 512 or 256) or 4096
++        local unit=(opts.compression or opts.encryption) and 256 or 4096
+         local cap=opts.maxBytes
+         assert(cap==nil or (math.type(cap)=="integer" and cap>=5*unit and cap<=32768*unit
+             and cap%unit==0),"PERSIST.SPACE_LIMIT")
+@@ -70,9 +63,6 @@
+     assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
+     db.binary=opts.layout=="binary"
+     db.slots={}
+-    assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
+-    db.scope=opts.scope or ""
+-    db.provider=type(provider)=="string" and provider or "custom"
+     db.format=db.binary and "LuaPersist/3" or "LuaPersist/2"
+     db.journal=opts.journal==true
+     db.compactJournal=opts.compactJournal==true
+@@ -81,13 +71,6 @@
+     db:_initEvents(opts)
+     db.env=open(path,opts)
+     local ok,revision=pcall(db._read,db,function(t)
+-        if db.provider=="custom" and db.env.authorize~=nil then
+-            assert(type(db.env.authorize)=="function" and type(db.env.authority)=="function","PERSIST.DENIED")
+-            db.authority=db.env:authority()
+-            assert(type(db.authority)=="string" and #db.authority>0,"PERSIST.DENIED")
+-            db.policy=require("persist.policy")
+-        end
+-        db.seek=type(t.seek)=="function" and (db.provider~="custom" or db.policy~=nil)
+         db:_openJournal(t)
+         local s=t:get("revision")
+         if not s then
+@@ -123,42 +106,19 @@
+     assert(type(name)=="string" and name~="" and not self.closed)
+     if self.collections[name] and not opts then return self.collections[name] end
+     assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
+-    opts=opts or {}
+-    local indexes,compounds={},nil
+-    if opts.indexes then
+-        local n=0
+-        for i in pairs(opts.indexes) do
+-            assert(math.type(i)=="integer" and i>0,"PERSIST.INDEX")
+-            n=n+1
+-        end
+-        for i=1,n do assert(opts.indexes[i]~=nil,"PERSIST.INDEX") end
+-    end
+-    for _,field in ipairs(opts.indexes or {}) do
+-        if type(field)=="table" then
+-            assert(self.seek,"PERSIST.PLAN")
+-            compounds=require("persist.ranges").indexes(opts,self.binary)
+-            break
+-        end
++    local indexes={}
++    for _,field in ipairs((opts or {}).indexes or {}) do
+         assert(type(field)=="string" and field~="id","PERSIST.INDEX")
+         indexes[field]=true
+     end
+-    if compounds then
+-        for _,field in ipairs(opts.indexes) do
+-            if type(field)=="string" then indexes[field]=true end
+-        end
+-    end
+-    local counts
+-    if opts.counts~=nil then
+-        assert(self.provider~="custom","PERSIST.PLAN")
+-        counts=require("persist.counts").configure(opts)
+-    end
++    opts=opts or {}
+     local cfg
+     if self.binary then
+-        cfg=require("persist.packed").configure(self,name,opts,indexes,compounds,counts)
++        cfg=require("persist.packed").configure(self,name,opts,indexes)
+     else
+         assert(opts.cover==nil and not (opts.fields or opts.codec or opts.slot),"PERSIST.LAYOUT")
+         local tag=codec.key(name)
+-        local schema=codec.encode((counts or compounds) and {indexes=indexes,compoundV1=compounds,countsV1=counts} or indexes)
++        local schema=codec.encode(indexes)
+         local existing=self:_read(function(t) return t:get("s"..tag) end)
+         if existing then assert(schema==existing,"PERSIST.SCHEMA") end
+         cfg={tag=tag,schema=schema,key=codec.key,encode=codec.encode,decode=codec.decode}
+@@ -170,19 +130,9 @@
+     end
+     if cfg.slot then self.slots[cfg.slot]=name end
+     local c=setmetatable(cfg,C)
+-    c.db,c.name,c.indexes,c.compounds=self,name,indexes,compounds
+-    if counts then require("persist.counts").bind(c,counts) end
++    c.db,c.name,c.indexes=self,name,indexes
+     c.prefix,c.indexPrefix="r"..c.tag,"x"..c.tag
+-    if compounds then
+-        for i,spec in ipairs(compounds) do
+-            if spec.compact then
+-                spec.prefix="z"..c.tag..string.char(i)
+-                spec.squeeze=require("persist.ranges").squeeze
+-            else spec.prefix="y"..c.tag..codec.key(spec.name) end
+-        end
+-    end
+-    if self.policy then self.policy.indexes(c,"declare") end
+-    if not self.policy and c.read and not c.cover and not compounds then
++    if c.read and not c.cover then
+         local field=next(indexes)
+         if not field or not next(indexes,field) then
+             c.direct=true
+@@ -202,36 +152,9 @@
+     for field in pairs(c.indexes) do
+         keys[#keys+1]=c.indexPrefix..(c.indexTags and c.indexTags[field] or codec.key(field))..c.key(row[field])..c.key(row.id)
+     end
+-    if c.compounds then
+-        for _,spec in ipairs(c.compounds) do
+-            local k=spec.prefix
+-            for _,f in ipairs(spec.fields) do
+-                local v=c.key(row[f])
+-                k=k..(spec.squeeze and spec.squeeze(v) or v)
+-            end
+-            k=k..c.key(row.id)
+-            assert(#k<=256,"PERSIST.KEY_LIMIT")
+-            keys[#keys+1]=k
+-        end
+-    end
+     return keys
+ end
+-function C:_verifyEntries(row)
+-    assert(self.db.provider~="custom","PERSIST.PLAN")
+-    local keys=indexKeys(self,row)
+-    local pk=key(self,row.id)
+-    return self.db:_read(function(t)
+-        for _,k in ipairs(keys) do
+-            local ref=self.binary and pk:sub(4) or pk
+-            local cover=self.coverTags and k:byte()==120 and self.coverTags[k:sub(4,4)]
+-            if k:byte()==122 and type(row.id)=="number" then ref="" end
+-            assert(t:get(k)==(cover and cover.value(row,ref) or ref),"PERSIST.VERIFY")
+-        end
+-        return #keys
+-    end)
+-end
+ function C:_row(id)
+-    if self.db.policy then self.db.policy.check(self,"point") end
+     return self.db:_read(function(t)
+         local raw=t:get(key(self,id))
+         if raw then return self.decode(raw,id) end
+@@ -239,7 +162,6 @@
+ end
+ function C:get(id)
+     if self.read then
+-        if self.db.policy then self.db.policy.check(self,"point") end
+         return self.db:_read(function(t)
+             local raw=t:get(key(self,id))
+             if raw then return (self.read(raw,id)) end
+@@ -247,52 +169,6 @@
+     end
+     local row=self:_row(id)
+     if row then return row.data end
+-end
+-function DB:capacity()
+-    assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+-    assert(self.env.capacity,"PERSIST.PLAN")
+-    return self.env:capacity()
+-end
+-function DB:capabilities()
+-    return {version=1,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+-        compound=self.seek,layout=self.format,
+-        layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},
+-        pageProjection=self.seek and "portable" or false,projection=self.env.window and "native" or "portable",
+-        statistics=true,cursorProjection=true,space=self.env.space~=nil,maintenance=self.env.compactStep~=nil}
+-end
+-function C:getMany(ids,opts)
+-    if self.db.policy then self.db.policy.check(self,"point") end
+-    local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+-    local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
+-    local rows=self.db:_read(function(t)
+-        local results={}
+-        for i=1,n do
+-            local id=ids[i]
+-            local raw=t:get(key(self,id))
+-            if stats then
+-                stats.lookups=stats.lookups+1
+-                if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
+-            end
+-            results[i]={id=id,found=raw~=nil,value=raw and self.decode(raw,id).data}
+-        end
+-        return results
+-    end)
+-    if stats then return rows,stats end
+-    return rows
+-end
+-function C:getWithRevision(id)
+-    local row=self:_row(id)
+-    if row then return row.data,row.rev end
+-end
+-function C:updateIf(id,patch,revision)
+-    assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
+-    local row=assert(self:get(id),"PERSIST.CONFLICT")
+-    for k,v in pairs(patch) do row[k]=v end
+-    return self:_stage(id,row,"update",revision)
+-end
+-function C:deleteIf(id,revision)
+-    assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
+-    return self:_stage(id,nil,"delete",revision)
+ end
+ function C:edit(id)
+     assert(not self.db.writer,"PERSIST.EDIT_SCOPE")
+@@ -321,10 +197,6 @@
+         return db:transaction(function() return self:_stage(id,data,mode,expected) end)
+     end
+     assert(not db.activeRule or db.activeRule.writes[self.name],"PERSIST.WRITE_SCOPE")
+-    if db.policy then
+-        db.policy.check(self,"write")
+-        db.policy.indexes(self,"writeIndex",data or {})
+-    end
+     local t=db.writer
+     local k=key(self,id)
+     local raw=t:get(k)
+@@ -336,7 +208,6 @@
+         assert(data.id==id,"PERSIST.IMMUTABLE_ID")
+         if old and equal(self,old.data,data) then return old.rev end
+     end
+-    if self.counts then require("persist.counts").stage(self,old and old.data,data) end
+     local pending=db.pending[k]
+     if not pending then
+         assert(db.pendingCount<db.maxChanges,"PERSIST.CHANGE_LIMIT")
+@@ -369,12 +240,11 @@
+         end
+     end
+     local encoded=nextRow and self.encode(nextRow)
+-    if db.capture then db.capture.phase="index" end
+-    local indexes=data and (not scratch or self.compounds) and indexKeys(self,data)
++    local indexes=data and not scratch and indexKeys(self,data)
+     if old then
+         for i,ik in ipairs(indexKeys(self,old.data)) do
+             if indexes and ik==indexes[i] then
+-                local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
++                local cover=self.coverTags and self.coverTags[ik:sub(4,4)]
+                 if not cover or not cover.changed(old.data,data) then
+                     indexes[i]=false
+                 end
+@@ -388,7 +258,7 @@
+             if self.binary then t:put("N"..self.name,self.tag) end
+         end
+         t:put(k,encoded)
+-        if scratch and not self.compounds then
++        if scratch then
+             scratch.bound=true
+             local ref=self.binary and k:sub(4) or k
+             for field in pairs(self.indexes) do
+@@ -400,15 +270,13 @@
+         else
+             for _,ik in ipairs(indexes) do
+                 if ik then
+-                    local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
++                    local cover=self.coverTags and self.coverTags[ik:sub(4,4)]
+                     local ref=self.binary and k:sub(4) or k
+-                    if ik:byte()==122 and type(id)=="number" then ref="" end
+                     t:put(ik,cover and cover.value(data,ref) or ref)
+                 end
+             end
+         end
+     else t:del(k) end
+-    if db.capture then db.capture.phase="mutation" end
+     -- Notification planning only needs the final presence bit. The provider
+     -- has already copied the value. Never hold an application-owned table.
+     pending.after=nextRow~=nil
+@@ -464,13 +332,7 @@
+     assert(not self.dispatching or job,"PERSIST.READ_ONLY")
+     assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+     assert(self.revision<2147483647,"PERSIST.REVISION_LIMIT")
+-    local capture=self.capture
+-    if capture then
+-        assert(capture.certainty=="none","PERSIST.BUSY")
+-        capture.phase="begin"
+-    end
+     local t=self.env:begin(true)
+-    if capture then capture.phase,capture.certainty="mutation","aborted" end
+     self.pendingCount=0
+     self.writer,self.pending,self.activeRule=t,{},job and job.rule
+     local ok,result,batch=pcall(function()
+@@ -481,31 +343,19 @@
+         local value=atomic(fn,scope)
+         assert(not self.failed,"PERSIST.ABORTED")
+         if not next(self.pending) and not (job and self.journal) then t:abort() return value end
+-        if capture then capture.phase="prepare" end
+         local events=self:_reserve(self.pending,job)
+-        if self.tallies then require("persist.counts").flush(self) end
+         self:_journalBatch(t,events,job)
+         if self.revision==0 then t:put("format",self.format) end
+         t:put("revision",tostring(self.revision+1))
+-        if self.policy then assert(self.env:authority()==self.authority,"PERSIST.DENIED") end
+-        if capture then capture.phase,capture.certainty="commit","unknown" end
+         t:commit()
+-        if capture then capture.phase,capture.certainty="publish","committed" end
+         return value,events
+     end)
+-    self.bound,self.tallies=nil,nil
++    self.bound=nil
+     self.writer,self.pending,self.activeRule,self.failed=nil,nil,nil,nil
+-    if not ok then
+-        if capture and capture.certainty=="unknown" then self.blocked=true end
+-        t:abort()
+-        error(result,0)
+-    end
++    if not ok then t:abort() error(result,0) end
+     if batch then
+         self.revision=self.revision+1
+-        if capture then
+-            local published,err=pcall(self._publish,self,batch)
+-            if not published then self.blocked=true error(err,0) end
+-        else self:_publish(batch) end
++        self:_publish(batch)
+     end
+     return result
+ end
+--- a/persist/observe.lua
++++ b/persist/observe.lua
+@@ -10,17 +10,8 @@
+     self.previous=nil
+     if self.co and coroutine.status(self.co)=="suspended" then coroutine.close(self.co) end
+ end
+-function Sub:statistics()
+-    local function copy(v)
+-        if not v then return false end
+-        local out={}
+-        for k,x in pairs(v) do out[k]=x end
+-        return out
+-    end
+-    return {initial=copy(self.initialStats),refresh=copy(self.refreshStats)}
+-end
+ function Sub:pause() self.paused=true end
+-function Sub:resume() self.paused=false self.dirty=true self.resync=true end
++function Sub:resume() self.paused=false self.dirty=true end
+ 
+ local function changed(a,b,compact)
+     -- Compact values have a schema byte and four revision bytes. A change
+@@ -66,38 +57,18 @@
+ end
+ 
+ local function snapshot(sub)
+-    if sub.mode=="invalidate" then
+-        if sub.db.policy then
+-            sub.db.policy.check(sub.q.base or sub.q,"invalidate",nil,nil,sub.q)
+-        end
+-        return
+-    end
+-    local value,stats
+-    if sub.mode=="count" then value,stats=sub.q:count()
+-    else value,stats=sub.q:_snapshot(sub.db.maxWindow,sub.previous) end
+-    if sub.q.stats then
+-        if sub.previous==nil then sub.initialStats=stats or false
+-        else sub.refreshStats=stats or false end
+-    end
+-    return value
++    if sub.mode=="invalidate" then return end
++    if sub.mode=="count" then return sub.q:count() end
++    return sub.q:_snapshot(sub.db.maxWindow,sub.previous)
+ end
+ local function refresh(s,shared)
+     -- Reuse only identical declarative windows in this dispatch. Each
+     -- subscriber still owns its previous state and receives a separate diff.
+-    local cache=shared and not s.q.stats and not s.db.policy and s.mode=="diff" and not s.q.filters
++    local cache=shared and s.mode=="diff" and not s.q.filters
+         and type(s.q.projection)~="function" and shared
+     local now=cache and cache[s.q]
+     if not now then
+-        if s.q.budget then
+-            local ok,result=pcall(snapshot,s)
+-            if not ok then
+-                if not tostring(result):find("PERSIST.BUDGET",1,true) then error(result,0) end
+-                s.paused=true
+-                s.fn({resync=true,invalidate=true,code="PERSIST.BUDGET",revision=s.db.revision})
+-                return
+-            end
+-            now=result
+-        else now=snapshot(s) end
++        now=snapshot(s)
+         if cache then cache[s.q]=now end
+     end
+     local event
+@@ -109,13 +80,11 @@
+     else event=diff(s.previous,now) end
+     s.previous=now
+     if event then
+-        event.resync=s.resync
+         event.revision=s.db.revision
+         event.initial=s.initial
+         event.from=s.revision
+         s.fn(event)
+     end
+-    s.resync=nil
+     s.initial=false
+     s.revision=s.db.revision
+ end
+@@ -136,7 +105,6 @@
+ function DB:_subscribe(q,fn,opts)
+     assert(not self.closed and not self.writer and not self.reading and not self.dispatching,
+         "PERSIST.BUSY")
+-    assert(not q.anchor,"PERSIST.PAGE")
+     local mode=opts.mode or "diff"
+     assert(mode=="diff" or mode=="invalidate" or mode=="count","PERSIST.MODE")
+     local n=0
+@@ -262,10 +230,7 @@
+     batch.chain.writes=batch.chain.writes+batch.size
+     for _,job in ipairs(batch.jobs) do self.queue[#self.queue+1]=job end
+     for _,s in pairs(self.subs) do
+-        if batch.changed[s.q.name] then
+-            if s.dirty or s.paused then s.resync=true end
+-            s.dirty=true
+-        end
++        if batch.changed[s.q.name] then s.dirty=true end
+     end
+ end
+ 
+--- a/persist/packed.lua
++++ b/persist/packed.lua
+@@ -9,7 +9,8 @@
+ end
+ function M.key(v)
+     if type(v)=="number" then
+-        return pack(">Bi4",105,int(v) ~ (-2147483647-1))
++        local raw=pack(">i4",int(v))
++        return "i"..string.char(raw:byte(1)~128)..raw:sub(2)
+     elseif type(v)=="string" then
+         return "s"..v:gsub("%z","\0\255").."\0\0"
+     elseif type(v)=="boolean" then return v and "t" or "f" end
+@@ -146,7 +147,7 @@
+ end
+ 
+ -- Persist a stable numeric namespace and the complete schema before use.
+-function M.configure(db,name,opts,indexes,compounds,counts)
++function M.configure(db,name,opts,indexes)
+     local slot=opts.slot
+     assert(math.type(slot)=="integer" and slot>0 and slot<=65535,"PERSIST.SLOT")
+     local tag=pack(">I2",slot)
+@@ -169,7 +170,7 @@
+         spec=codec.copy(opts.cover)
+         cover,coverTags=covers(spec,fields,indexes,tags,version,db.env.compact)
+     end
+-    local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec,compoundV1=compounds,countsV1=counts})
++    local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec})
+     assert(not db.slots[slot] or db.slots[slot]==name,"PERSIST.SLOT")
+     db:_read(function(t)
+         local bound=t:get("N"..name)
+--- a/persist/providers/memory.lua
++++ b/persist/providers/memory.lua
+@@ -34,22 +34,6 @@
+         if a then current=a end
+         if b and b.seq>current.seq then current=b end
+     end
+-    -- Construct a sorted directory outside reads. Byte ordering must not
+-    -- depend on the process locale, including for embedded zeros.
+-    local function less(a,b)
+-        for i=1,math.min(#a,#b) do
+-            local x,y=a:byte(i),b:byte(i)
+-            if x~=y then return x<y end
+-        end
+-        return #a<#b
+-    end
+-    local function directory(rows)
+-        local keys={}
+-        for k in pairs(rows) do keys[#keys+1]=k end
+-        table.sort(keys,less)
+-        return keys
+-    end
+-    local ordered=directory(current.rows)
+     local env,active,closed={}
+     function env:begin(write)
+         assert(not active and not closed,"PERSIST.BUSY")
+@@ -64,24 +48,13 @@
+         function tx:get(k) assert(live) return rows[k] end
+         function tx:put(k,v) assert(live and write and type(v)=="string") rows[k]=v end
+         function tx:del(k) assert(live and write) rows[k]=nil end
+-        function tx:seek(k,reverse,strict)
+-            assert(live and not write,"PERSIST.PLAN")
+-            local lo,hi=1,#ordered+1
+-            while lo<hi do
+-                local mid=(lo+hi)//2
+-                local x=ordered[mid]
+-                if less(x,k) or (x==k and (reverse~=strict)) then lo=mid+1 else hi=mid end
+-            end
+-            local key=ordered[reverse and lo-1 or lo]
+-            if key then return key,rows[key] end
+-        end
+         function tx:cursor(prefix,reverse)
+             assert(live)
+             local keys={}
+             for k in pairs(rows) do
+                 if k:sub(1,#prefix)==prefix then keys[#keys+1]=k end
+             end
+-            table.sort(keys,less)
++            table.sort(keys)
+             local i=reverse and #keys+1 or 0
+             return function()
+                 assert(live)
+@@ -95,7 +68,6 @@
+         end
+         function tx:commit()
+             assert(live and write and current.seq<2147483647)
+-            local sorted=directory(rows)
+             local nextState={seq=current.seq+1,rows=rows,version=1}
+             if path then
+                 local data=codec.encode(nextState)
+@@ -105,7 +77,7 @@
+                 assert(written,e)
+                 assert(closedOK,msg)
+             end
+-            current,ordered=nextState,sorted
++            current=nextState
+             self:abort()
+         end
+         return tx
+--- a/persist/providers/native.lua
++++ b/persist/providers/native.lua
+@@ -6,7 +6,7 @@
+     end
+     local h=native.open(path,opts.provider,opts.compression,opts.encryption and opts.encryption.keyFile,opts.maxBytes,opts.trimBytes,opts.mergeLeaves)
+     local active
+-    local env={compact=native.compact,largeWindows=native.largeWindows}
++    local env={compact=native.compact}
+     if opts.provider~="sqlite" and h.window then
+         function env:window(...) return h:window(...) end
+         if native.lookup then
+@@ -30,10 +30,6 @@
+             assert(active==self and write)
+             encode(row,h,k,tag,value)
+         end
+-    end
+-    function methods:seek(k,reverse,strict)
+-        assert(active==self,"PERSIST.EXPIRED")
+-        return h:seek(k,reverse and -1 or 1,strict)
+     end
+     function methods:get(k)
+         assert(active==self)
+--- a/persist/query.lua
++++ b/persist/query.lua
+@@ -16,47 +16,9 @@
+         if field~="limit" and q.limit then n.limit=q.limit end
+         if field~="indexed" and q.indexed then n.indexed=true end
+     end
+-    if q.extra then
+-        for _,k in ipairs({"budget","stats","range","ties","anchor"}) do
+-            if k~=field and not (k=="ties" and field=="order") then n[k]=q[k] end
+-        end
+-        n.extra=true
+-    end
+     return setmetatable(n,Q)
+ end
+ 
+-local function extra(q,k,v)
+-    local n=derive(q,k,v)
+-    n.extra=true
+-    return n
+-end
+-local function advanced(q)
+-    return q.extra or (q.base or q).compounds or type(q.projection)=="table"
+-end
+-local function tie(q,f,rev)
+-    assert(q.order and type(f)=="string","PERSIST.PLAN")
+-    local v={table.unpack(q.ties or empty)}
+-    v[#v+1]={field=f,rev=rev}
+-    return extra(q,"ties",v)
+-end
+-function Q:thenBy(f) return tie(self,f,false) end
+-function Q:thenByDescending(f) return tie(self,f,true) end
+-function Q:startsWith(f,s)
+-    assert(not self.range and type(f)=="string" and type(s)=="string","PERSIST.RANGE")
+-    return extra(self,"range",{field=f,prefix=s})
+-end
+-function Q:between(f,a,b,opts)
+-    assert(not self.range,"PERSIST.RANGE")
+-    return extra(self,"range",require("persist.ranges").bounds(self.base or self,f,a,b,opts))
+-end
+-function Q:requireBounded(n)
+-    assert(math.type(n)=="integer" and n>0,"PERSIST.BUDGET")
+-    return extra(self,"budget",n)
+-end
+-function Q:withStats() return extra(self,"stats",true) end
+-function Q:after(t) assert(not self.anchor and t,"PERSIST.TOKEN") return extra(self,"anchor",{token=t,before=false}) end
+-function Q:before(t) assert(not self.anchor and t,"PERSIST.TOKEN") return extra(self,"anchor",{token=t,before=true}) end
+-function Q:page(n) return require("persist.ranges").page(self,n) end
+ function Q:where(field,value)
+     local f
+     if type(field)=="function" then f={fn=field}
+@@ -74,8 +36,7 @@
+ end
+ Q.filter=Q.where
+ function Q:select(f)
+-    if type(f)=="table" then f=require("persist.ranges").names(f,1,"PERSIST.PROJECTION")
+-    else assert(type(f)=="function" or type(f)=="string") end
++    assert(type(f)=="function" or type(f)=="string")
+     return derive(self,"projection",f)
+ end
+ Q.map=Q.select
+@@ -125,32 +86,22 @@
+         and (q.projection==nil or type(q.projection)=="string")
+ end
+ local function fast(q,c)
+-    return not c.db.policy and c.read and c.db.env.lookup and not c.db.writer and equality(q,c)
+-end
+-
+-local function explain(self)
+-    if advanced(self) then return require("persist.ranges").explain(self) end
++    return c.read and c.db.env.lookup and not c.db.writer and equality(q,c)
++end
++
++function Q:explain()
+     local _,index,reverse=plan(self)
+     local c=self.base or self
+     local _,covered=coverage(c,index,self.projection)
+     return {index=index or false,reverse=reverse,limit=self.limit,scan=not index,
+-        seek=c.db.seek,equalityPrefix=index and not self.order and {index} or {},
+-        ordering=self.order and {index} or {},range=false,
+-        residual=#(self.filters or empty)-(index and not self.order and 1 or 0),
+-        fallback=not index and "primary traversal" or false,budget=false,
+         fusedFirst=not not fast(self,c) and self.limit~=0,
+         covering=covered and (not self.filters or not not equality(self,c)) or false}
+ end
+ 
+ -- Feed one detached value at a time. Only a terminal operation opens a reader.
+ function Q:_visit(fn,rawSnapshot)
+-    if advanced(self) then return require("persist.ranges").visit(self,fn) end
+     local c=self.base or self
+     local prefix,index,reverse=plan(self)
+-    if c.db.policy then
+-        local op=self.order and "order" or (index and "equality" or "scan")
+-        c.db.policy.query(c,self,index,op,reverse)
+-    end
+     local spec,covered=coverage(c,index,self.projection)
+     if self.filters and not equality(self,c) then covered=false end
+     return c.db:_read(function(tx)
+@@ -210,7 +161,7 @@
+ end
+ function Q:toTable()
+     local c=self.base or self
+-    if not c.db.policy and not advanced(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
++    if c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and self.limit<=128
+         and not self.filters and self.order and self.order.field~="id"
+         and (not self.projection or type(self.projection)=="string") then
+         local prefix,index,reverse=plan(self)
+@@ -221,16 +172,13 @@
+         end)
+     end
+     local rows={}
+-    local _,stats=self:_visit(function(r) rows[#rows+1]=r end)
+-    if stats then return rows,stats end
++    self:_visit(function(r) rows[#rows+1]=r end)
+     return rows
+ end
+ function Q:first()
+     local c=self.base or self
+-    if not advanced(self) and self.limit~=0 and fast(self,c) then
+-        local f=self.filters[1]
+-        local index=f.field
+-        local prefix=c.indexPrefix..c.indexTags[index]..f.key
++    if self.limit~=0 and fast(self,c) then
++        local prefix,index=plan(self)
+         local spec,covered=coverage(c,index,self.projection)
+         return c.db:_read(function()
+             return c.db.env:lookup(prefix,covered and spec.read or c.read,self.projection,
+@@ -239,20 +187,7 @@
+     end
+     return self:take(1):toTable()[1]
+ end
+-function Q:explain()
+-    local plan=explain(self)
+-    if (self.base or self).counts then plan.countSlot=require("persist.counts").slot(self) or false end
+-    return plan
+-end
+-function Q:count()
+-    local c=self.base or self
+-    if c.counts then
+-        local counts=require("persist.counts")
+-        local i=counts.slot(self)
+-        if i then return counts.read(c,i) end
+-    end
+-    return self:_visit(function() end)
+-end
++function Q:count() return self:_visit(function() end) end
+ function Q:any() return self:take(1):count()==1 end
+ function Q:subscribe(fn,opts)
+     return self.db:_subscribe(self,fn,opts or {})
+@@ -262,11 +197,11 @@
+ end
+ function Q:_snapshot(max,previous)
+     local c=self.base or self
+-    local raw=c.flat and not self.projection and not advanced(self)
++    local raw=c.flat and not self.projection
+     -- A predicate may mutate its detached row. Preserve its observable value.
+     for _,f in ipairs(self.filters or empty) do if f.fn then raw=false end end
+     local rows={ids={},compact=raw}
+-    local _,stats=self:_visit(function(v,id,bytes)
++    self:_visit(function(v,id,bytes)
+         local i=#rows+1
+         assert(i<=max,"PERSIST.WINDOW_LIMIT")
+         rows.ids[i]=id
+@@ -276,6 +211,6 @@
+         end
+         rows[i]=value
+     end,raw)
+-    return rows,stats
++    return rows
+ end
+ return Q

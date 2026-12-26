@@ -1,0 +1,267 @@
+--- native/lp_native.c
++++ native/lp_native.c
+@@ -389,9 +389,6 @@
+     lua_newtable(L);
+ #ifdef LP_FRAMES
+     lua_pushinteger(L,1); lua_setfield(L,-2,"frames");
+-#ifdef LP_INTERNAL_RAM32
+-    lua_pushinteger(L,32); lua_setfield(L,-2,"internalCacheLimit");
+-#endif
+     lua_pushboolean(L,1); lua_setfield(L,-2,"largeVolume");
+ #endif
+     lua_pushboolean(L,1); lua_setfield(L,-2,"staging");
+--- native/tree.c
++++ native/tree.c
+@@ -27,15 +27,7 @@
+ #include <sys/mman.h>
+ #endif
+ 
+-enum { PS=4096, HEAD=12, MAXP=32768, HEIGHT=10 };
+-#ifdef LP_INTERNAL_RAM32
+-#if !defined(LP_FRAMES) || defined(LP_PLATFORM_ALLOCATOR)
+-#error "LP_INTERNAL_RAM32 requires LP_FRAMES and owns the allocator"
+-#endif
+-enum { MAXDIRTY=34, MAX_CACHE=32 };
+-#else
+-enum { MAXDIRTY=128, MAX_CACHE=2048 };
+-#endif
++enum { PS=4096, HEAD=12, MAXP=32768, MAXDIRTY=128, HEIGHT=10 };
+ enum { VIRTUAL=0x40000000, REGION=32768, REGIONS=192, LARGE_MAX=REGION*REGIONS };
+ typedef struct {
+     unsigned char dir[3][PS],map[PS],other[PS];
+@@ -46,7 +38,7 @@
+ typedef struct { unsigned char b[PS]; unsigned char nonce[12],units; } Page;
+ typedef struct { unsigned id,old; Page p; } Dirty;
+ #include "storage.inc"
+-enum { GROUP=16, BUCKETS=256 };
++enum { GROUP=16, MAX_CACHE=2048, BUCKETS=256 };
+ typedef struct {
+     Page page;
+     unsigned tag;
+@@ -60,10 +52,6 @@
+     int denied;
+     Storage io;
+     int dead,begun;
+-#ifdef LP_INTERNAL_RAM32
+-    /* Positive for branch pressure, negative during leaf reuse. */
+-    int branchBudget;
+-#endif
+     struct Frames *frames;
+     int sealed;
+     unsigned root,work,seq,hint,nd,limit,threshold,trims,trimErrors;
+@@ -172,23 +160,11 @@
+     if (!t || pages<GROUP || pages>MAX_CACHE || pages%GROUP) return -1;
+     while (t->pages>pages) drop_block(t);
+     t->ceiling=pages;
+-#ifdef LP_INTERNAL_RAM32
+-    t->branchBudget=0;
+-#endif
+     t->requests=t->misses=t->quiet=0;
+     return 0;
+ }
+-#ifdef LP_FRAMES
+-static void clear_workspace(Tree *);
+-#endif
+ void tree_cache_purge(Tree *t) {
+     if (!t) return;
+-#ifdef LP_FRAMES
+-    clear_workspace(t);
+-#ifdef LP_INTERNAL_RAM32
+-    t->branchBudget=0;
+-#endif
+-#endif
+     while (t->pages>GROUP) drop_block(t);
+     clear_block(&t->base);
+     memset(t->buckets,0,sizeof t->buckets);
+@@ -216,18 +192,10 @@
+ }
+ static int cached(Tree *t,unsigned id) {
+     adapt(t);
+-#ifdef LP_INTERNAL_RAM32
+-    if (t->branchBudget>0) t->branchBudget--;
+-    else if (t->branchBudget<0) t->branchBudget++;
+-#endif
+     for (unsigned link=t->buckets[id%BUCKETS];link;) {
+         Slot *s=entry(t,link-1);
+         if (s->tag==id+1) {
+             s->recent=1;
+-#ifdef LP_INTERNAL_RAM32
+-            /* A leaf hit signals reuse. Let CLOCK retain that working set. */
+-            if (!branch(&s->page)) t->branchBudget=-GROUP;
+-#endif
+             t->stats.hits++;
+             return (int)link-1;
+         }
+@@ -239,24 +207,10 @@
+ static int remember(Tree *t,unsigned id,const Page *p) {
+     Slot *s;
+     unsigned last;
+-#ifdef LP_INTERNAL_RAM32
+-    /* A stream of leaves can evict the branches shared by later lookups.
+-     * Prefer leaves for at most two sweeps. Periodically run ordinary
+-     * CLOCK so a previous working set cannot pin branches indefinitely. */
+-    if (branch(p) && t->branchBudget>=0) t->branchBudget=GROUP;
+-    unsigned prefer=t->branchBudget>0 && t->stats.reads%64 ? 2*t->pages : 0;
+-#endif
+     do {
+         last=t->hand;
+         if (++t->hand==t->pages) t->hand=0;
+         s=entry(t,last);
+-#ifdef LP_INTERNAL_RAM32
+-        if (!s->tag) break;
+-        if (prefer) {
+-            prefer--;
+-            if (branch(&s->page)) continue;
+-        }
+-#endif
+         if (!s->recent) break;
+         s->recent=0;
+     } while (1);
+@@ -274,14 +228,6 @@
+ #ifdef LP_FRAMES
+ static unsigned large_alloc(Tree *,unsigned);
+ #include "frames.inc"
+-static void clear_workspace(Tree *t) {
+-    Frames *f=t->frames;
+-    if (!f) return;
+-    wipe(f->plain,sizeof f->plain);
+-    wipe(f->scratch,sizeof f->scratch);
+-    wipe(f->wire,sizeof f->wire);
+-    if (f->lz) wipe(f->lz,LZ4_sizeofState());
+-}
+ #endif
+ const char *tree_cause(Tree *t,const char *fallback) {
+     return t && t->cause?t->cause:fallback;
+@@ -378,72 +324,6 @@
+         if (mark(t,child(p.b+i),role,depth+1,p.b+i+size(p.b+i)-(t->sealed?12:0))) return -1;
+     return 0;
+ }
+-#ifdef LP_INTERNAL_RAM32
+-/* One typed, bounded owner. The board must map the entire section to
+- * internal SRAM and provide the independent range symbols below. */
+-#include <stdatomic.h>
+-typedef union {
+-    struct {
+-        Tree owner;
+-        Frames frames;
+-        LZ4_stream_t lz;
+-        Block extra;
+-        Dirty dirty[MAXDIRTY];
+-        unsigned char busy[MAXDIRTY];
+-        int cached;
+-    } data;
+-    unsigned char extent[384*1024];
+-} InternalPool;
+-_Static_assert(sizeof(InternalPool)==384*1024,"RAM32 pool overflow");
+-static atomic_flag claimed=ATOMIC_FLAG_INIT;
+-#ifndef LP_RAM32_HOST_TEST
+-extern unsigned char __lp_sram_start[],__lp_sram_end[];
+-__attribute__((section(".lp_internal"),used))
+-#endif
+-static _Alignas(512) InternalPool pool;
+-static int internal_range(void) {
+-#ifndef LP_RAM32_HOST_TEST
+-    uintptr_t lo=(uintptr_t)__lp_sram_start,hi=(uintptr_t)__lp_sram_end;
+-    uintptr_t p=(uintptr_t)&pool;
+-    if (hi<lo || p<lo || p>hi || hi-p<sizeof pool) return 0;
+-#endif
+-    return 1;
+-}
+-static void *internal_take(void *ctx,LPRegion region,size_t n) {
+-    (void)ctx;
+-    if (region==LP_OWNER) {
+-        if (n!=sizeof(Tree) || !internal_range() || atomic_flag_test_and_set(&claimed)) return NULL;
+-        /* The linker may place this section in NOLOAD SRAM. */
+-        memset(&pool,0,sizeof pool);
+-        return &pool.data.owner;
+-    }
+-    if (region==LP_TRANSFORM) {
+-        if (n==sizeof(Frames)) return &pool.data.frames;
+-        if (n<=sizeof pool.data.lz) return &pool.data.lz;
+-    }
+-    if (region==LP_CACHE && n==sizeof(Block) && !pool.data.cached) {
+-        pool.data.cached=1;
+-        return &pool.data.extra;
+-    }
+-    if (region==LP_DIRTY && n==sizeof(Dirty)) {
+-        for (unsigned i=0;i<MAXDIRTY;i++) if (!pool.data.busy[i]) {
+-            pool.data.busy[i]=1;
+-            return &pool.data.dirty[i];
+-        }
+-    }
+-    return NULL;
+-}
+-static void internal_return(void *ctx,LPRegion region,void *p,size_t n) {
+-    (void)ctx; (void)n;
+-    if (region==LP_DIRTY) pool.data.busy[(Dirty *)p-pool.data.dirty]=0;
+-    if (region==LP_CACHE) pool.data.cached=0;
+-    if (region==LP_OWNER) {
+-        wipe(&pool,sizeof pool);
+-        atomic_flag_clear(&claimed);
+-    }
+-}
+-static const LPAllocator internal_allocator={NULL,internal_take,internal_return};
+-#endif
+ static Tree *open_impl(const char *path,int mapped,const char *method,const char *keyfile,
+                        const LPDevice *device,int create,const LPAllocator *a,
+                        const LPKeyRef *ref,const char **error,int wide) {
+@@ -461,13 +341,6 @@
+     wide=!legacy && (wide || keyfile || ref);
+     if (wide && ((!ref && !keyfile) || mapped || (!device && sizeof(off_t)<8))) return NULL;
+     if (ref && (keyfile || mapped)) return NULL;
+-#ifdef LP_INTERNAL_RAM32
+-    if (a || !wide || legacy || !method || strcmp(method,"lz4")) {
+-        if (error) *error="PERSIST.PLAN";
+-        return NULL;
+-    }
+-    a=&internal_allocator;
+-#endif
+     if (a && (!a->allocate || !a->release)) return NULL;
+     Tree *t=reserve(a,LP_OWNER,sizeof *t);
+     if (!t) { if (error) *error="PERSIST.ALLOCATION"; return NULL; }
+@@ -476,9 +349,6 @@
+     t->legacy=legacy;
+     t->blocks[0]=&t->base;
+     t->pages=t->ceiling=GROUP;
+-#ifdef LP_INTERNAL_RAM32
+-    t->ceiling=MAX_CACHE;
+-#endif
+     t->stats.nativeBytes=t->stats.nativePeak=sizeof *t;
+     t->io.fd=-1;
+ #ifndef LP_ARM_CRC
+@@ -604,6 +474,9 @@
+         t->denied=1;
+         t->cause="PERSIST.DENIED";
+         tree_cache_purge(t);
++        wipe(f->plain,sizeof f->plain);
++        wipe(f->scratch,sizeof f->scratch);
++        if (f->lz) wipe(f->lz,LZ4_sizeofState());
+         return 0;
+     }
+ #endif
+--- native/tree.h
++++ native/tree.h
+@@ -83,10 +83,7 @@
+ TreeLimits tree_limits(Tree *);
+ int tree_space(Tree *,Space *);
+ Metrics tree_metrics(Tree *);
+-/* Single owner, between transactions. 16..2048 pages in steps of 16.
+- * LP_INTERNAL_RAM32 accepts 16 or 32, defaults to a 32-page ceiling,
+- * and supports one encrypted LZ4 LPS3 owner with 34 dirty pages.
+- * Purge clears page blocks and the frame/LZ4 working buffers. */
++/* Single owner, between transactions. 16..2048 pages in steps of 16. */
+ int tree_cache_limit(Tree *,unsigned pages);
+ void tree_cache_purge(Tree *);
+ #endif
+--- persist/providers/native.lua
++++ persist/providers/native.lua
+@@ -5,9 +5,6 @@
+         assert(native.frames==1,"PERSIST.TRANSFORM_UNAVAILABLE")
+     end
+     if opts.largeVolume then assert(native.largeVolume,"PERSIST.TRANSFORM_UNAVAILABLE") end
+-    if opts.provider~="sqlite" and native.internalCacheLimit then
+-        assert(not opts.cachePages or opts.cachePages<=native.internalCacheLimit,"PERSIST.CACHE_LIMIT")
+-    end
+     local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource)
+     if opts.cachePages then
+         if not h.cacheLimit then h:close() error("PERSIST.CACHE_PROVIDER") end

@@ -1,0 +1,865 @@
+--- native/cursor.inc
++++ native/cursor.inc
+@@ -18,10 +18,7 @@
+     return prev;
+ }
+ int tree_next(Tree *t,TreeCursor *c,Item *r,int reverse) {
+-    if (!t || !r || !c || (unsigned)reverse>1 || c->depth < -1 || c->depth>HEIGHT) return -1;
+-    if (!c->page[0] && (c->depth!=0 || input_key(t,r))) return -1;
+-    if (!tree_authorized(t) || t->nd) return -1;
+-    if (c->page[0] && c->page[0]!=t->root) return -1;
++    if (!tree_authorized(t)) return -1;
+     if (!t->root || c->depth<0) return 0;
+     int initial=!c->page[0],descend=initial;
+     if (initial) {
+@@ -36,22 +33,7 @@
+         if(slot<0) return -1;
+         const Page *p=&entry(t,slot)->page;
+         if (mismatch(t,p,c->page[d],c->nonce[d])) return -1;
+-        if (!descend) {
+-            /* A caller-owned cursor must land on an actual cell boundary.
+-             * Jump to a known offset, then walk at most 16 cells. */
+-            int at=c->offset[d],start=HEAD;
+-            if (at<HEAD || at>=end(p)) return -1;
+-            if (entry(t,slot)->steps<=1) index_offsets(t,slot);
+-            int lo=0,hi=entry(t,slot)->steps-1;
+-            while (lo<hi) {
+-                int mid=(lo+hi)/2;
+-                if (entry(t,slot)->offsets[mid]<=at) lo=mid+1; else hi=mid;
+-            }
+-            if (lo) start=entry(t,slot)->offsets[lo-1];
+-            while (start<at) start+=size(p->b+start);
+-            if (start!=at) return -1;
+-            pos=advance(t,slot,at,reverse);
+-        }
++        if (!descend) pos=advance(t,slot,c->offset[d],reverse);
+         else if (initial && branch(p)) pos=branch_pos(t,slot,r);
+         else {
+             pos=HEAD;
+--- native/frames.inc
++++ native/frames.inc
+@@ -10,9 +10,6 @@
+ #ifdef LP_STM32_LAB
+ extern int lp_stm32_open(const char *,unsigned char *);
+ extern int lp_stm32_frame(unsigned char *,unsigned char *,const unsigned char *,int,int);
+-#endif
+-#if defined(__ARM_FEATURE_SIMD32)
+-#include <arm_acle.h>
+ #endif
+ typedef struct Frames {
+     unsigned method;
+@@ -214,29 +211,7 @@
+         if (bytes>n-i) return -1;
+         if (src!=dst) memcpy(dst+i,src+i,4);
+         int shared=bytes<last?bytes:last;
+-        int j=4;
+-#if !defined(LP_SCALAR_DELTA) && (defined(__ARM_NEON) || defined(__SSE2__))
+-        /* Adjacent ranges are disjoint even for the in-place inverse.
+-         * memcpy allows unaligned cells without aliasing assumptions. */
+-        typedef unsigned char Bytes16 __attribute__((vector_size(16)));
+-        for (;j+16<=shared;j+=16) {
+-            Bytes16 a,b;
+-            memcpy(&a,src+i+j,16);
+-            memcpy(&b,(inverse?dst:src)+prev+j,16);
+-            Bytes16 result=inverse?a+b:a-b;
+-            memcpy(dst+i+j,&result,16);
+-        }
+-#elif !defined(LP_SCALAR_DELTA) && defined(__ARM_FEATURE_SIMD32)
+-        /* Cortex-M DSP extension. Byte lanes wrap independently. */
+-        for (;j+4<=shared;j+=4) {
+-            uint8x4_t a,b;
+-            memcpy(&a,src+i+j,4);
+-            memcpy(&b,(inverse?dst:src)+prev+j,4);
+-            uint8x4_t result=inverse?__uadd8(a,b):__usub8(a,b);
+-            memcpy(dst+i+j,&result,4);
+-        }
+-#endif
+-        for (;j<shared;j++)
++        for (int j=4;j<shared;j++)
+             dst[i+j]=inverse?src[i+j]+dst[prev+j]:src[i+j]-src[prev+j];
+         if (src!=dst) {
+             int start=shared<4?4:shared;
+@@ -271,7 +246,7 @@
+ #endif
+         if (trial>0 && sectors(trial,unit)<sectors(n,unit)) { len=trial; compressed=1; }
+     }
+-    if (t->wide && f->method==LZ4_PAGE && sectors(len,unit)>1 &&
++    if (t->wide && f->method==LZ4_PAGE && !branch(page) && sectors(len,unit)>1 &&
+         n>=HEAD+3*size(page->b+HEAD)) {
+         if (delta_cells(page->b,f->plain,n,0)) return -1;
+         int cap=(sectors(len,unit)-1)*unit-HDR;
+--- native/large.inc
++++ native/large.inc
+@@ -35,8 +35,7 @@
+     } else {
+         t->stats.reads++;
+         if (storage_read(&t->io,h,bytes,off)) { t->cause="PERSIST.IO"; return -1; }
+-        len=get32(h+8);
+-        if (memcmp(h,"LPS3",4) || get32(h+4)!=pos || !len ||
++        if (memcmp(h,"LPS3",4) || get32(h+4)!=pos || !(len=get32(h+8)) ||
+             len>n || (len!=n && (n!=PS || f->method!=LZ4_PAGE)) ||
+             get32(h+12)!=f->method) return corrupt(t);
+         size_t tail=(sectors(len,SECTOR)-1)*SECTOR;
+@@ -115,33 +114,6 @@
+     }
+     return 0;
+ }
+-/* Summarize the complete region, including any space above a temporary
+- * file cap. Only skip uniform aligned words. Mixed words retain bit order. */
+-static void map_summary(const unsigned char *map,unsigned first,unsigned *high,unsigned *best) {
+-    unsigned run=0,last=0,longest=0;
+-    for (unsigned i=first;i<REGION;i++) {
+-        if (!(i%32)) {
+-            uint32_t word;
+-            memcpy(&word,map+i/8,sizeof word);
+-            if (!word) {
+-                run+=32;
+-                if (run>longest) longest=run;
+-                i+=31;
+-                continue;
+-            }
+-            if (word==UINT32_MAX) {
+-                last=i+32;
+-                run=0;
+-                i+=31;
+-                continue;
+-            }
+-        }
+-        if (used(map,i)) { last=i+1; run=0; }
+-        else if (++run>longest) longest=run;
+-    }
+-    *high=last;
+-    *best=longest;
+-}
+ static int stage_maps(Tree *t,unsigned char *next) {
+     Large *v=&t->large;
+     unsigned char changed[REGIONS]={0};
+@@ -171,8 +143,11 @@
+             if ((v->removed[i]>>4)/REGION==r && toggle(t,v->removed[i],0)) return -1;
+         unsigned slot=1;
+         while (slot==d[0] || slot==old[0]) slot++;
+-        unsigned high,best;
+-        map_summary(v->map,first_data(r)%REGION,&high,&best);
++        unsigned high=0,best=0,run=0;
++        for (unsigned i=first_data(r)%REGION;i<REGION;i++) {
++            if (used(v->map,i)) { high=i+1; run=0; }
++            else if (++run>best) best=run;
++        }
+         memset(d,0,20);
+         if (high) {
+             d[0]=slot;
+--- native/lp_native.c
++++ native/lp_native.c
+@@ -37,19 +37,6 @@
+     luaL_argcheck(L,s->tree||s->sql,1,"closed");
+     return s;
+ }
+-static int sync_close(lua_State *L) {
+-    Store *s=handle(L);
+-    if (!s->tree) return luaL_error(L,"PERSIST.CLOSE_PROVIDER");
+-    if (s->active) return luaL_error(L,"PERSIST.BUSY");
+-    int rc=tree_sync_close(&s->tree);
+-    if (rc<0) return luaL_error(L,"%s",rc==LP_CLOSE_DENIED?"PERSIST.DENIED":
+-        rc==LP_CLOSE_RECOVERY?"PERSIST.RECOVERY_REQUIRED":"PERSIST.BUSY");
+-    if (s->partition) s->partition->busy=0;
+-    memset(s,0,sizeof *s);
+-    lua_pushboolean(L,rc==0);
+-    lua_pushinteger(L,rc);
+-    return 2;
+-}
+ static int close_db(lua_State *L) {
+     Store *s=luaL_checkudata(L,1,HANDLE);
+     if (s->tree) tree_close(s->tree);
+@@ -85,9 +72,7 @@
+     if (lua_isuserdata(L,4) && !ref) return luaL_error(L,"PERSIST.DENIED");
+     const char *method=luaL_optstring(L,3,NULL),*key=ref?NULL:luaL_optstring(L,4,NULL);
+     luaL_argcheck(L,(!method && !key && !ref) || !strcmp(mode,"tree"),2,"unsupported transform");
+-    int legacy=lua_toboolean(L,9);
+-    if (legacy && ((!ref && !key) || lua_toboolean(L,8))) return luaL_error(L,"PERSIST.MIGRATION");
+-    int wide=!legacy && (key || ref || lua_toboolean(L,8));
++    int wide=lua_toboolean(L,8);
+     lua_Number cap=luaL_optnumber(L,5,0),threshold=luaL_optnumber(L,6,0);
+     lua_Number max=wide?3221225472.0:134217728.0;
+     luaL_argcheck(L,cap>=0 && cap<=max && threshold>=0 && threshold<=max &&
+@@ -103,8 +88,7 @@
+             lua_setiuservalue(L,-2,1);
+         }
+         const char *error="PERSIST.TREE_OPEN";
+-        if (legacy) s->tree=tree_open_legacy(path,part?&part->io:NULL,method,key,ref,&error);
+-        else if (wide) s->tree=tree_open_large(path,part?&part->io:NULL,0,method,key,ref,&error);
++        if (wide) s->tree=tree_open_large(path,part?&part->io:NULL,0,method,key,ref,&error);
+         else s->tree=tree_open_checked(path,!strcmp(mode,"mapped"),method,key,part?&part->io:NULL,ref,&error);
+         if (!s->tree) return luaL_error(L,"%s",error);
+         tree_merge(s->tree,merge);
+@@ -382,16 +366,13 @@
+ }
+ int luaopen_lp_native(lua_State *L) {
+     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
+-        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
++        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+     luaL_newmetatable(L,HANDLE);
+     luaL_setfuncs(L,methods,0);
+     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
+     lua_newtable(L);
+ #ifdef LP_FRAMES
+     lua_pushinteger(L,1); lua_setfield(L,-2,"frames");
+-#ifdef LP_INTERNAL_RAM32
+-    lua_pushinteger(L,32); lua_setfield(L,-2,"internalCacheLimit");
+-#endif
+     lua_pushboolean(L,1); lua_setfield(L,-2,"largeVolume");
+ #endif
+     lua_pushboolean(L,1); lua_setfield(L,-2,"staging");
+--- native/storage.inc
++++ native/storage.inc
+@@ -22,7 +22,7 @@
+     *bytes=(size_t)st.st_size;
+     return 0;
+ }
+-static int storage_open(Storage *s,const char *path,int mapped,const LPDevice *d,int frames,unsigned maxUnits,int readonly) {
++static int storage_open(Storage *s,const char *path,int mapped,const LPDevice *d,int frames,unsigned maxUnits) {
+     if (d) {
+         if (mapped || !d->ready || !d->read || !d->write || !d->flush ||
+             (d->sectorBytes!=512 && d->sectorBytes!=4096) ||
+@@ -37,7 +37,7 @@
+     }
+     if (!path) return -1;
+     s->mapped=mapped;
+-    s->fd=open(path,readonly?O_RDONLY:(O_RDWR|O_CREAT),0600);
++    s->fd=open(path,O_RDWR|O_CREAT,0600);
+     return s->fd<0?-1:0;
+ }
+ static int storage_unmap(Storage *s) {
+@@ -58,10 +58,9 @@
+     (void)s;
+ #endif
+ }
+-static int storage_close(Storage *s) {
+-    int failures=storage_unmap(s)?LP_CLOSE_UNMAP:0;
+-    if (s->fd>=0 && close(s->fd)) failures|=LP_CLOSE_FD;
+-    return failures;
++static void storage_close(Storage *s) {
++    storage_unmap(s);
++    if (s->fd>=0) close(s->fd);
+ }
+ static int storage_range(Storage *s,size_t off,size_t n) {
+     unsigned unit=s->device.sectorBytes;
+--- native/tree.c
++++ native/tree.c
+@@ -27,15 +27,7 @@
+ #include <sys/mman.h>
+ #endif
+ 
+-enum { PS=4096, HEAD=12, MAXP=32768, HEIGHT=10 };
+-#ifdef LP_INTERNAL_RAM32
+-#if !defined(LP_FRAMES) || defined(LP_PLATFORM_ALLOCATOR)
+-#error "LP_INTERNAL_RAM32 requires LP_FRAMES and owns the allocator"
+-#endif
+-enum { MAXDIRTY=34, MAX_CACHE=32 };
+-#else
+-enum { MAXDIRTY=128, MAX_CACHE=2048 };
+-#endif
++enum { PS=4096, HEAD=12, MAXP=32768, MAXDIRTY=128, HEIGHT=10 };
+ enum { VIRTUAL=0x40000000, REGION=32768, REGIONS=192, LARGE_MAX=REGION*REGIONS };
+ typedef struct {
+     unsigned char dir[3][PS],map[PS],other[PS];
+@@ -46,7 +38,7 @@
+ typedef struct { unsigned char b[PS]; unsigned char nonce[12],units; } Page;
+ typedef struct { unsigned id,old; Page p; } Dirty;
+ #include "storage.inc"
+-enum { GROUP=16, BUCKETS=256 };
++enum { GROUP=16, MAX_CACHE=2048, BUCKETS=256 };
+ typedef struct {
+     Page page;
+     unsigned tag;
+@@ -59,18 +51,14 @@
+     const char *cause;
+     int denied;
+     Storage io;
+-    int dead,begun;
+-#ifdef LP_INTERNAL_RAM32
+-    /* Positive for branch pressure, negative during leaf reuse. */
+-    int branchBudget;
+-#endif
++    int dead;
+     struct Frames *frames;
+     int sealed;
+     unsigned root,work,seq,hint,nd,limit,threshold,trims,trimErrors;
+     unsigned idlePos[HEIGHT+1],idleSeq,idleStarted,idleSweep,idleFinish,idleDone,idleHigh;
+     unsigned merge,nr,merges,pendingMerges;
+     unsigned retired[MAXDIRTY];
+-    int wide,legacy;
++    int wide;
+     union { Large large; unsigned char state[MAXP]; }; /* free, live, previous, staging */
+     Dirty *dirty[MAXDIRTY];
+     Block base,*blocks[MAX_CACHE/GROUP];
+@@ -172,23 +160,10 @@
+     if (!t || pages<GROUP || pages>MAX_CACHE || pages%GROUP) return -1;
+     while (t->pages>pages) drop_block(t);
+     t->ceiling=pages;
+-#ifdef LP_INTERNAL_RAM32
+-    t->branchBudget=0;
+-#endif
+     t->requests=t->misses=t->quiet=0;
+     return 0;
+ }
+-#ifdef LP_FRAMES
+-static void clear_workspace(Tree *);
+-#endif
+ void tree_cache_purge(Tree *t) {
+-    if (!t) return;
+-#ifdef LP_FRAMES
+-    clear_workspace(t);
+-#ifdef LP_INTERNAL_RAM32
+-    t->branchBudget=0;
+-#endif
+-#endif
+     while (t->pages>GROUP) drop_block(t);
+     clear_block(&t->base);
+     memset(t->buckets,0,sizeof t->buckets);
+@@ -216,18 +191,10 @@
+ }
+ static int cached(Tree *t,unsigned id) {
+     adapt(t);
+-#ifdef LP_INTERNAL_RAM32
+-    if (t->branchBudget>0) t->branchBudget--;
+-    else if (t->branchBudget<0) t->branchBudget++;
+-#endif
+     for (unsigned link=t->buckets[id%BUCKETS];link;) {
+         Slot *s=entry(t,link-1);
+         if (s->tag==id+1) {
+             s->recent=1;
+-#ifdef LP_INTERNAL_RAM32
+-            /* A leaf hit signals reuse. Let CLOCK retain that working set. */
+-            if (!branch(&s->page)) t->branchBudget=-GROUP;
+-#endif
+             t->stats.hits++;
+             return (int)link-1;
+         }
+@@ -239,24 +206,10 @@
+ static int remember(Tree *t,unsigned id,const Page *p) {
+     Slot *s;
+     unsigned last;
+-#ifdef LP_INTERNAL_RAM32
+-    /* A stream of leaves can evict the branches shared by later lookups.
+-     * Prefer leaves for at most two sweeps. Periodically run ordinary
+-     * CLOCK so a previous working set cannot pin branches indefinitely. */
+-    if (branch(p) && t->branchBudget>=0) t->branchBudget=GROUP;
+-    unsigned prefer=t->branchBudget>0 && t->stats.reads%64 ? 2*t->pages : 0;
+-#endif
+     do {
+         last=t->hand;
+         if (++t->hand==t->pages) t->hand=0;
+         s=entry(t,last);
+-#ifdef LP_INTERNAL_RAM32
+-        if (!s->tag) break;
+-        if (prefer) {
+-            prefer--;
+-            if (branch(&s->page)) continue;
+-        }
+-#endif
+         if (!s->recent) break;
+         s->recent=0;
+     } while (1);
+@@ -274,14 +227,6 @@
+ #ifdef LP_FRAMES
+ static unsigned large_alloc(Tree *,unsigned);
+ #include "frames.inc"
+-static void clear_workspace(Tree *t) {
+-    Frames *f=t->frames;
+-    if (!f) return;
+-    wipe(f->plain,sizeof f->plain);
+-    wipe(f->scratch,sizeof f->scratch);
+-    wipe(f->wire,sizeof f->wire);
+-    if (f->lz) wipe(f->lz,LZ4_sizeofState());
+-}
+ #endif
+ const char *tree_cause(Tree *t,const char *fallback) {
+     return t && t->cause?t->cause:fallback;
+@@ -378,72 +323,6 @@
+         if (mark(t,child(p.b+i),role,depth+1,p.b+i+size(p.b+i)-(t->sealed?12:0))) return -1;
+     return 0;
+ }
+-#ifdef LP_INTERNAL_RAM32
+-/* One typed, bounded owner. The board must map the entire section to
+- * internal SRAM and provide the independent range symbols below. */
+-#include <stdatomic.h>
+-typedef union {
+-    struct {
+-        Tree owner;
+-        Frames frames;
+-        LZ4_stream_t lz;
+-        Block extra;
+-        Dirty dirty[MAXDIRTY];
+-        unsigned char busy[MAXDIRTY];
+-        int cached;
+-    } data;
+-    unsigned char extent[384*1024];
+-} InternalPool;
+-_Static_assert(sizeof(InternalPool)==384*1024,"RAM32 pool overflow");
+-static atomic_flag claimed=ATOMIC_FLAG_INIT;
+-#ifndef LP_RAM32_HOST_TEST
+-extern unsigned char __lp_sram_start[],__lp_sram_end[];
+-__attribute__((section(".lp_internal"),used))
+-#endif
+-static _Alignas(512) InternalPool pool;
+-static int internal_range(void) {
+-#ifndef LP_RAM32_HOST_TEST
+-    uintptr_t lo=(uintptr_t)__lp_sram_start,hi=(uintptr_t)__lp_sram_end;
+-    uintptr_t p=(uintptr_t)&pool;
+-    if (hi<lo || p<lo || p>hi || hi-p<sizeof pool) return 0;
+-#endif
+-    return 1;
+-}
+-static void *internal_take(void *ctx,LPRegion region,size_t n) {
+-    (void)ctx;
+-    if (region==LP_OWNER) {
+-        if (n!=sizeof(Tree) || !internal_range() || atomic_flag_test_and_set(&claimed)) return NULL;
+-        /* The linker may place this section in NOLOAD SRAM. */
+-        memset(&pool,0,sizeof pool);
+-        return &pool.data.owner;
+-    }
+-    if (region==LP_TRANSFORM) {
+-        if (n==sizeof(Frames)) return &pool.data.frames;
+-        if (n<=sizeof pool.data.lz) return &pool.data.lz;
+-    }
+-    if (region==LP_CACHE && n==sizeof(Block) && !pool.data.cached) {
+-        pool.data.cached=1;
+-        return &pool.data.extra;
+-    }
+-    if (region==LP_DIRTY && n==sizeof(Dirty)) {
+-        for (unsigned i=0;i<MAXDIRTY;i++) if (!pool.data.busy[i]) {
+-            pool.data.busy[i]=1;
+-            return &pool.data.dirty[i];
+-        }
+-    }
+-    return NULL;
+-}
+-static void internal_return(void *ctx,LPRegion region,void *p,size_t n) {
+-    (void)ctx; (void)n;
+-    if (region==LP_DIRTY) pool.data.busy[(Dirty *)p-pool.data.dirty]=0;
+-    if (region==LP_CACHE) pool.data.cached=0;
+-    if (region==LP_OWNER) {
+-        wipe(&pool,sizeof pool);
+-        atomic_flag_clear(&claimed);
+-    }
+-}
+-static const LPAllocator internal_allocator={NULL,internal_take,internal_return};
+-#endif
+ static Tree *open_impl(const char *path,int mapped,const char *method,const char *keyfile,
+                        const LPDevice *device,int create,const LPAllocator *a,
+                        const LPKeyRef *ref,const char **error,int wide) {
+@@ -456,29 +335,15 @@
+     if (mapped) return NULL;
+ #endif
+     if ((!path)==(!device) || (mapped && (device || method || keyfile)) || (create && !device)) return NULL;
+-    int legacy=wide<0;
+-    if (legacy && (create || (!ref && !keyfile))) return NULL;
+-    wide=!legacy && (wide || keyfile || ref);
+     if (wide && ((!ref && !keyfile) || mapped || (!device && sizeof(off_t)<8))) return NULL;
+     if (ref && (keyfile || mapped)) return NULL;
+-#ifdef LP_INTERNAL_RAM32
+-    if (a || !wide || legacy || !method || strcmp(method,"lz4")) {
+-        if (error) *error="PERSIST.PLAN";
+-        return NULL;
+-    }
+-    a=&internal_allocator;
+-#endif
+     if (a && (!a->allocate || !a->release)) return NULL;
+     Tree *t=reserve(a,LP_OWNER,sizeof *t);
+     if (!t) { if (error) *error="PERSIST.ALLOCATION"; return NULL; }
+     if (a) t->allocator=*a;
+     t->wide=wide;
+-    t->legacy=legacy;
+     t->blocks[0]=&t->base;
+     t->pages=t->ceiling=GROUP;
+-#ifdef LP_INTERNAL_RAM32
+-    t->ceiling=MAX_CACHE;
+-#endif
+     t->stats.nativeBytes=t->stats.nativePeak=sizeof *t;
+     t->io.fd=-1;
+ #ifndef LP_ARM_CRC
+@@ -502,7 +367,7 @@
+ #endif
+     }
+     size_t bytes;
+-    if (storage_open(&t->io,path,mapped,device,t->frames!=NULL,wide?LARGE_MAX:MAXP,legacy) || storage_size(&t->io,&bytes) || (legacy && !bytes)) goto fail;
++    if (storage_open(&t->io,path,mapped,device,t->frames!=NULL,wide?LARGE_MAX:MAXP) || storage_size(&t->io,&bytes)) goto fail;
+     t->limit=device?(unsigned)(bytes/(t->frames?512:PS)):MAXP;
+     t->hint=2;
+     if (device && create && !storage_blank(&t->io)) goto fail;
+@@ -579,14 +444,6 @@
+ #endif
+     return open_impl(path,0,method,keyfile,device,create,a,ref,error,1);
+ }
+-Tree *tree_open_legacy(const char *path,const LPDevice *device,const char *method,
+-                       const char *keyfile,const LPKeyRef *ref,const char **error) {
+-    const LPAllocator *a=NULL;
+-#ifdef LP_PLATFORM_ALLOCATOR
+-    a=lp_platform_allocator();
+-#endif
+-    return open_impl(path,0,method,keyfile,device,0,a,ref,error,-1);
+-}
+ Tree *tree_open_checked(const char *path,int mapped,const char *method,const char *keyfile,
+                         const LPDevice *device,const LPKeyRef *ref,const char **error) {
+     const LPAllocator *a=NULL;
+@@ -596,7 +453,6 @@
+     return open_impl(path,mapped,method,keyfile,device,0,a,ref,error,0);
+ }
+ int tree_authorized(Tree *t) {
+-    if (!t) return 0;
+     if (t->denied) return 0;
+ #ifdef LP_FRAMES
+     Frames *f=t->frames;
+@@ -604,6 +460,9 @@
+         t->denied=1;
+         t->cause="PERSIST.DENIED";
+         tree_cache_purge(t);
++        wipe(f->plain,sizeof f->plain);
++        wipe(f->scratch,sizeof f->scratch);
++        if (f->lz) wipe(f->lz,LZ4_sizeofState());
+         return 0;
+     }
+ #endif
+@@ -625,18 +484,13 @@
+     return d?open_tree(NULL,0,method,keyfile,d,create):NULL;
+ }
+ int tree_begin(Tree *t) {
+-    if (!t) return -1;
+     t->work=t->root;
+     if (!tree_authorized(t)) return -1;
+     t->cause=NULL;
+     if (!online(&t->io)) { t->cause="PERSIST.IO"; return -1; }
+-    if (t->dead) return -1;
+-    t->begun=1;
+-    return 0;
++    return t->dead?-1:0;
+ }
+ void tree_abort(Tree *t) {
+-    if (!t) return;
+-    t->begun=0;
+     t->nr=t->pendingMerges=0;
+     int had_dirty=t->nd!=0;
+     while (t->nd) {
+@@ -649,9 +503,10 @@
+     }
+     t->work=t->root;
+ }
+-static int release_tree(Tree *t) {
++void tree_close(Tree *t) {
++    if (!t) return;
+     tree_abort(t);
+-    int failures=storage_close(&t->io);
++    storage_close(&t->io);
+     tree_cache_purge(t);
+     LPAllocator a=t->allocator;
+ #ifdef LP_FRAMES
+@@ -659,20 +514,6 @@
+     if (t->sealed) wipe(t,sizeof *t);
+ #endif
+     release(&a,LP_OWNER,t,sizeof *t);
+-    return failures;
+-}
+-void tree_close(Tree *t) {
+-    if (t) (void)release_tree(t);
+-}
+-int tree_sync_close(Tree **owner) {
+-    Tree *t=owner?*owner:NULL;
+-    if (!t) return LP_CLOSE_BUSY;
+-    if (t->dead) return LP_CLOSE_RECOVERY;
+-    if (t->begun || t->nd || t->nr) return LP_CLOSE_BUSY;
+-    if (t->legacy || !tree_authorized(t)) return LP_CLOSE_DENIED;
+-    *owner=NULL;
+-    int failures=storage_sync(&t->io)?LP_CLOSE_SYNC:0;
+-    return failures|release_tree(t);
+ }
+ static Dirty *copy_page(Tree *t,unsigned old) {
+     if (t->frames) {
+@@ -838,7 +679,7 @@
+         t->work=id;
+     }
+ }
+-void tree_merge(Tree *t,int enabled) { if (t) t->merge=enabled!=0; }
++void tree_merge(Tree *t,int enabled) { t->merge=enabled; }
+ static int edit(Tree *t,unsigned id,const Item *r,int remove,int depth,Split *out,const unsigned char *expected) {
+     if (depth>HEIGHT) return -1;
+     Dirty *d=copy_page(t,id);
+@@ -862,17 +703,7 @@
+     int n=pos<end(p) && !compare(p->b+pos,r)?size(p->b+pos):0;
+     return replace(t,d,pos,n,remove?NULL:r,out);
+ }
+-/* Only inspect fields that are inputs to this operation. A deletion
+- * supplies a key alone, and continued scans supply no Item fields. */
+-static int input_key(Tree *t,const Item *r) {
+-    if (!t || !r) return -1;
+-    if ((unsigned)r->n>sizeof r->key) { t->cause="PERSIST.KEY_LIMIT"; return -1; }
+-    return 0;
+-}
+ int tree_change(Tree *t,const Item *r,int remove) {
+-    if (input_key(t,r) || (unsigned)remove>1) return -1;
+-    if (!remove && (unsigned)r->m>sizeof r->value) { t->cause="PERSIST.VALUE_LIMIT"; return -1; }
+-    if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
+     if (!tree_authorized(t)) return -1;
+     Split split;
+     if (edit(t,t->work,r,remove,0,&split,root_nonce(t))) return -1;
+@@ -934,7 +765,6 @@
+     return 1;
+ }
+ int tree_find(Tree *t,Item *r,int dir,int strict) {
+-    if (input_key(t,r) || dir < -1 || dir>1 || (unsigned)strict>1 || (!dir && strict)) return -1;
+     if (!tree_authorized(t)) return -1;
+     if(!dir && t->root && t->root==t->work && !t->nd) return point(t,r);
+     return t->work?seek(t,t->work,r,dir,strict,0,root_nonce(t)):0;
+@@ -1023,14 +853,12 @@
+     return PS;
+ }
+ TreeLimits tree_limits(Tree *t) {
+-    if (!t) return (TreeLimits){0};
+     unsigned unit=unit_bytes(t);
+     TreeLimits limits={sizeof(((Item *)0)->key),sizeof(((Item *)0)->value),
+         MAXDIRTY,unit,(t->wide?LARGE_MAX:MAXP)*unit,t->limit*unit,t->frames!=NULL,fixed(&t->io),t->wide};
+     return limits;
+ }
+ int tree_limit(Tree *t,unsigned bytes,unsigned threshold) {
+-    if (!t) return -1;
+     unsigned unit=unit_bytes(t);
+     size_t extent;
+     if (fixed(&t->io)) return threshold || (bytes && bytes!=t->io.length)?-1:0;
+@@ -1051,7 +879,6 @@
+     return units;
+ }
+ int tree_space(Tree *t,Space *s) {
+-    if (!t || !s) return -1;
+     size_t extent;
+     unsigned unit=unit_bytes(t);
+     if (t->dead || t->nd || storage_size(&t->io,&extent) || extent>(t->limit*unit)) return -1;
+@@ -1095,9 +922,7 @@
+     if (storage_shrink(&t->io,end) || barrier(t)) t->trimErrors++;
+     else t->trims++;
+ }
+-static int commit_tree(Tree *t) {
+-    if (!t) return -1;
+-    if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
++int tree_commit(Tree *t) {
+     if (!tree_authorized(t)) return -1;
+     if (!t->nd) return 0;
+     if (t->dead || t->seq==UINT32_MAX) return -1;
+@@ -1142,13 +967,7 @@
+     storage_remap(&t->io);
+     return 0;
+ }
+-int tree_commit(Tree *t) {
+-    int rc=commit_tree(t);
+-    if (!rc) t->begun=0;
+-    return rc;
+-}
+ Metrics tree_metrics(Tree *t) {
+-    if (!t) return (Metrics){0};
+ #ifdef LP_FRAMES
+     if (t->frames) t->stats.workspace=workspace(t->frames);
+ #endif
+@@ -1291,8 +1110,7 @@
+     return 0;
+ }
+ int tree_compact(Tree *t,unsigned budget) {
+-    if (!t) return -1;
+-    if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
++
+     if (!tree_authorized(t)) return -1;
+     if (t->dead || !online(&t->io) || t->nd || !budget || budget>32) return -1;
+     if (!t->root) return 0;
+--- native/tree.h
++++ native/tree.h
+@@ -21,8 +21,7 @@
+ Tree *tree_open_key(const char *,const LPDevice *,int,const char *,const LPKeyRef *,const char **);
+ int tree_authorized(Tree *);
+ const char *tree_cause(Tree *,const char *);
+-/* All encrypted opens use LPS3. Only this migration entry reads LPF1/LPB2. */
+-Tree *tree_open_legacy(const char *,const LPDevice *,const char *,const char *,const LPKeyRef *,const char **);
++/* LPS3 is an explicit, encrypted, 512-byte-sector format. */
+ Tree *tree_open_large(const char *path,const LPDevice *,int create,const char *method,
+                       const char *keyfile,const LPKeyRef *,const char **error);
+ Tree *tree_open_checked(const char *,int,const char *,const char *,const LPDevice *,const LPKeyRef *,const char **);
+@@ -50,23 +49,11 @@
+ Tree *tree_open(const char *path,int mapped);
+ Tree *tree_open_frames(const char *,const char *,const char *);
+ void tree_close(Tree *);
+-/* Idle writable owner only. Negative rejection preserves *owner. Otherwise
+- * consumes it, sets it to NULL and returns zero or ORed failure bits.
+- * Never retry a descriptor close. No directory or publication guarantee. */
+-enum { LP_CLOSE_BUSY=-1, LP_CLOSE_DENIED=-2, LP_CLOSE_RECOVERY=-3,
+-       LP_CLOSE_SYNC=1, LP_CLOSE_UNMAP=2, LP_CLOSE_FD=4 };
+-int tree_sync_close(Tree **owner);
+ int tree_compact(Tree *,unsigned);
+ void tree_merge(Tree *,int);
+ int tree_begin(Tree *);
+ void tree_abort(Tree *);
+ int tree_commit(Tree *);
+-/* Key input is 0..256 bytes. Put values are 0..1728 bytes.
+- * Deletes ignore m. Boolean flags take 0 or 1. Negative status means
+- * failure: abort the transaction before reusing an owner after a failure.
+- * Find uses -1/0/+1 for predecessor/exact/successor, strict only for +/-1.
+- * Zero-initialize each cursor, keep it private to one read transaction and
+- * pass the initial key only on the first call. Never edit cursor fields. */
+ int tree_change(Tree *,const Item *,int remove);
+ int tree_find(Tree *,Item *,int direction,int strict);
+ typedef struct { unsigned char nonce[11][12]; unsigned page[11]; uint16_t offset[11]; int depth; } TreeCursor;
+@@ -83,10 +70,7 @@
+ TreeLimits tree_limits(Tree *);
+ int tree_space(Tree *,Space *);
+ Metrics tree_metrics(Tree *);
+-/* Single owner, between transactions. 16..2048 pages in steps of 16.
+- * LP_INTERNAL_RAM32 accepts 16 or 32, defaults to a 32-page ceiling,
+- * and supports one encrypted LZ4 LPS3 owner with 34 dirty pages.
+- * Purge clears page blocks and the frame/LZ4 working buffers. */
++/* Single owner, between transactions. 16..2048 pages in steps of 16. */
+ int tree_cache_limit(Tree *,unsigned pages);
+ void tree_cache_purge(Tree *);
+ #endif
+--- persist/access.lua
++++ persist/access.lua
+@@ -75,7 +75,6 @@
+ function M.connection(db)
+     local owner={}
+     function owner:capabilities() return cover(db) end
+-    function owner:syncAndClose() return db:syncAndClose() end
+     function owner:close()
+         assert(not db.binding,"PERSIST.BUSY")
+         return db:close()
+@@ -92,7 +91,6 @@
+             local result=fn(service(db,b))
+             db.capture.phase="delivery"
+             db.policy.live(db,"delivery")
+-            if db.env.checkKey then db.env:checkKey() end
+             return result
+         end)
+         db.binding=nil
+--- persist/init.lua
++++ persist/init.lua
+@@ -33,17 +33,6 @@
+ function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
+ function P.open(path,opts)
+     opts=opts or {}
+-    if opts.legacySource~=nil then
+-        assert(opts.legacySource==true and opts.encryption and opts.largeVolume==nil and not opts.trimBytes
+-            and not opts.mergeLeaves and not opts.policy and not opts.journal,"PERSIST.MIGRATION")
+-    end
+-    if opts.encryption and not opts.legacySource then
+-        assert(opts.largeVolume==nil or opts.largeVolume==true,"PERSIST.MIGRATION")
+-        local copy={}
+-        for k,v in pairs(opts) do copy[k]=v end
+-        copy.largeVolume=true
+-        opts=copy
+-    end
+     local provider=opts.provider or (path and "file" or "memory")
+     assert(opts.mapBytes==nil or provider=="lmdb" or type(provider)=="table","PERSIST.MAP_LIMIT")
+     if opts.largeVolume~=nil then
+@@ -92,7 +81,6 @@
+     end
+     local db=setmetatable({collections={},atomic=atomic},DB)
+     assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
+-    db.legacySource=opts.legacySource
+     db.binary=opts.layout=="binary"
+     db.slots={}
+     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
+@@ -338,7 +326,6 @@
+ function DB:capabilities()
+     return {version=1,limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+         compound=self.seek,layout=self.format,
+-        syncAndClose=(self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose~=nil,
+         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},
+         pageProjection=self.seek and "portable" or false,projection=self.env.window and "native" or "portable",
+         statistics=true,cursorProjection=true,space=self.env.space~=nil,maintenance=self.env.compactStep~=nil}
+@@ -562,7 +549,6 @@
+ end
+ 
+ function DB:_write(fn,job)
+-    assert(not self.legacySource,"PERSIST.DENIED")
+     assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+     assert(not self.dispatching or job,"PERSIST.READ_ONLY")
+     assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+@@ -646,18 +632,6 @@
+     assert(self.env.space,"PERSIST.SPACE_PROVIDER")
+     return self.env:space()
+ end
+--- Rejections leave ownership intact. A returned result always consumes it.
+-function DB:syncAndClose()
+-    assert(not self.closed and not self.writer and not self.dispatching and not self.reading
+-        and not self.binding and not self.capture,"PERSIST.BUSY")
+-    assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+-    assert(self.journal or #self.queue==0,"PERSIST.PENDING")
+-    assert((self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose,"PERSIST.CLOSE_PROVIDER")
+-    local ok,failures=self.env:syncAndClose()
+-    self.closed=true
+-    self:_shutdown()
+-    return ok,failures
+-end
+ function DB:close()
+     assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
+     assert(self.journal or #self.queue==0,"PERSIST.PENDING")
+--- persist/policy.lua
++++ persist/policy.lua
+@@ -10,10 +10,9 @@
+ local function valid(db,phase)
+     local guard=db.guard
+     if guard:authority()~=db.authority then return false end
+-    if db.binding and db.binding.denied then return false end
+-    if db.binding and guard.valid then
++    if guard.valid then
+         local b=db.binding
+-        return guard:valid(b.token,phase)==true
++        return b and not b.denied and guard:valid(b.token,phase)==true
+     end
+     return true
+ end
+--- persist/providers/native.lua
++++ persist/providers/native.lua
+@@ -5,10 +5,7 @@
+         assert(native.frames==1,"PERSIST.TRANSFORM_UNAVAILABLE")
+     end
+     if opts.largeVolume then assert(native.largeVolume,"PERSIST.TRANSFORM_UNAVAILABLE") end
+-    if opts.provider~="sqlite" and native.internalCacheLimit then
+-        assert(not opts.cachePages or opts.cachePages<=native.internalCacheLimit,"PERSIST.CACHE_LIMIT")
+-    end
+-    local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource)
++    local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume)
+     if opts.cachePages then
+         if not h.cacheLimit then h:close() error("PERSIST.CACHE_PROVIDER") end
+         h:cacheLimit(opts.cachePages)
+@@ -31,15 +28,7 @@
+     if opts.provider~="sqlite" then
+         if h.limits then function env:limits() return h:limits() end end
+         if h.cause then function env:lastCause() return h:cause() end end
+-        if not opts.legacySource then
+-            if h.syncAndClose then
+-                function env:syncAndClose()
+-                    assert(not active,"PERSIST.BUSY")
+-                    return h:syncAndClose()
+-                end
+-            end
+-            function env:compactStep(budget) return h:compactStep(budget) end
+-        end
++        function env:compactStep(budget) return h:compactStep(budget) end
+         if h.cacheLimit then
+             function env:cacheLimit(pages,purge) h:cacheLimit(pages,purge) end
+         end
+--- persist/upgrade.lua
++++ persist/upgrade.lua
+@@ -1,18 +0,0 @@
+--- Offline migration. The caller owns both handles, activation and retirement.
+--- Refuse partial catalogs even when omitted collections would have zero rows.
+-local copy=require("persist.generation")
+-return function(source,target,names,generation,batch,links)
+-    assert(source.legacySource and not target.legacySource and target.provider=="tree"
+-        and target:capabilities().limits.largeVolume,"PERSIST.MIGRATION")
+-    require("persist.ranges").array(names,1,64,"PERSIST.MIGRATION")
+-    local expected={}
+-    for _,name in ipairs(names) do expected[name]=true end
+-    for _,db in ipairs({source,target}) do
+-        db:_read(function(t)
+-            for _,name in t:cursor("n",false) do
+-                assert(expected[name],"PERSIST.MIGRATION")
+-            end
+-        end)
+-    end
+-    return copy(source,target,names,generation,batch,links)
+-end

@@ -1,0 +1,103 @@
+local native=require("lp_native")
+local M={clock=native.clock}
+function M.open(path,opts)
+    if opts.compression or opts.encryption then
+        assert(native.frames==1,"PERSIST.TRANSFORM_UNAVAILABLE")
+    end
+    if opts.largeVolume then assert(native.largeVolume,"PERSIST.TRANSFORM_UNAVAILABLE") end
+    if opts.provider~="sqlite" and native.internalCacheLimit then
+        assert(not opts.cachePages or opts.cachePages<=native.internalCacheLimit,"PERSIST.CACHE_LIMIT")
+    end
+    local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource)
+    if opts.cachePages then
+        if not h.cacheLimit then h:close() error("PERSIST.CACHE_PROVIDER") end
+        h:cacheLimit(opts.cachePages)
+    end
+    local guarded=opts.encryption and opts.encryption.keyRef
+    local active
+    local env={compact=native.compact,largeWindows=native.largeWindows}
+    if guarded then
+        function env:checkKey() h:authorize() end
+    end
+    if opts.provider~="sqlite" and h.window then
+        function env:window(...) if guarded then h:authorize() end return h:window(...) end
+        if native.lookup then
+            function env:lookup(prefix,read,projection,packed,covered)
+                if guarded then h:authorize() end
+                return h:window(prefix,false,1,read,projection,packed,covered,true)
+            end
+        end
+    end
+    if opts.provider~="sqlite" then
+        if h.limits then function env:limits() return h:limits() end end
+        if h.cause then function env:lastCause() return h:cause() end end
+        if not opts.legacySource then
+            if h.syncAndClose then
+                function env:syncAndClose()
+                    assert(not active,"PERSIST.BUSY")
+                    return h:syncAndClose()
+                end
+            end
+            function env:compactStep(budget) return h:compactStep(budget) end
+        end
+        if h.cacheLimit then
+            function env:cacheLimit(pages,purge) h:cacheLimit(pages,purge) end
+        end
+        function env:space() return h:space() end
+    end
+    function env:metrics() return h:metrics() end
+    function env:close() assert(not active) h:close() end
+    -- One method set per open handle. Never recycle an expired transaction.
+    local methods={}
+    local mt={__index=methods}
+    local write
+    if native.staging and opts.provider~="sqlite" then
+        function methods:stage(encode,row,k,tag,value)
+            assert(active==self and write)
+            encode(row,h,k,tag,value)
+        end
+    end
+    function methods:seek(k,reverse,strict)
+        assert(active==self,"PERSIST.EXPIRED")
+        return h:seek(k,reverse and -1 or 1,strict)
+    end
+    function methods:get(k)
+        assert(active==self)
+        if not native.compact then local _,v=h:seek(k,0,false) return v end
+        return h:seek(k,0,false,true)
+    end
+    function methods:put(k,v) assert(active==self and write) h:put(k,v) end
+    function methods:del(k) assert(active==self and write) h:put(k,nil) end
+    function methods:cursor(prefix,reverse)
+        assert(active==self)
+        if not write and opts.provider~="sqlite" and h.cursor then
+            return h:cursor(prefix,reverse)
+        end
+        local last=reverse and prefix.."\255" or prefix
+        local strict=false
+        return function()
+            assert(active==self)
+            local k,v=h:seek(last,reverse and -1 or 1,strict)
+            if not k or k:sub(1,#prefix)~=prefix then return end
+            last,strict=k,true
+            return k,v
+        end
+    end
+    function methods:commit()
+        assert(active==self and write)
+        h:finish(true)
+        active=nil
+    end
+    function methods:abort()
+        if active==self then h:finish(false) active=nil end
+    end
+    function env:begin(w)
+        assert(not active,"PERSIST.BUSY")
+        local tx=setmetatable({},mt)
+        h:begin(w)
+        active,write=tx,w
+        return tx
+    end
+    return env
+end
+return M

@@ -1,0 +1,34 @@
+"""Balanced, sequential, fresh-process trials with the original handset fixtures."""
+from pathlib import Path
+import csv, subprocess, tempfile, sys
+root=Path(__file__).resolve().parents[1]
+engines=['c','lua','sqlite','lmdb','tree']
+for scale in sys.argv[1:] or ['base','large']:
+    assert scale in ('base','large')
+    factor=10 if scale=='large' else 1
+    n=dict(contacts=40*factor,messages=400*factor,jobs=40*factor**2,get=500,
+           phone=300,latest20=100,update=100,enqueue=50,react=50)
+    dest=root/f'build/five/{scale}.csv'
+    with dest.with_suffix('.partial').open('w',newline='') as f:
+        writer=csv.writer(f,lineterminator='\n')
+        writer.writerow('trial order engine operation n total_ns p50_ns p95_ns max_ns rss_bytes lua_bytes sqlite_bytes tree_dirty_pages map_bytes file_bytes'.split())
+        for trial in range(5):
+            for order,engine in enumerate(engines[trial:]+engines[:trial]):
+                with tempfile.TemporaryDirectory(dir=root/'build/five') as work:
+                    path=Path(work)/'data'
+                    print(scale,trial+1,engine,flush=True)
+                    cmd=['build/five/raw'] if engine=='c' else ['build/five/runner','spec/five/workload.lua',engine]
+                    log=subprocess.check_output([*cmd,str(path),scale],cwd=root,text=True,timeout=300).splitlines()
+                    assert log[-1]=='PASS' and log[-2].startswith('MEM,') and len(log)==11
+                    usage=list(map(int,log[-2].split(',')[1:]))
+                    assert usage[0]>0 and (usage[1]>0)==(engine!='c')
+                    assert (usage[2]>0)==(engine in ('c','lua','sqlite'))
+                    for line,(op,count) in zip(log,n.items()):
+                        tag,name,*stats=line.split(',')
+                        assert tag=='TIME' and name==op
+                        values=list(map(int,stats))
+                        assert len(values)==5 and values[0]==count and 0<values[2]<=values[3]<=values[4]
+                        writer.writerow([trial+1,order+1,engine,op,*values,*usage,
+                                         256*1024**2 if engine=='lmdb' else 0,path.stat().st_size])
+                    f.flush()
+    dest.with_suffix('.partial').replace(dest)

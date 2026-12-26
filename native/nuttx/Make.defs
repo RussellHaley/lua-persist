@@ -1,0 +1,3 @@
+ifeq ($(CONFIG_LP_PROBE),y)
+CONFIGURED_APPS += $(APPDIR)/lp
+endif

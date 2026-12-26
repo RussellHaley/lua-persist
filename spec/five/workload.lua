@@ -1,0 +1,136 @@
+package.path="./?.lua;./?/init.lua"
+package.cpath="./build/five/?.so;./build/?.so"
+local engine,path,scale=arg[1],arg[2],arg[3]
+local nc,nm,nj=1000,10000,1000
+if scale=="large" then nc,nm,nj=10000,100000,100000 end
+local body=string.rep("message ",12)
+local db,contacts,messages,jobs,counts,latest
+local open,close,seed,get,phone,page,update,enqueue,react,verify,metrics
+if engine=="lua" then
+    local direct=require("direct")
+    local run=direct.run
+    local begin,commit,contact,message,job,push,head,ack,pop,find,lookup,recent,flag=0,1,2,3,4,5,6,7,8,9,10,11,12
+    open=function(expect)
+        direct.open(path)
+        if expect then assert(run(17).n==expect) end
+    end
+    close=direct.close
+    react=function()
+        run(begin)
+        local item=run(head)
+        run(ack,item.id,item.n)
+        run(pop,item.id)
+        run(commit)
+    end
+    seed=function(kind,batch)
+        run(begin)
+        for id=(batch-1)*25+1,batch*25 do
+            if kind=="contacts" then run(contact,id,1000000+id,"Person "..id)
+            elseif kind=="messages" then run(message,id,id,id%nc,body)
+            else run(job,id,id) end
+        end
+        if kind=="jobs" then run(push,batch*25,25) end
+        run(commit)
+        if kind=="jobs" then react() end
+    end
+    get=function(k) return run(find,k) end
+    phone=function(k) return run(lookup,k) end
+    page=function() return run(recent) end
+    update=function(k) run(begin) run(flag,k) run(commit) end
+    enqueue=function(i)
+        run(begin) run(job,nj+i,i) run(push,nj+i,1) run(commit)
+    end
+    metrics=function() usage(direct.heap(),0) end
+    verify=function()
+        assert(run(13).n==nc and run(14).n==nm and run(15).n==nj+50)
+        local receipts=run(16)
+        assert(receipts.n==nj//25+50 and receipts.total==nj+50 and run(18).n==100)
+    end
+else
+    local persist=require("persist")
+    local peakPages=0
+    open=function(expect)
+        db=persist.open(path,{provider=engine,journal=true})
+        contacts=db:collection("contacts",{indexes={"phone"}})
+        messages=db:collection("messages",{indexes={"stamp"}})
+        jobs=db:collection("jobs")
+        counts=db:collection("counts")
+        db:reaction("activity",{version=1,watch=jobs,writes={"counts"},run=function(e,t)
+            t.counts:insert({id=e.items[#e.items].id,n=#e.items})
+        end})
+        if db.blocked then assert(db:resumeReactions()==expect) end
+        latest=messages:orderByDescending("stamp"):take(20)
+    end
+    close=function()
+        assert(#db.errors==0)
+        if engine=="tree" then peakPages=math.max(peakPages,db.env:metrics().peakPages) end
+        db:close()
+    end
+    react=function() assert(db:dispatch(1)==1 and not db.blocked) end
+    seed=function(kind,batch)
+        db:transaction(function()
+            for id=(batch-1)*25+1,batch*25 do
+                if kind=="contacts" then contacts:insert({id=id,phone=1000000+id,name="Person "..id})
+                elseif kind=="messages" then messages:insert({id=id,stamp=id,peer=id%nc,body=body,read=false})
+                else jobs:insert({id=id,source=id,kind="refresh"}) end
+            end
+        end)
+        if kind=="jobs" then react() end
+    end
+    get=function(k) return messages:get(k) end
+    phone=function(k) return contacts:where("phone",k):requireIndex():first() end
+    page=function() return latest:toTable() end
+    update=function(k) messages:update(k,{read=true}) end
+    enqueue=function(i) jobs:insert({id=nj+i,source=i,kind="refresh"}) end
+    metrics=function()
+        usage(engine=="sqlite" and db.env:metrics().sqliteHeap or 0,peakPages)
+    end
+    verify=function()
+        assert(contacts:count()==nc and messages:count()==nm and jobs:count()==nj+50)
+        local total=0
+        counts:each(function(r) total=total+r.n end)
+        assert(counts:count()==nj//25+50 and total==nj+50 and messages:where("read",true):count()==100)
+    end
+end
+local function timed(name,n,fn)
+    for i=1,n do
+        local start=clock_ns()
+        fn(i)
+        record_time(i,clock_ns()-start)
+    end
+    finish_time(name,n)
+end
+local function check(r,k)
+    assert(r.id==k and r.stamp==k and r.peer==k%nc and r.read==false and r.body==body)
+end
+open()
+for _,case in ipairs({{"contacts",nc},{"messages",nm},{"jobs",nj}}) do
+    timed(case[1],case[2]//25,function(i) seed(case[1],i) end)
+end
+close()
+open(0)
+timed("get",500,function(i)
+    local k=1+i*7919%nm
+    check(get(k),k)
+end)
+timed("phone",300,function(i)
+    local k=1+i*89%nc
+    local r=phone(k+1000000)
+    assert(r.id==k and r.phone==k+1000000 and r.name=="Person "..k)
+end)
+timed("latest20",100,function()
+    local rows=page()
+    assert(#rows==20)
+    for j=1,20 do check(rows[j],nm-j+1) end
+end)
+timed("update",100,function(i) update(1+i*97%nm) end)
+timed("enqueue",50,enqueue)
+close()
+open(50)
+timed("react",50,react)
+close()
+open(0)
+metrics()
+verify()
+close()
+print("PASS")

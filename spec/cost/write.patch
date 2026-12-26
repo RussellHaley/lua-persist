@@ -1,0 +1,522 @@
+--- a/persist/init.lua
++++ b/persist/init.lua
+@@ -22,16 +22,9 @@
+     if not ok then error(value,0) end
+     return value
+ end
+-function P.tryOpen(path,opts)
+-    local ok,v=pcall(P.open,path,opts)
+-    if ok then return true,v end
+-    return false,require("persist.failure").describe(v,{phase="open",certainty="none"})
+-end
+-function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
+ function P.open(path,opts)
+     opts=opts or {}
+     local provider=opts.provider or (path and "file" or "memory")
+-    assert(opts.mapBytes==nil or provider=="lmdb" or type(provider)=="table","PERSIST.MAP_LIMIT")
+     if opts.encryption~=nil or opts.compression~=nil then
+         assert(provider=="tree","PERSIST.TRANSFORM_PROVIDER")
+         if opts.encryption~=nil then
+@@ -81,13 +74,7 @@
+     db:_initEvents(opts)
+     db.env=open(path,opts)
+     local ok,revision=pcall(db._read,db,function(t)
+-        if db.provider=="custom" and db.env.authorize~=nil then
+-            assert(type(db.env.authorize)=="function" and type(db.env.authority)=="function","PERSIST.DENIED")
+-            db.authority=db.env:authority()
+-            assert(type(db.authority)=="string" and #db.authority>0,"PERSIST.DENIED")
+-            db.policy=require("persist.policy")
+-        end
+-        db.seek=type(t.seek)=="function" and (db.provider~="custom" or db.policy~=nil)
++        db.seek=type(t.seek)=="function" and (db.provider~="custom" or db.env.orderedSeek==true)
+         db:_openJournal(t)
+         local s=t:get("revision")
+         if not s then
+@@ -147,18 +134,13 @@
+             if type(field)=="string" then indexes[field]=true end
+         end
+     end
+-    local counts
+-    if opts.counts~=nil then
+-        assert(self.provider~="custom","PERSIST.PLAN")
+-        counts=require("persist.counts").configure(opts)
+-    end
+     local cfg
+     if self.binary then
+-        cfg=require("persist.packed").configure(self,name,opts,indexes,compounds,counts)
++        cfg=require("persist.packed").configure(self,name,opts,indexes,compounds)
+     else
+         assert(opts.cover==nil and not (opts.fields or opts.codec or opts.slot),"PERSIST.LAYOUT")
+         local tag=codec.key(name)
+-        local schema=codec.encode((counts or compounds) and {indexes=indexes,compoundV1=compounds,countsV1=counts} or indexes)
++        local schema=codec.encode(compounds and {indexes=indexes,compoundV1=compounds} or indexes)
+         local existing=self:_read(function(t) return t:get("s"..tag) end)
+         if existing then assert(schema==existing,"PERSIST.SCHEMA") end
+         cfg={tag=tag,schema=schema,key=codec.key,encode=codec.encode,decode=codec.decode}
+@@ -171,7 +153,6 @@
+     if cfg.slot then self.slots[cfg.slot]=name end
+     local c=setmetatable(cfg,C)
+     c.db,c.name,c.indexes,c.compounds=self,name,indexes,compounds
+-    if counts then require("persist.counts").bind(c,counts) end
+     c.prefix,c.indexPrefix="r"..c.tag,"x"..c.tag
+     if compounds then
+         for i,spec in ipairs(compounds) do
+@@ -181,8 +162,7 @@
+             else spec.prefix="y"..c.tag..codec.key(spec.name) end
+         end
+     end
+-    if self.policy then self.policy.indexes(c,"declare") end
+-    if not self.policy and c.read and not c.cover and not compounds then
++    if c.read and not c.cover and not compounds then
+         local field=next(indexes)
+         if not field or not next(indexes,field) then
+             c.direct=true
+@@ -216,22 +196,7 @@
+     end
+     return keys
+ end
+-function C:_verifyEntries(row)
+-    assert(self.db.provider~="custom","PERSIST.PLAN")
+-    local keys=indexKeys(self,row)
+-    local pk=key(self,row.id)
+-    return self.db:_read(function(t)
+-        for _,k in ipairs(keys) do
+-            local ref=self.binary and pk:sub(4) or pk
+-            local cover=self.coverTags and k:byte()==120 and self.coverTags[k:sub(4,4)]
+-            if k:byte()==122 and type(row.id)=="number" then ref="" end
+-            assert(t:get(k)==(cover and cover.value(row,ref) or ref),"PERSIST.VERIFY")
+-        end
+-        return #keys
+-    end)
+-end
+ function C:_row(id)
+-    if self.db.policy then self.db.policy.check(self,"point") end
+     return self.db:_read(function(t)
+         local raw=t:get(key(self,id))
+         if raw then return self.decode(raw,id) end
+@@ -239,7 +204,6 @@
+ end
+ function C:get(id)
+     if self.read then
+-        if self.db.policy then self.db.policy.check(self,"point") end
+         return self.db:_read(function(t)
+             local raw=t:get(key(self,id))
+             if raw then return (self.read(raw,id)) end
+@@ -248,37 +212,24 @@
+     local row=self:_row(id)
+     if row then return row.data end
+ end
+-function DB:capacity()
+-    assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+-    assert(self.env.capacity,"PERSIST.PLAN")
+-    return self.env:capacity()
+-end
+ function DB:capabilities()
+-    return {version=1,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
++    return {version=1,provider=self.provider,seek=self.seek,reverse=self.seek,
+         compound=self.seek,layout=self.format,
+         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},
+         pageProjection=self.seek and "portable" or false,projection=self.env.window and "native" or "portable",
+-        statistics=true,cursorProjection=true,space=self.env.space~=nil,maintenance=self.env.compactStep~=nil}
+-end
+-function C:getMany(ids,opts)
+-    if self.db.policy then self.db.policy.check(self,"point") end
++        statistics=self.seek,space=self.env.space~=nil,maintenance=self.env.compactStep~=nil}
++end
++function C:getMany(ids)
+     local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+-    local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
+-    local rows=self.db:_read(function(t)
++    return self.db:_read(function(t)
+         local results={}
+         for i=1,n do
+             local id=ids[i]
+             local raw=t:get(key(self,id))
+-            if stats then
+-                stats.lookups=stats.lookups+1
+-                if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
+-            end
+             results[i]={id=id,found=raw~=nil,value=raw and self.decode(raw,id).data}
+         end
+         return results
+     end)
+-    if stats then return rows,stats end
+-    return rows
+ end
+ function C:getWithRevision(id)
+     local row=self:_row(id)
+@@ -321,10 +272,6 @@
+         return db:transaction(function() return self:_stage(id,data,mode,expected) end)
+     end
+     assert(not db.activeRule or db.activeRule.writes[self.name],"PERSIST.WRITE_SCOPE")
+-    if db.policy then
+-        db.policy.check(self,"write")
+-        db.policy.indexes(self,"writeIndex",data or {})
+-    end
+     local t=db.writer
+     local k=key(self,id)
+     local raw=t:get(k)
+@@ -336,7 +283,6 @@
+         assert(data.id==id,"PERSIST.IMMUTABLE_ID")
+         if old and equal(self,old.data,data) then return old.rev end
+     end
+-    if self.counts then require("persist.counts").stage(self,old and old.data,data) end
+     local pending=db.pending[k]
+     if not pending then
+         assert(db.pendingCount<db.maxChanges,"PERSIST.CHANGE_LIMIT")
+@@ -369,7 +315,6 @@
+         end
+     end
+     local encoded=nextRow and self.encode(nextRow)
+-    if db.capture then db.capture.phase="index" end
+     local indexes=data and (not scratch or self.compounds) and indexKeys(self,data)
+     if old then
+         for i,ik in ipairs(indexKeys(self,old.data)) do
+@@ -408,7 +353,6 @@
+             end
+         end
+     else t:del(k) end
+-    if db.capture then db.capture.phase="mutation" end
+     -- Notification planning only needs the final presence bit. The provider
+     -- has already copied the value. Never hold an application-owned table.
+     pending.after=nextRow~=nil
+@@ -464,13 +408,7 @@
+     assert(not self.dispatching or job,"PERSIST.READ_ONLY")
+     assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+     assert(self.revision<2147483647,"PERSIST.REVISION_LIMIT")
+-    local capture=self.capture
+-    if capture then
+-        assert(capture.certainty=="none","PERSIST.BUSY")
+-        capture.phase="begin"
+-    end
+     local t=self.env:begin(true)
+-    if capture then capture.phase,capture.certainty="mutation","aborted" end
+     self.pendingCount=0
+     self.writer,self.pending,self.activeRule=t,{},job and job.rule
+     local ok,result,batch=pcall(function()
+@@ -481,31 +419,19 @@
+         local value=atomic(fn,scope)
+         assert(not self.failed,"PERSIST.ABORTED")
+         if not next(self.pending) and not (job and self.journal) then t:abort() return value end
+-        if capture then capture.phase="prepare" end
+         local events=self:_reserve(self.pending,job)
+-        if self.tallies then require("persist.counts").flush(self) end
+         self:_journalBatch(t,events,job)
+         if self.revision==0 then t:put("format",self.format) end
+         t:put("revision",tostring(self.revision+1))
+-        if self.policy then assert(self.env:authority()==self.authority,"PERSIST.DENIED") end
+-        if capture then capture.phase,capture.certainty="commit","unknown" end
+         t:commit()
+-        if capture then capture.phase,capture.certainty="publish","committed" end
+         return value,events
+     end)
+-    self.bound,self.tallies=nil,nil
++    self.bound=nil
+     self.writer,self.pending,self.activeRule,self.failed=nil,nil,nil,nil
+-    if not ok then
+-        if capture and capture.certainty=="unknown" then self.blocked=true end
+-        t:abort()
+-        error(result,0)
+-    end
++    if not ok then t:abort() error(result,0) end
+     if batch then
+         self.revision=self.revision+1
+-        if capture then
+-            local published,err=pcall(self._publish,self,batch)
+-            if not published then self.blocked=true error(err,0) end
+-        else self:_publish(batch) end
++        self:_publish(batch)
+     end
+     return result
+ end
+--- a/persist/observe.lua
++++ b/persist/observe.lua
+@@ -9,15 +9,6 @@
+     self.db.subs[self.id]=nil
+     self.previous=nil
+     if self.co and coroutine.status(self.co)=="suspended" then coroutine.close(self.co) end
+-end
+-function Sub:statistics()
+-    local function copy(v)
+-        if not v then return false end
+-        local out={}
+-        for k,x in pairs(v) do out[k]=x end
+-        return out
+-    end
+-    return {initial=copy(self.initialStats),refresh=copy(self.refreshStats)}
+ end
+ function Sub:pause() self.paused=true end
+ function Sub:resume() self.paused=false self.dirty=true self.resync=true end
+@@ -66,25 +57,14 @@
+ end
+ 
+ local function snapshot(sub)
+-    if sub.mode=="invalidate" then
+-        if sub.db.policy then
+-            sub.db.policy.check(sub.q.base or sub.q,"invalidate",nil,nil,sub.q)
+-        end
+-        return
+-    end
+-    local value,stats
+-    if sub.mode=="count" then value,stats=sub.q:count()
+-    else value,stats=sub.q:_snapshot(sub.db.maxWindow,sub.previous) end
+-    if sub.q.stats then
+-        if sub.previous==nil then sub.initialStats=stats or false
+-        else sub.refreshStats=stats or false end
+-    end
+-    return value
++    if sub.mode=="invalidate" then return end
++    if sub.mode=="count" then return sub.q:count() end
++    return sub.q:_snapshot(sub.db.maxWindow,sub.previous)
+ end
+ local function refresh(s,shared)
+     -- Reuse only identical declarative windows in this dispatch. Each
+     -- subscriber still owns its previous state and receives a separate diff.
+-    local cache=shared and not s.q.stats and not s.db.policy and s.mode=="diff" and not s.q.filters
++    local cache=shared and s.mode=="diff" and not s.q.filters
+         and type(s.q.projection)~="function" and shared
+     local now=cache and cache[s.q]
+     if not now then
+--- a/persist/packed.lua
++++ b/persist/packed.lua
+@@ -146,7 +146,7 @@
+ end
+ 
+ -- Persist a stable numeric namespace and the complete schema before use.
+-function M.configure(db,name,opts,indexes,compounds,counts)
++function M.configure(db,name,opts,indexes,compounds)
+     local slot=opts.slot
+     assert(math.type(slot)=="integer" and slot>0 and slot<=65535,"PERSIST.SLOT")
+     local tag=pack(">I2",slot)
+@@ -169,7 +169,7 @@
+         spec=codec.copy(opts.cover)
+         cover,coverTags=covers(spec,fields,indexes,tags,version,db.env.compact)
+     end
+-    local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec,compoundV1=compounds,countsV1=counts})
++    local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec,compoundV1=compounds})
+     assert(not db.slots[slot] or db.slots[slot]==name,"PERSIST.SLOT")
+     db:_read(function(t)
+         local bound=t:get("N"..name)
+--- a/persist/query.lua
++++ b/persist/query.lua
+@@ -125,10 +125,10 @@
+         and (q.projection==nil or type(q.projection)=="string")
+ end
+ local function fast(q,c)
+-    return not c.db.policy and c.read and c.db.env.lookup and not c.db.writer and equality(q,c)
+-end
+-
+-local function explain(self)
++    return c.read and c.db.env.lookup and not c.db.writer and equality(q,c)
++end
++
++function Q:explain()
+     if advanced(self) then return require("persist.ranges").explain(self) end
+     local _,index,reverse=plan(self)
+     local c=self.base or self
+@@ -147,10 +147,6 @@
+     if advanced(self) then return require("persist.ranges").visit(self,fn) end
+     local c=self.base or self
+     local prefix,index,reverse=plan(self)
+-    if c.db.policy then
+-        local op=self.order and "order" or (index and "equality" or "scan")
+-        c.db.policy.query(c,self,index,op,reverse)
+-    end
+     local spec,covered=coverage(c,index,self.projection)
+     if self.filters and not equality(self,c) then covered=false end
+     return c.db:_read(function(tx)
+@@ -210,7 +206,7 @@
+ end
+ function Q:toTable()
+     local c=self.base or self
+-    if not c.db.policy and not advanced(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
++    if not advanced(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
+         and not self.filters and self.order and self.order.field~="id"
+         and (not self.projection or type(self.projection)=="string") then
+         local prefix,index,reverse=plan(self)
+@@ -221,8 +217,7 @@
+         end)
+     end
+     local rows={}
+-    local _,stats=self:_visit(function(r) rows[#rows+1]=r end)
+-    if stats then return rows,stats end
++    self:_visit(function(r) rows[#rows+1]=r end)
+     return rows
+ end
+ function Q:first()
+@@ -239,20 +234,7 @@
+     end
+     return self:take(1):toTable()[1]
+ end
+-function Q:explain()
+-    local plan=explain(self)
+-    if (self.base or self).counts then plan.countSlot=require("persist.counts").slot(self) or false end
+-    return plan
+-end
+-function Q:count()
+-    local c=self.base or self
+-    if c.counts then
+-        local counts=require("persist.counts")
+-        local i=counts.slot(self)
+-        if i then return counts.read(c,i) end
+-    end
+-    return self:_visit(function() end)
+-end
++function Q:count() return self:_visit(function() end) end
+ function Q:any() return self:take(1):count()==1 end
+ function Q:subscribe(fn,opts)
+     return self.db:_subscribe(self,fn,opts or {})
+@@ -266,7 +248,7 @@
+     -- A predicate may mutate its detached row. Preserve its observable value.
+     for _,f in ipairs(self.filters or empty) do if f.fn then raw=false end end
+     local rows={ids={},compact=raw}
+-    local _,stats=self:_visit(function(v,id,bytes)
++    self:_visit(function(v,id,bytes)
+         local i=#rows+1
+         assert(i<=max,"PERSIST.WINDOW_LIMIT")
+         rows.ids[i]=id
+@@ -276,6 +258,6 @@
+         end
+         rows[i]=value
+     end,raw)
+-    return rows,stats
++    return rows
+ end
+ return Q
+--- a/persist/ranges.lua
++++ b/persist/ranges.lua
+@@ -83,37 +83,9 @@
+     assert(not less(high,low),"PERSIST.RANGE")
+     return {field=field,low=low,high=high,includeLow=opts.includeLow~=false,includeHigh=opts.includeHigh~=false}
+ end
+-local function covered(c,index,q)
+-    local spec=c.cover and c.cover[index]
+-    if not spec then return false end
+-    if spec.full then return true end
+-    for _,f in ipairs(q.filters or {}) do if not spec.names[f.field] then return false end end
+-    local proj=q.projection
+-    if type(proj)=="string" then return spec.names[proj] or false end
+-    if type(proj)~="table" then return false end
+-    for _,field in ipairs(proj) do if not spec.names[field] then return false end end
+-    return true
+-end
+ local function plan(q)
+     local c=q.base or q
+-    if not c.db.seek then
+-        assert(not q.range and not q.order and not q.ties and not q.anchor and not c.compounds,
+-            "PERSIST.PLAN")
+-        local index,prefix
+-        for _,f in ipairs(q.filters or {}) do
+-            if f.field=="id" then index,prefix="id",c.prefix..f.key break end
+-            if c.indexes[f.field] then
+-                index=f.field
+-                prefix=c.indexPrefix..(c.indexTags and c.indexTags[index] or codec.key(index))..f.key
+-                break
+-            end
+-        end
+-        assert(index or not q.indexed,"PERSIST.NO_INDEX")
+-        return {lo=prefix or c.prefix,secondary=index and index~="id",index=index or false,
+-            equalityPrefix=index and {index} or {},reverse=false,ordering={},range=false,
+-            residual=#(q.filters or {})-(index and 1 or 0),seek=false,covering=covered(c,index,q),limit=q.limit,
+-            fusedFirst=false,scan=not index,budget=q.budget,fallback="cursor"}
+-    end
++    assert(c.db.seek,"PERSIST.PLAN")
+     local eq,filters={},q.filters or {}
+     for _,f in ipairs(filters) do if f.field then eq[f.field]=f.key end end
+     local range=q.range
+@@ -187,7 +159,7 @@
+     if not name then why="primary traversal" end
+     return {lo=lo,hi=hi,compact=dense or false,secondary=secondary,index=name or false,equalityPrefix=used,
+         reverse=rev,ordering=sort,range=range and (range.prefix and "prefix" or "between") or false,
+-        residual=#filters-#used,seek=true,covering=covered(c,name,q),limit=q.limit,fusedFirst=false,scan=not name,
++        residual=#filters-#used,seek=true,covering=false,limit=q.limit,fusedFirst=false,scan=not name,
+         budget=q.budget,fallback=why or false}
+ end
+ function M.explain(q)
+@@ -226,17 +198,11 @@
+     local db=c.db
+     assert(not db.writer,"PERSIST.PLAN")
+     local p=plan(q)
+-    local stats={visited=0,returned=0,primaryFetches=0,decodedBytes=0,physicalBytes=false}
+-    if q.stats and db.capture then db.capture.stats=stats end
++    local stats={visited=0,returned=0,primaryFetches=0,decodedBytes=0}
+     local anchor=q.anchor
+     assert(not anchor or page,"PERSIST.PAGE")
+     local backwards=anchor and anchor.before or false
+     local reverse=p.reverse~=backwards
+-    assert(p.seek or not page,"PERSIST.PLAN")
+-    if db.policy then
+-        local op=p.seek and "seek" or (p.index and "equality" or "scan")
+-        db.policy.query(c,q,p.index,op,reverse)
+-    end
+     local at=reverse and p.hi or p.lo
+     local strict=reverse
+     local signature
+@@ -256,38 +222,25 @@
+     local filters=q.filters or {}
+     local limit=page and page+1 or q.limit
+     db:_read(function(tx)
+-        local cursor=not p.seek and tx:cursor(p.lo,false)
+         while not limit or stats.returned<limit do
+             assert(not q.budget or stats.visited<q.budget,"PERSIST.BUDGET")
+-            local k,v
+-            if cursor then k,v=cursor()
+-            else k,v=tx:seek(at,reverse,strict) end
+-            -- Protected equality cursors may return opaque addresses.
+-            if not k or (p.seek and (less(k,p.lo) or not less(k,p.hi))) then break end
++            local k,v=tx:seek(at,reverse,strict)
++            if not k or less(k,p.lo) or not less(k,p.hi) then break end
+             at,strict=k,true
+             stats.visited=stats.visited+1
+             if p.secondary then
+-                local projected
+-                if c.cover and c.cover[p.index] then
+-                    local ref,pos=string.unpack(">s2",v)
+-                    if p.covering then projected=v:sub(pos) end
+-                    v=ref
+-                end
++                if c.cover and c.cover[p.index] then v=string.unpack(">s2",v) end
+                 if p.compact and v=="" then
+                     v=k:sub(-5)
+                     assert(v:byte()==105,"PERSIST.STALE_INDEX")
+                 end
+                 k=c.binary and c.prefix..v or v
+-                if projected then v=projected
+-                else
+-                    v=assert(tx:get(k),"PERSIST.STALE_INDEX")
+-                    stats.primaryFetches=stats.primaryFetches+1
+-                end
++                v=assert(tx:get(k),"PERSIST.STALE_INDEX")
++                stats.primaryFetches=stats.primaryFetches+1
+             end
+             stats.decodedBytes=stats.decodedBytes+#v
+             local id=c.binary and require("persist.packed").id(k:sub(4))
+-            local decode=p.covering and c.cover[p.index].decode or c.decode
+-            local row=decode(v,id).data
++            local row=c.decode(v,id).data
+             if match(row,filters) then
+                 if page and stats.returned==page then more=true break end
+                 stats.returned=stats.returned+1
+@@ -299,10 +252,7 @@
+             end
+         end
+     end,true)
+-    if not page then
+-        if q.stats then return stats.returned,stats end
+-        return stats.returned
+-    end
++    if not page then return stats.returned end
+     if backwards then
+         for i=1,#rows//2 do
+             local j=#rows+1-i
+--- a/persist/rebuild.lua
++++ b/persist/rebuild.lua
+@@ -5,7 +5,7 @@
+ return function(src,dst,generation,batch)
+     local a,b=src.db,dst.db
+     assert(type(generation)=="string" and #generation>0 and #generation<=128,"PERSIST.MIGRATION")
+-    assert(not a.policy and not b.policy and a~=b and a.seek and b.seek and not b.journal and not next(b.subs)
++    assert(a~=b and a.seek and b.seek and not b.journal and not next(b.subs)
+         and not next(b.rules) and src.name==dst.name,"PERSIST.DESTINATION")
+     for _,d in ipairs({a,b}) do
+         assert(not (d.writer or d.reading or d.closed or d.dispatching or d.blocked)

@@ -1,0 +1,179 @@
+#import "style.typ": *
+#show: template.with("Requirements", version: "0.3 RC3")
+= What the library guarantees
+
+LuaPersist 0.2 is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
+
+#note[*Acceptance scenario.* Insert messages in one transaction, render the latest unread messages and update a badge in a later transaction. If the badge calculation fails, the original messages must remain available and the failure must be visible.]
+
+== Functional requirements
+#table(columns:(0.13fr,0.62fr,0.25fr),
+  [*ID*],[*Required outcome*],[*Evidence*],
+  [LP01],[A replacement provider implements read and write transactions with ordered prefix traversal. Core modules load without LMDB.],[Host matrix and NuttX],
+  [LP02],[A successful transaction commits records, secondary indexes and revision together. Abort, yield and failed writes publish nothing.],[Run and faults],
+  [LP03],[Detached drafts detect nested edits and reversions. A stale save fails. A failed save leaves its draft dirty.],[Run and faults],
+  [LP04],[Queries compose without reading data. Terminal execution supports equality, functions, projection, indexed order, early exit and bounded result windows.],[Run and model],
+  [LP05],[Visible membership uses stable row IDs. Removing a row from a window leaves the underlying record intact. An unchanged result emits no diff.],[Run and model],
+  [LP06],[Observer callbacks run after commit and cannot write through the same database API. Streams suspend only at receive. Closing stops delivery.],[Run and faults],
+  [LP07],[Reactions declare destinations. Reject dependency cycles and unauthorized writes. Share limits across siblings and descendants.],[Run and faults],
+  [LP08],[Reject queue saturation before committing. If a dependent job fails, roll back its writes, record a diagnostic and suspend the rule.],[Run and faults],
+  [LP09],[Restart from saved simulator data. If the newest file slot is truncated, fall back to the previous valid slot. Reject two damaged slots.],[Restart and faults],
+)
+#pagebreak()
+= Verification and release boundaries
+
+== Repeatable checks
+Run `make verify` from the repository root. The developer guide gives dependencies and individual targets. Inputs consist of synthetic records. The test harness creates disposable databases and uses a separate working directory for the simulator.
+
+#table(columns:(1.15fr,2.2fr),
+  [*Test*],[*What a passing run establishes*],
+  [`spec/run.lua`],[Contract tests for reads, transactions, queries, observation, scoped reactions, limits and restart. Reopen mode uses a new process.],
+  [`spec/model.lua`],[A deterministic reference model independently sorts a filtered eight-row window. Compare IDs, ranks and change counts after 200 transactions of five edits.],
+  [`spec/faults.lua`],[Inject failures on index writes and commit. Exercise invalid yields, shared job exhaustion, observer rotation, legacy tracking and damaged file images.],
+  [`scripts/nuttx.py`],[Boot the existing NuttX simulator with hostfs. Run contracts for memory and file, the model for memory and the fault suite. Boot again to reopen the file.],
+  [`scripts/asan.sh`],[Run the host adapter, test runner and Lua 5.4 under AddressSanitizer and UndefinedBehaviorSanitizer. The separately linked upstream LMDB objects use standard compilation.],
+)
+== Gates before handset adoption
++ *Native store.* Implement the ordered provider contract on the actual device. Validate atomic recovery under power interruption, flash exhaustion, torn writes and repeated restarts. Measure wear, memory, worst-case latency and energy against SQLite using matching durability settings.
++ *Durable work.* Qualify local replay under power loss. Add external idempotency, revocation, reconciliation and a protected failure history. Enable the journal for required work.
++ *Runtime enforcement.* Establish actor identity, authorization, memory limits and execution deadlines outside the trusted Lua API. Decide how to handle untrusted predicates and malicious callbacks.
++ *Data lifecycle.* Design protected storage, backups, schema migration and index rebuilding. Verify rollover behavior before expanding the signed 32-bit representation.
+
+#note[Use synthetic development data. The default build has no encryption. The separate study build tests authenticated encryption without device key custody or physical qualification.]
+#pagebreak()
+= Storage experiment acceptance
+
+#table(columns:(0.13fr,0.59fr,0.28fr),
+  [*ID*],[*Required outcome*],[*Verification*],
+  [LP10],[A NuttX build runs the native ordered tree and SQLite through the same Lua provider contract. The existing phone tree remains unchanged.],[`make native-sim`],
+  [LP11],[Persist a reaction job in the same commit as its source. Commit local changes, job removal, descendant creation and chain counters together.],[`spec/journal.lua`],
+  [LP12],[Require explicit restart with an identical, ordered, versioned rule list. Reject missing journal mode and mismatched definitions.],[Version and restart processes],
+  [LP13],[A failed job must leave its source and pending intent available. Stop automatic processing. A no-op handler must acknowledge its job.],[Failure and no-op restart cases],
+  [LP14],[Simulate interruption on either side of root publication and damage a root. Recover a consistent generation and prevent duplicate committed effects.],[`scripts/crash.py`],
+  [LP15],[Collect p50, p95, maximum latency, store size, bytes issued, sync calls and restart cost on repeatable synthetic workloads. Preserve individual trials.],[`make benchmark` and `make benchmark-large`],
+)
+== Limits across recovery
+The limits suite restarts between sibling reactions and exhausts the original shared job budget. A separate oversized journal entry must roll back the entire source batch and allow a later smaller transaction. Journal mode must reject the volatile memory provider.
+
+== Physical validation still required
+
+No address range is assigned to LuaPersist. The nominal 16 MiB external NOR is shared with recovery and other system needs. A physical port must enforce partition boundaries, erase alignment, write enable and busy checks, fault handling and cache coherency. Measure endurance, wake time and energy on the selected part.
+
+The mapped experiment uses host virtual memory. Native NuttX runs use explicit file reads. Physical acceptance requires repeatable cut-power tests with previously acknowledged data, multiple erase cycles, corrupted metadata, full capacity and a controlled recovery path.
+
+#note[Keep SQLite available as the comparison baseline. Deployment requires an independently qualified provider and verified migration, including old records and pending work.]
+
+#pagebreak()
+= Compact storage and confidentiality
+#table(columns:(0.14fr,1fr),
+  [*Test*],[*Acceptance criterion*],
+  [S1],[Open existing format 2 data unchanged. Select format 3 explicitly. Reject wrong slots, incompatible declarations, unknown compact fields and invalid representations.],
+  [S2],[Preserve ordered numeric and binary identifiers, embedded zeros, optional booleans, indexed lookup, subscriptions and restart under both Lua number widths.],
+  [S3],[Copy named collections in bounded transactions. Verify each logical record and the destination count. Preserve the original store and reject pending reactions.],
+  [S4],[Report logical file length, host allocation, bytes issued, syncs, latency, peak Lua allocation, process RSS, native workspace and Cortex-M33 estimates separately. Verify the complete message corpus on reopen.],
+  [S5],[Compress only when an allocation unit is saved. Reject unsupported modes. Verify data across host and simulator cryptographic libraries before considering a device port.],
+  [S6],[Authenticated builds must reject wrong keys and damaged authenticated content. Test recovery on either side of descriptor publication and resume durable reactions across process exits.],
+)
+== Gates for production
+Keep the experimental engine outside the phone until hardware tests establish key isolation, randomness across resets, key rotation limits, authenticated recovery, resource ceilings and flash durability. A request for encryption must never silently create a plaintext database. Logical copy requires enough private scratch capacity. Unencrypted staging is forbidden for confidential data.
+
+Host throughput and synthetic process stops cannot establish target energy, worst-case latency, erase endurance or safe recovery after a real power cut. The storage report separates these open measurements from implemented requirements.
+
+#pagebreak()
+= Comparative performance checks
+#table(columns:(0.15fr,1fr),
+ [*Check*],[*Acceptance criterion*],
+ [P1],[Use identical input bytes, IDs, transaction groups, read order and expected results across seven paths. Retain raw timing and memory rows for every trial and code revision.],
+ [P2],[Keep the format stable across portable and native codecs. Reject truncated fields, unknown names, invalid masks and malformed values. Confirm both directions of database compatibility.],
+ [P3],[Support ascending and descending index scans through page boundaries. Test exhausted and expired cursor behavior, mixed ID types and read-your-writes after deletion.],
+ [P4],[Compare bounded projections with the generic evaluator, including false values, empty results and the limits 128 and 129. Never skip transaction checks or integrity verification for speed.],
+ [P5],[Measure written bytes by frame category outside timed trials. Keep encryption and child authentication active together. Require on-device interoperability and fault checks before any hardware performance claim.],
+)
+The accompanying seven-path report records host results. Its largest remaining relative read gap is indexed phone lookup. Qualification should also cover random scrolling, cold storage and maximum-depth stack use.
+
+#pagebreak()
+= Indexed lookup acceptance
+#table(columns:(0.15fr,1fr),
+ [*Check*],[*Acceptance criterion*],
+ [I1],[Existing compact collections gain fused equality reads with no schema migration. Preserve the ordinary Lua query, error and save contracts. No prepared-query lifecycle is introduced.],
+ [I2],[Covering fields are opt-in, validated and schema-bound. The query must use primary data when a projection lacks a requested field. Reject a mismatched declaration on reopen.],
+ [I3],[Verify hits, misses, duplicate numbers, mixed IDs, embedded zeros, optional fields, false flags, zero limits, ordered scans and compound predicates.],
+ [I4],[Exercise draft saves, transaction-local visibility, rollback, subscriptions, renames, phone changes, deletes and restart. An edit must not expose stale covering values.],
+ [I5],[Compare the previous API, fusion and two covering layouts with and without encryption. Record p50 and p95, host memory, file length, page loads, update latency and issued bytes.],
+)
+Measure optimization against the same Lua-facing operations. Retain direct SQL as a reference for lower-level execution costs. The cost of a separate application implementation, migration logic, notifications and consistency checks is outside a statement microbenchmark.
+
+#pagebreak()
+= Lua memory acceptance
+#table(columns:(0.14fr,1fr),
+ [*Check*],[*Acceptance criterion*],
+ [M1],[Capture the unmodified baseline before implementation. Record allocation counts, growth bytes, size buckets, live and peak bytes, retained bytes, RSS, collector CPU and elapsed pauses.],
+ [M2],[Measure the six changes cumulatively and in isolation. Keep the input fixture, timing boundaries, Lua build and provider constant. Verify the durable queue, final receipts and query results.],
+ [M3],[Reject operations on expired transaction objects, including after a later begin. A suspended visitor or writer must not hold an active transaction.],
+ [M4],[Validate equal numeric values of different Lua types, missing fields, reversion within one transaction, branching queries, independent limits and a stable collection reference.],
+ [M5],[Preserve notification semantics across pause, resume, coalesced reversion, projected changes, independent mutable callback events, distinct windows and shared subscriptions.],
+ [M6],[Compare incremental and generational policies. Report typical and longest measured pauses. Leave a caller-owned Lua state's collection policy unchanged.],
+)
+The engineering goals are under 300 KiB peak heap, 300 bytes for an internal empty read, 1,500 bytes for an indexed lookup and 6,000 bytes for a 20-row snapshot. The selected configuration meets the three allocation goals. Peak heap remains above target. No measured profile establishes a guaranteed heap ceiling.
+
+#pagebreak()
+= Working set and storage acceptance
+- Compare bulk ingestion, staging, reaction encoding and module loading independently and cumulatively on identical data. Record growth, peak, retained heap, collector CPU, operation time and resident memory. Attribute retained allocations in a separate build and reconcile each trial.
+- Preserve single-transaction visibility and indexing. A failed fill or caught staging error must publish no partial batch. Ensure borrowed rows cannot affect earlier writes after encoding.
+- Recover legacy and compact jobs together, preserve callback isolation, reject malformed compact payloads and maintain rule and chain budgets.
+- Allow the native tree to grow on demand to a caller-selected ceiling. Report live, previous-only, reusable and trailing space. Preserve both recovery generations during optional suffix reclamation. Surface maintenance failures independently of transaction success.
+- Verify growth, deletion, cap exhaustion, restart and fallback after descriptor damage using disposable stores. Check mapped and framed behavior, 32-bit Lua, sanitizers and NuttX simulation. Device power-cut testing remains a hardware release gate.
+
+#pagebreak()
+= Tree reclamation acceptance
+- Preserve the wire format, signed ordering, secondary references, rollback and recovery across leaf removal. Keep foreground merging optional. Reclaim previously created sparse leaves without requiring new deletes.
+- Support idle scheduling on the exclusive owner with a bounded leaf budget. Return completion explicitly and restart stale traversal after a foreground publication. Preserve logical revisions, pending jobs and observable state.
+- Validate clean and staged sibling retirement, deep paths, reinsertion, interrupted writes, previous-root recovery and encrypted publication. Exercise mapped and framed files, host sanitizers, 32-bit Lua and the NuttX simulator.
+- Measure each policy independently and together on matched clustered and scattered deletes. Report file and live bytes, native and Lua memory, elapsed time, issued writes and synchronization count. Keep host timing distinct from target performance.
+
+#pagebreak()
+= Storage and read acceptance
+Preserve existing file layouts and recovery. Check partition bounds, explicit blank provisioning, independent descriptor sectors, removal, failed flush, NOR erase-before-program, reopen and encrypted block operation. Compare full and projected ordered reads with individual gets and streaming through 10,000 rows. Verify portable and accelerated checksum interoperability and distinguish host measurements from board evidence.
+
+#pagebreak()
+= RC1 acceptance gates
+- Existing format 2 and 3 declarations must round-trip between the local pre-candidate Lua layer and RC1. Schema upgrades require a separate destination. Exercise rollback, interruption, stale edits and restart.
+- Verify named projection, ranges, ties, continuation direction and rejection of malformed requests on all six stock providers. Test the actual handset wrapper separately and reject unsupported ordered operations before writing.
+- For 100,000 skewed threads, compare all projected rows in both directions against a separate sort. A 12-row inbox page must remain within 64 candidate visits at every depth. Sparse residuals must fail explicitly when the bound cannot be proven.
+- Compare every delivered window diff and badge to a reference model through 150 randomized transactions. Include rollback, stalled consumers, coalesced reversions, close, callback faults, queue limits and budget invalidation.
+- Keep app migration and physical device qualification separate. Preserve existing maintenance APIs. Defer a collection statistics catalog and automatic badge maintenance until an actual consumer establishes update and recovery costs.
+
+= RC2 verification
+Maintain ordering across integer width boundaries, embedded zero bytes, mixed ID types and reverse continuation. Keep prior schemas readable. Verify declared equality counts against independent complete scans across randomized mutations, rollback, coalescing, deletion, close and reopen. Exercise missing state and injected failure during counter publication. Test a resumed upgrade with the original RC1 reader before and after copying. Compare each optimization independently, then together, with fixed batch size and barrier policy. Report heap, native dirty pages, process memory, ingest traffic, badge latency and update cost.
+
+= RC3 handset integration
+Use H01 through H08 in the RC3 report as acceptance fixtures. Prove explicit map limits, acknowledged-data recovery and typed publication certainty. Deny unauthorized index construction before mutation. Preserve cursor-only token equality and sanitized work diagnostics. Reject stale authority, retain operator focus only when safe, and verify links, tombstones, counters and indexes across interrupted copies. Compare narrow and covered reads under the same record protection, barriers and inbound transaction semantics.
+
+= Encrypted storage and policy acceptance
+- Use one writable encrypted native format across file and partition owners. Require read-only access for earlier encrypted generations. Preserve the original source through interruption, full catalog verification and externally managed activation.
+- Keep page placement and idle relocation inside the existing allocation workspace. Preserve both published generations and authenticated child identity. Report disk length, issued bytes, native memory, Lua heap and process RSS independently.
+- Authorize intent before resource discovery and actual changes before mutation. Apply equivalent grants to batches, cursors, projections, subscriptions and maintenance. Denied operations must never return buffered values or counts. Revalidate at commit and dispatch, distinguish a confirmed commit from an aborted write and expire request-scoped objects.
+
+= Native C contract and performance acceptance
+Validate signed lengths before reading caller buffers. Accept the maximum key and value, reject invalid directions and flags, and verify a continued cursor offset is an actual cell boundary. A continued cursor or delete must never require uninitialized output-only fields. Verify native and scalar byte transforms and allocation summaries against independent references. Keep both durability barriers, compatibility with the preceding consolidated LPS3 reader, and independent comparison builds for latency, issued bytes, file length and memory.
+
+= Checked native shutdown
+- An idle writable native owner can request a final flush and checked release. Preserve ordinary close and garbage collection behavior. Advertise support per connection. Exclude request proxies and read-only migration sources.
+- Reject live work, volatile reaction backlog, revoked keys and uncertain commits before consuming the handle. A rejected operation must leave cleanup possible.
+- Attempt each applicable cleanup step once even after an I/O failure. Report sync, unmap and file close failures independently. Invalidate the owner after any completed attempt and release a borrowed partition for reuse.
+- Exercise simultaneous failures, interrupted copies, preservation of the original source and fresh verification. Compare with the previous encrypted LPS3 implementation using matching data, elapsed times, memory and disk measurements. See `scripts/checked.py` and `checked-close.typ`.
+
+= Memory hardening study
+- Use the current checked-close encrypted LPS3 build as the reference. Compare cache capacity, bounded native allocation, page purging, wiping transform buffers and Lua allocation cleanup. Keep each variant and all synthetic probes out of the production build.
+- Measure observable copies of an artificial marker only within the allocated test pool. Check release, retained Lua results, key revocation, failed admission, transaction rollback and reopen. Record time, peak memory, reserved capacity and file size separately.
+- Size both Arm targets and identify the additional hardware and software isolation needed for a product claim. Separate physical verification from simulation. Do not transfer phone database ownership or key custody to the camera processor.
+
+= Internal SRAM configuration
+- Enable the bounded profile only by build selection. Reserve 384 KiB for one native encrypted LZ4 owner with 16 or 32 cache pages and 34 dirty pages. Reject incompatible allocation paths, competing owners and out-of-range placement. Preserve the normal provider defaults and the existing encrypted format.
+- Clear cache and frame workspaces on explicit purge and detected key revocation. Release the full pool before admitting a new owner. A purge must preserve subsequent authorized operations. Verify failed transactions and committed contents across reopen.
+- Compare the original encrypted engine, extended clearing alone, a cache-only control, the pool alone and both changes together. Evaluate read prototypes outside the production path. Keep board access-control validation separate from simulator evidence.
+
+= Branch retention in the bounded build
+- Restrict eviction preference to `LP_INTERNAL_RAM32`. Preserve the general policy, format, transaction limits and pool size. Accept unused slots immediately. Bound preference scans and verify progress with 16 and 32 resident pages even if all contain recently accessed branches.
+- Verify random, fixed-stride, sequential, skewed and changing working sets. Compare the current 32-page build with the previous 32-page policy and a 256-page encrypted reference. Include phase times, memory, page loads, updates and reopen checks.
+- Recheck explicit purge, policy denial, issuer revocation, slot invalidation, retained results and release. Separate observations about the instrumented pool from any claim about board isolation or the rest of process memory.

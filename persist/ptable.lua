@@ -105,7 +105,7 @@ proto.add_items= function (self,items)
   end
   local tmp = 0
   for k,v in pairs(items) do
-    k,v = helpers.encode(k,v)
+    local k,v = helpers.encode(k,v)
     ok, err, errno = cursor:put(k,v,0)
     if not ok then
       cursor:close()
@@ -126,7 +126,7 @@ proto.print_entries = function (self)
   local k
   local ok
   for k, v in cursor_pairs(cursor) do
-    if type(v) == 'table' then ok,v = serpent.block(v) end
+    local v = type(v) == "table" and serpent.block(v) or v
     print(k,v)
   end
 
@@ -164,7 +164,7 @@ proto.get_all = function (self)
 --Check each type and re
   for k, v in cursor_pairs(cursor) do
     local ok, ret
-    k,v = helpers.decode(k,v)
+    local k,v = helpers.decode(k,v)
     if k then retval[k] = v 
     else
       assert("key was null after decoding")
@@ -197,8 +197,7 @@ proto.commit =  function (self,tt, tx)
     end
     local count = 0
     for k,action in pairs(meta.changes) do
-      local v
-      k,v = helpers.encode(k,tt[k])
+      local k,v = helpers.encode(k,tt[k])
       if action == "add" or action == "update" then
         ok, err, errno = cursor:put(k,v,0)
       elseif action == "delete" then
@@ -237,7 +236,7 @@ proto.search_entries = function (self,func,...)
   local k
   local retval= {}
   for k, v in cursor_pairs(cursor) do
-    k,v = helpers.decode(k,v)
+    local k,v = helpers.decode(k,v)
     local ok,val = func(k,v,...)
     print("read!")
     if ok then

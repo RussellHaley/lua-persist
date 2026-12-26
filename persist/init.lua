@@ -1,263 +1,678 @@
---- lua-persist. This is the core library for the Gilead project. 
--- It provides a wraper around LMDB and provides the following general modules:
--- environment - the lmdb environment
--- database - a wraper around database functionality
--- tracker - a table designed to track changes for persistence
--- cursor - not implemented
--- index - not implemented
-
-function script_path()
-   local str = debug.getinfo(2, "S").source:sub(2)
-   return str:match("(.*/)")
+local function checkCache(n)
+    assert(math.type(n)=="integer" and n>=16 and n<=2048 and n%16==0,"PERSIST.CACHE_LIMIT")
 end
+local codec=require("persist.codec")
+local query=require("persist.query")
+local DB={}
+DB.__index=DB
+require("persist.observe")(DB)
+require("persist.journal")(DB)
+local C=setmetatable({},{__index=query})
+C.__index=C
+local P={}
+function P.save(...) return require("persist.record").save(...) end
+function P.revert(...) return require("persist.record").revert(...) end
+function P.isDirty(...) return require("persist.record").dirty(...) end
 
-local OPEN_ENV = 420 --Magic number from LMDB
-local PAGE_SIZE = 4096 --LMDB page size
-local lmdb_env
-local readOnly
-
-local debug_flag = true
-local conf = require('persist.defaults')
-local serpent = require("serpent")
-local errors = require('persist.errors')
-local proto = require("persist.ptable")
---~ local get_conf, err, errno = loadfile(script_path().."/persist.conf")
---~ local conf
---~ if get_conf then
-  --~ conf = get_conf()
-  --~ for i,v in pairs(conf) do print(i,v) end
---~ else
-  --~ error(err, errno)
---~ end
---table of constants
---~ local LMDB_FLAGS = require("persist.lmdb-flags")
-
---- Filesystem
-local lfs = require("lfs")
-
----The libraries main module
-local persist = {}
-
---lmdb environment table
-local env = {
-  --- a table of all the dbs opened for this env.
-  ptables={}
-}
-
-local cursor = {}
-
---open the library and extract a meta_table of all the LMDB defines and masks
-local lightningmdb = _VERSION >= "Lua 5.1" and require("lightningmdb")
-local MDB = setmetatable({}, {
-  __index = function(_, k)
-    return lightningmdb["MDB_" .. k]
-  end
-})
-
-
---- cursor_pairs. Use a coroutine to iterate through the open lmdb data set
--- @param cursor_ cursor used for retrieving item
--- @param key_ The key to retrieve
---@param op_ the operation to perform default is MDB.NEXT
-function cursor_pairs(cursor_, key_, op_)
-  return coroutine.wrap(function()
-    local k = key_
-    repeat
-      local k, v = cursor_:get(k, op_ or MDB.NEXT)
-      if k then
-        coroutine.yield(k, v)
-      end
-    until not k
-  end)
-end
-
-
-local opendb = function(env,name,opts)
-  if env.lmdb_env then
-    if env.ptables[name] then
-    --AARGH! CHECK THE STATE FIRST!
-      return env.ptables[name]
+-- Resume once. A yielded body cannot strand the writer or keep a live handle.
+local function atomic(fn,...)
+    local co=coroutine.create(fn)
+    local ok,value=coroutine.resume(co,...)
+    if coroutine.status(co)~="dead" then
+        coroutine.close(co)
+        error("PERSIST.YIELD")
     end
-    
-    local tx = env.lmdb_env:txn_begin(nil, 0)
-    --assert if it fails to open correctly. non-recoverable
-    local dh = assert(tx:dbi_open(name, opts))
-    --This code may be unnecessary
-    local cursor = tx:cursor_open(dh)
-    cursor:close()
-    tx:commit()
-    local _db = proto:new(env.lmdb_env, name)    
-    --env.database tracks the open ptables. self.index is a database
-    -- to track index the ptables we have in lmdb. 
-    if name ~= nil then env.ptables[name] = _db end
-    
-    --NEED TO CREATE A MASK? How to test all options?
-    if opt == MDB.CREATE then
-      self.index:add_item(name,_db,tx)
+    if not ok then error(value,0) end
+    return value
+end
+function P.tryOpen(path,opts)
+    local ok,v=pcall(P.open,path,opts)
+    if ok then return true,v end
+    return false,require("persist.failure").describe(v,{phase="open",certainty="none"})
+end
+function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
+function P.open(path,opts)
+    opts=opts or {}
+    if opts.legacySource~=nil then
+        assert(opts.legacySource==true and opts.encryption and opts.largeVolume==nil and not opts.trimBytes
+            and not opts.mergeLeaves and not opts.policy and not opts.journal,"PERSIST.MIGRATION")
     end
-    return _db
-  else
-    return nil, errors.NO_ENV_AVAIL.err, errors.NO_ENV_AVAIL.errno
-  end
+    if opts.encryption and not opts.legacySource then
+        assert(opts.largeVolume==nil or opts.largeVolume==true,"PERSIST.MIGRATION")
+        local copy={}
+        for k,v in pairs(opts) do copy[k]=v end
+        copy.largeVolume=true
+        opts=copy
+    end
+    local provider=opts.provider or (path and "file" or "memory")
+    assert(opts.mapBytes==nil or provider=="lmdb" or type(provider)=="table","PERSIST.MAP_LIMIT")
+    if opts.largeVolume~=nil then
+        assert(type(opts.largeVolume)=="boolean","PERSIST.SPACE_LIMIT")
+        assert(not opts.largeVolume or (provider=="tree" and opts.encryption),"PERSIST.KEY_HANDLE")
+    end
+    if opts.encryption~=nil or opts.compression~=nil then
+        assert(provider=="tree","PERSIST.TRANSFORM_PROVIDER")
+        if opts.encryption~=nil then
+            local e=opts.encryption
+            assert(type(e)=="table" and ((type(e.keyRef)=="userdata" and e.keyFile==nil)
+                or (e.keyRef==nil and type(e.keyFile)=="string" and e.keyFile~=""
+                and not e.keyFile:find("%z"))),"PERSIST.KEY_HANDLE")
+        end
+        if opts.compression~=nil then
+            assert(({pack=true,prefix=true,lz4=true,zstd=true})[opts.compression],"PERSIST.COMPRESSION")
+        end
+    end
+    if opts.cachePages~=nil then
+        assert(provider=="tree" or provider=="mapped","PERSIST.CACHE_PROVIDER")
+        checkCache(opts.cachePages)
+    end
+    if opts.maxBytes~=nil or opts.trimBytes~=nil or opts.mergeLeaves~=nil then
+        assert(opts.mergeLeaves==nil or type(opts.mergeLeaves)=="boolean","PERSIST.MERGE_OPTION")
+        assert(provider=="tree" or provider=="mapped","PERSIST.SPACE_PROVIDER")
+        local unit=opts.largeVolume and 512 or (opts.compression or opts.encryption) and (type(path)=="userdata" and 512 or 256) or 4096
+        local ceiling=opts.largeVolume and 3221225472.0 or 32768*unit
+        local cap=opts.maxBytes
+        assert(cap==nil or (type(cap)=="number" and (opts.largeVolume or math.type(cap)=="integer") and cap>=(opts.largeVolume and 80 or 5)*unit and cap<=ceiling
+            and cap%unit==0),"PERSIST.SPACE_LIMIT")
+        local threshold=opts.trimBytes
+        assert(threshold==nil or (math.type(threshold)=="integer" and threshold>=0
+            and threshold<=(cap or ceiling)),"PERSIST.SPACE_LIMIT")
+    end
+    local open
+    if provider=="memory" then open=function() return require("persist.providers.memory").open() end
+    elseif provider=="file" then
+        assert(path,"PERSIST.PATH")
+        open=require("persist.providers.memory").open
+    elseif provider=="tree" or provider=="sqlite" or provider=="mapped" then
+        open=require("persist.providers.native").open
+    elseif provider=="lmdb" then open=require("persist.providers.lmdb").open
+    else
+        assert(type(provider)=="table" and provider.open,"PERSIST.PROVIDER")
+        open=provider.open
+    end
+    local db=setmetatable({collections={},atomic=atomic},DB)
+    assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
+    db.legacySource=opts.legacySource
+    db.binary=opts.layout=="binary"
+    db.slots={}
+    assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
+    db.scope=opts.scope or ""
+    db.provider=type(provider)=="string" and provider or "custom"
+    db.format=db.binary and "LuaPersist/3" or "LuaPersist/2"
+    db.journal=opts.journal==true
+    db.compactJournal=opts.compactJournal==true
+    assert(not db.compactJournal or db.journal,"PERSIST.JOURNAL_REQUIRED")
+    assert(not db.journal or provider~="memory","PERSIST.VOLATILE_PROVIDER")
+    if opts.policy~=nil then
+        local g=opts.policy
+        assert(type(g)=="table" and type(g.authority)=="function" and type(g.authorize)=="function"
+            and (g.valid==nil or type(g.valid)=="function"),"PERSIST.DENIED")
+        assert(not db.journal and opts.acceleration==nil,"PERSIST.PLAN")
+    end
+    db:_initEvents(opts)
+    db.env=open(path,opts)
+    local ok,revision=pcall(db._read,db,function(t)
+        if opts.policy then
+            assert(db.env.authorize==nil,"PERSIST.PLAN")
+            db.guard=opts.policy
+            db.rowPolicy=true
+            local active,epoch=pcall(db.guard.authority,db.guard)
+            assert(active and type(epoch)=="string" and #epoch>0,"PERSIST.DENIED")
+            db.authority=epoch
+            db.policy=require("persist.policy")
+        elseif db.provider=="custom" and db.env.authorize~=nil then
+            assert(type(db.env.authorize)=="function" and type(db.env.authority)=="function","PERSIST.DENIED")
+            db.guard=db.env
+            db.rowPolicy=db.env.rowPolicy==true
+            db.authority=db.guard:authority()
+            assert(type(db.authority)=="string" and #db.authority>0,"PERSIST.DENIED")
+            db.policy=require("persist.policy")
+        end
+        db.seek=type(t.seek)=="function" and (db.provider~="custom" or db.policy~=nil)
+        db:_openJournal(t)
+        local s=t:get("revision")
+        if not s then
+            assert(not t:cursor("",false)(),"PERSIST.FOREIGN_STORE")
+            return 0
+        end
+        assert(t:get("format")==db.format,"PERSIST.FORMAT")
+        local n=tonumber(s)
+        assert(math.type(n)=="integer" and n>=0,"PERSIST.REVISION")
+        return n
+    end)
+    if not ok then db.env:close() error(revision,0) end
+    db.revision=revision
+    if opts.policy then return require("persist.access").connection(db) end
+    return db
 end
 
-env.new_database = function(self, name)
-  assert(type(self) == "table", errors.MUST_USE_SELF.err)
-  if name == "" then name = nil end
-  if not name then return nil, "Cannot create database with a name of blank ('') or nil." end
-
-  local opts
-  opts = MDB.CREATE
-  return opendb(self,name,opts)
+function DB:_read(fn,visitor)
+    assert(not self.closed and not self.reading,"PERSIST.BUSY")
+    local t=self.writer or self.env:begin(false)
+    self.reading=true
+    -- The main thread cannot suspend. Keep the coroutine boundary for
+    -- application visitors and for execution from any yieldable caller.
+    local ok,r
+    if visitor or coroutine.isyieldable() then ok,r=pcall(atomic,fn,t)
+    else ok,r=pcall(fn,t) end
+    self.reading=false
+    if not self.writer then t:abort() end
+    if not ok then error(r,0) end
+    if self.policy and self.revision then self.policy.live(self,"read") end
+    return r
 end
 
-
---- Opens the named k,v database.
--- @param self The database environment
--- @param name The name of the database to open. If the named database does not exist and the `create` parameter does
--- not equate to true, the system asserts.
--- @param options table containing lmdb options. NOT IMPLEMENTED YET.
--- @param create boolean Specify true if the system should create the database if it does not exist.
-env.open_database = function(self, name)
-  assert(type(self) == "table",errors.MUST_USE_SELF.err)
-  if name == "" then name = nil end
-
-  local opts = 0
-  return opendb(self,name,opts)
+function DB:collection(name,opts)
+    assert(type(name)=="string" and name~="" and not self.closed)
+    if self.collections[name] and not opts then return self.collections[name] end
+    assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
+    opts=opts or {}
+    local indexes,compounds={},nil
+    if opts.indexes then
+        local n=0
+        for i in pairs(opts.indexes) do
+            assert(math.type(i)=="integer" and i>0,"PERSIST.INDEX")
+            n=n+1
+        end
+        for i=1,n do assert(opts.indexes[i]~=nil,"PERSIST.INDEX") end
+    end
+    for _,field in ipairs(opts.indexes or {}) do
+        if type(field)=="table" then
+            assert(self.seek,"PERSIST.PLAN")
+            compounds=require("persist.ranges").indexes(opts,self.binary)
+            break
+        end
+        assert(type(field)=="string" and field~="id","PERSIST.INDEX")
+        indexes[field]=true
+    end
+    if compounds then
+        for _,field in ipairs(opts.indexes) do
+            if type(field)=="string" then indexes[field]=true end
+        end
+    end
+    local counts
+    if opts.counts~=nil then
+        assert(self.provider~="custom","PERSIST.PLAN")
+        counts=require("persist.counts").configure(opts)
+    end
+    local cfg
+    if self.binary then
+        cfg=require("persist.packed").configure(self,name,opts,indexes,compounds,counts)
+    else
+        assert(opts.cover==nil and not (opts.fields or opts.codec or opts.slot),"PERSIST.LAYOUT")
+        local tag=codec.key(name)
+        local schema=codec.encode((counts or compounds) and {indexes=indexes,compoundV1=compounds,countsV1=counts} or indexes)
+        local existing=self:_read(function(t) return t:get("s"..tag) end)
+        if existing then assert(schema==existing,"PERSIST.SCHEMA") end
+        cfg={tag=tag,schema=schema,key=codec.key,encode=codec.encode,decode=codec.decode}
+    end
+    local cached=self.collections[name]
+    if cached then
+        assert(cached.schema==cfg.schema and cached.tag==cfg.tag,"PERSIST.SCHEMA")
+        return cached
+    end
+    if cfg.slot then self.slots[cfg.slot]=name end
+    local c=setmetatable(cfg,C)
+    c.db,c.name,c.indexes,c.compounds=self,name,indexes,compounds
+    if counts then require("persist.counts").bind(c,counts) end
+    c.prefix,c.indexPrefix="r"..c.tag,"x"..c.tag
+    if compounds then
+        for i,spec in ipairs(compounds) do
+            if spec.compact then
+                spec.prefix="z"..c.tag..string.char(i)
+                spec.squeeze=require("persist.ranges").squeeze
+            else spec.prefix="y"..c.tag..codec.key(spec.name) end
+        end
+    end
+    if self.policy then self.policy.indexes(c,"declare") end
+    if not self.policy and c.read and not c.cover and not compounds then
+        local field=next(indexes)
+        if not field or not next(indexes,field) then
+            c.direct=true
+            c.directField=field
+        end
+    end
+    self.collections[name]=c
+    return c
 end
 
---- Opens a table if it exists, or create it if it doesn't
-env.open_or_new_db = function(self, name)
- --test if the database exists?
- --if not exist then create?
-  assert(type(self) == "table", errors.MUST_USE_SELF.err)
-  if name == "" then name = nil end
-  if not name then return nil, errors.NO_BLANK_OR_NIL.err end
-
-  local opts
-  opts = MDB.CREATE
-  return opendb(self,name,opts)
+local function key(c,id)
+    assert(type(id)=="number" or type(id)=="string","PERSIST.ID")
+    return c.prefix..c.key(id)
+end
+local function indexKeys(c,row)
+    local keys={}
+    for field in pairs(c.indexes) do
+        keys[#keys+1]=c.indexPrefix..(c.indexTags and c.indexTags[field] or codec.key(field))..c.key(row[field])..c.key(row.id)
+    end
+    if c.compounds then
+        for _,spec in ipairs(c.compounds) do
+            local k=spec.prefix
+            for _,f in ipairs(spec.fields) do
+                local v=c.key(row[f])
+                k=k..(spec.squeeze and spec.squeeze(v) or v)
+            end
+            k=k..c.key(row.id)
+            assert(#k<=256,"PERSIST.KEY_LIMIT")
+            keys[#keys+1]=k
+        end
+    end
+    return keys
+end
+function C:_verifyEntries(row)
+    assert(self.db.provider~="custom","PERSIST.PLAN")
+    local keys=indexKeys(self,row)
+    local pk=key(self,row.id)
+    return self.db:_read(function(t)
+        for _,k in ipairs(keys) do
+            local ref=self.binary and pk:sub(4) or pk
+            local cover=self.coverTags and k:byte()==120 and self.coverTags[k:sub(4,4)]
+            if k:byte()==122 and type(row.id)=="number" then ref="" end
+            assert(t:get(k)==(cover and cover.value(row,ref) or ref),"PERSIST.VERIFY")
+        end
+        return #keys
+    end)
+end
+function C:_row(id)
+    if self.db.policy then self.db.policy.point(self,id) end
+    return self.db:_read(function(t)
+        local raw=t:get(key(self,id))
+        if raw then return self.decode(raw,id) end
+    end)
+end
+function C:get(id)
+    if self.read then
+        if self.db.policy then self.db.policy.point(self,id) end
+        return self.db:_read(function(t)
+            local raw=t:get(key(self,id))
+            if raw then return (self.read(raw,id)) end
+        end)
+    end
+    local row=self:_row(id)
+    if row then return row.data end
+end
+function DB:capacity()
+    assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+    assert(self.env.capacity,"PERSIST.PLAN")
+    return self.env:capacity()
+end
+-- Measure a caller-supplied worst-case row with the registered codecs.
+-- No transaction, writes or record callbacks. Return sizes, never values.
+function C:preflight(row)
+    local db=self.db
+    assert(not db.closed and not db.writer and not db.reading,"PERSIST.BUSY")
+    assert((db.provider=="tree" or db.provider=="mapped") and db.env.limits,"PERSIST.PLAN")
+    if db.env.checkKey then db.env:checkKey() end
+    assert(type(row)=="table" and not getmetatable(row),"PERSIST.TREE")
+    local limits=db.env:limits()
+    local result={keyBytes=0,valueBytes=0,entries=0,fits=true}
+    local function measure(k,v)
+        result.entries=result.entries+1
+        result.keyBytes=math.max(result.keyBytes,#k)
+        result.valueBytes=math.max(result.valueBytes,#v)
+        if #k>limits.keyBytes then result.fits,result.code=false,"KEY_LIMIT"
+        elseif #v>limits.valueBytes then result.fits,result.code=false,"VALUE_LIMIT" end
+    end
+    local function inspect()
+        measure("s"..self.tag,self.schema)
+        measure("n"..self.tag,self.name)
+        if self.counts then measure(self.countKey,string.rep("\0",4*#self.counts)) end
+        if self.binary then measure("N"..self.name,self.tag) end
+        local k=key(self,row.id)
+        local ref=self.binary and k:sub(4) or k
+        measure(k,self.encode({data=row,rev=2147483647}))
+        for _,ik in ipairs(indexKeys(self,row)) do
+            local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+            local value=ik:byte()==122 and type(row.id)=="number" and "" or ref
+            measure(ik,cover and cover.value(row,ref) or value)
+        end
+    end
+    local ok,err=pcall(inspect)
+    if not ok then
+        local code=type(err)=="string" and err:match("PERSIST%.([A-Z_]+)$")
+        if code~="KEY_LIMIT" and code~="VALUE_LIMIT" then error(err,0) end
+        result.fits,result.code,result.incomplete=false,code,true
+    end
+    return result
+end
+function DB:capabilities()
+    return {version=1,limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+        compound=self.seek,layout=self.format,
+        syncAndClose=(self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose~=nil,
+        layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},
+        pageProjection=self.seek and "portable" or false,projection=self.env.window and "native" or "portable",
+        statistics=true,cursorProjection=true,space=self.env.space~=nil,maintenance=self.env.compactStep~=nil}
+end
+function C:getMany(ids,opts)
+    local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+    if self.db.policy then
+        local copy={table.unpack(ids,1,n)}
+        for i=1,n do self.db.policy.point(self,copy[i]) end
+        ids=copy
+    end
+    local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
+    local rows=self.db:_read(function(t)
+        local results={}
+        for i=1,n do
+            local id=ids[i]
+            local raw=t:get(key(self,id))
+            if stats then
+                stats.lookups=stats.lookups+1
+                if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
+            end
+            results[i]={id=id,found=raw~=nil,value=raw and self.decode(raw,id).data}
+        end
+        return results
+    end)
+    if stats then return rows,stats end
+    return rows
+end
+function C:getWithRevision(id)
+    local row=self:_row(id)
+    if row then return row.data,row.rev end
+end
+function C:updateIf(id,patch,revision)
+    assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
+    if self.db.rowPolicy then return self:_stage(id,patch,"update",revision,nil,true) end
+    local row=assert(self:get(id),"PERSIST.CONFLICT")
+    for k,v in pairs(patch) do row[k]=v end
+    return self:_stage(id,row,"update",revision)
+end
+function C:deleteIf(id,revision)
+    assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
+    return self:_stage(id,nil,"delete",revision)
+end
+function C:edit(id)
+    assert(not self.db.writer,"PERSIST.EDIT_SCOPE")
+    return require("persist.record").wrap(self,assert(self:_row(id),"PERSIST.MISSING"))
 end
 
----List the ptables contained in the lmdb environment
-env.list_dbs = function(self)
-
-  local tx = self.lmdb_env:txn_begin(nil, 0)
-  local dh = assert(tx:dbi_open(nil, 0))
-  local cursor = assert(tx:cursor_open(dh))
-  local retval = {}
-  local count = 0
-  for k in cursor_pairs(cursor) do
-    retval[k] = true
-    count = count + 1
-  end
-
-  cursor:close()
-  tx:commit()
-
-  return retval, count
+-- Compact records have only scalar fields. Distinguish float input from
+-- integral storage even when Lua would compare the two as equal.
+local function equal(c,a,b)
+    if not c.flat then return codec.encode(a)==codec.encode(b) end
+    if getmetatable(b) then return false end
+    for k,v in pairs(b) do
+        if v~=a[k] or (type(v)=="number" and math.type(v)~="integer") then return false end
+    end
+    for k in pairs(a) do if b[k]==nil then return false end end
+    return true
 end
 
---- Returns the lmdb environment statistics as a table
-env.stats = function(self)
-  return self.lmdb_env:stat()
+-- Stage changes directly in the provider transaction for read-your-writes.
+-- Keep the first before-image for rollback-free change coalescing.
+local function stage(self,id,data,mode,expected,scratch,patch)
+    local db=self.db
+    assert(not db.reading,"PERSIST.READ_ONLY")
+    if not db.writer then
+        assert(not db.dispatching,"PERSIST.READ_ONLY")
+        return db:transaction(function() return self:_stage(id,data,mode,expected,nil,patch) end)
+    end
+    assert(not db.activeRule or db.activeRule.writes[self.name],"PERSIST.WRITE_SCOPE")
+    if db.rowPolicy then
+        db.policy.mutation(self,id,mode,data,nil,"intent")
+        db.policy.check(self,"before",nil,nil,nil,nil,nil,id,mode)
+    elseif db.policy then
+        db.policy.check(self,"write")
+        db.policy.indexes(self,"writeIndex",data or {})
+    end
+    local t=db.writer
+    local k=key(self,id)
+    local raw=t:get(k)
+    local old=raw and self.decode(raw,id)
+    if expected then assert(old and old.rev==expected,"PERSIST.CONFLICT") end
+    if mode=="insert" then assert(not old,"PERSIST.DUPLICATE")
+    else assert(old,"PERSIST.MISSING") end
+    if patch then
+        local merged={}
+        for k,v in pairs(old.data) do merged[k]=v end
+        for k,v in pairs(data) do merged[k]=v end
+        data=merged
+    end
+    if db.rowPolicy then
+        db.policy.mutation(self,id,mode,data,old and old.data,"actual")
+        db.policy.indexes(self,"writeIndex",data or {},id,mode)
+    end
+    if data then
+        assert(data.id==id,"PERSIST.IMMUTABLE_ID")
+        if old and equal(self,old.data,data) then return old.rev end
+    end
+    if self.counts then require("persist.counts").stage(self,old and old.data,data) end
+    local pending=db.pending[k]
+    if not pending then
+        assert(db.pendingCount<db.maxChanges,"PERSIST.CHANGE_LIMIT")
+        db.pendingCount=db.pendingCount+1
+        pending={name=self.name,id=id,before=old}
+        db.pending[k]=pending
+    end
+    local before=pending.before
+    local same=before and before~=old and data and equal(self,before.data,data)
+    local rev=same and before.rev or db.revision+1
+    local nextRow=data and (scratch and scratch.row or {data=data,rev=rev})
+    if scratch then nextRow.data,nextRow.rev=data,rev end
+    -- A new integer row with at most one integer index needs no temporary
+    -- Lua payload or secondary key. Preserve the normal path on reversion.
+    if mode=="insert" and not before and self.direct and t.stage and math.type(id)=="integer" then
+        local field=self.directField
+        if not field or math.type(data[field])=="integer" then
+            if not db.bound then db.bound={} end
+            if not db.bound[self] then
+                if not t:get("s"..self.tag) then
+                    t:put("s"..self.tag,self.schema)
+                    t:put("n"..self.tag,self.name)
+                    t:put("N"..self.name,self.tag)
+                end
+                db.bound[self]=true
+            end
+            t:stage(self.encode,nextRow,k,self.indexTags[field],data[field])
+            pending.after=true
+            return nextRow.rev
+        end
+    end
+    local encoded=nextRow and self.encode(nextRow)
+    if db.capture then db.capture.phase="index" end
+    local indexes=data and (not scratch or self.compounds) and indexKeys(self,data)
+    if old then
+        for i,ik in ipairs(indexKeys(self,old.data)) do
+            if indexes and ik==indexes[i] then
+                local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+                if not cover or not cover.changed(old.data,data) then
+                    indexes[i]=false
+                end
+            else t:del(ik) end
+        end
+    end
+    if data then
+        if not old and not (scratch and scratch.bound) and not t:get("s"..self.tag) then
+            t:put("s"..self.tag,self.schema)
+            t:put("n"..self.tag,self.name)
+            if self.binary then t:put("N"..self.name,self.tag) end
+        end
+        t:put(k,encoded)
+        if scratch and not self.compounds then
+            scratch.bound=true
+            local ref=self.binary and k:sub(4) or k
+            for field in pairs(self.indexes) do
+                local tag=self.indexTags and self.indexTags[field] or codec.key(field)
+                local ik=self.indexPrefix..tag..self.key(data[field])..(self.binary and ref or self.key(id))
+                local cover=self.cover and self.cover[field]
+                t:put(ik,cover and cover.value(data,ref) or ref)
+            end
+        else
+            for _,ik in ipairs(indexes) do
+                if ik then
+                    local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+                    local ref=self.binary and k:sub(4) or k
+                    if ik:byte()==122 and type(id)=="number" then ref="" end
+                    t:put(ik,cover and cover.value(data,ref) or ref)
+                end
+            end
+        end
+    else t:del(k) end
+    if db.capture then db.capture.phase="mutation" end
+    -- Notification planning only needs the final presence bit. The provider
+    -- has already copied the value. Never hold an application-owned table.
+    pending.after=nextRow~=nil
+    if same or (not data and not before) then db.pending[k]=nil db.pendingCount=db.pendingCount-1 end
+    return nextRow and nextRow.rev or true
+end
+-- A caught write failure must not let a partially staged transaction commit.
+function C:_stage(...)
+    local ok,r=pcall(stage,self,...)
+    if not ok then
+        if self.db.writer then self.db.failed=true end
+        error(r,0)
+    end
+    return r
+end
+function C:insert(data) return self:_stage(data.id,data,"insert") end
+
+-- Borrow a cleared row for one callback at a time. The storage provider
+-- copies each value before the next iteration. The whole batch is atomic.
+local function bulk(c,n,fill)
+    local db=c.db
+    assert(math.type(n)=="integer" and n>=0 and n<=db.maxChanges,"PERSIST.CHANGE_LIMIT")
+    assert(type(fill)=="function","PERSIST.FILL")
+    local row,scratch={},{row={}}
+    for i=1,n do
+        for k in pairs(row) do row[k]=nil end
+        fill(i,row)
+        assert(not getmetatable(row),"PERSIST.TREE")
+        stage(c,row.id,row,"insert",nil,scratch)
+    end
+    return n
+end
+function C:insertMany(n,fill)
+    local db=self.db
+    if not db.writer then return db:transaction(function() return bulk(self,n,fill) end) end
+    local ok,result=pcall(bulk,self,n,fill)
+    if not ok then db.failed=true error(result,0) end
+    return result
+end
+function C:update(id,patch)
+    if self.db.rowPolicy then return self:_stage(id,patch,"update",nil,nil,true) end
+    local row=assert(self:get(id),"PERSIST.MISSING")
+    for k,v in pairs(patch) do row[k]=v end
+    return self:_stage(id,row,"update")
+end
+function C:delete(id) return self:_stage(id,nil,"delete") end
+function C:_save(data,rev)
+    assert(not self.db.writer,"PERSIST.EDIT_SCOPE")
+    return self:_stage(data.id,data,"update",rev)
 end
 
---- Closes the environment/files
-env.close = function(self)
-  self.lmdb_env:close()
+function DB:_write(fn,job)
+    assert(not self.legacySource,"PERSIST.DENIED")
+    assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+    assert(not self.dispatching or job,"PERSIST.READ_ONLY")
+    assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+    assert(self.revision<2147483647,"PERSIST.REVISION_LIMIT")
+    local capture=self.capture
+    if capture then
+        assert(capture.certainty=="none","PERSIST.BUSY")
+        capture.phase="begin"
+    end
+    local t=self.env:begin(true)
+    if capture then capture.phase,capture.certainty="mutation","aborted" end
+    self.pendingCount=0
+    self.writer,self.pending,self.activeRule=t,{},job and job.rule
+    local ok,result,batch=pcall(function()
+        local scope=setmetatable({},{__index=function(_,name)
+            assert(self.writer==t,"PERSIST.EXPIRED")
+            return assert(self.collections[name],"PERSIST.COLLECTION")
+        end})
+        local value=atomic(fn,scope)
+        if self.env.checkKey then self.env:checkKey() end
+        assert(not self.failed,"PERSIST.ABORTED")
+        if not next(self.pending) and not (job and self.journal) then t:abort() return value end
+        if capture then capture.phase="prepare" end
+        local events=self:_reserve(self.pending,job)
+        if self.tallies then require("persist.counts").flush(self) end
+        self:_journalBatch(t,events,job)
+        if self.revision==0 then t:put("format",self.format) end
+        t:put("revision",tostring(self.revision+1))
+        if self.policy then self.policy.live(self,"commit") end
+        if self.env.checkKey then self.env:checkKey() end
+        if capture then capture.phase,capture.certainty="commit","unknown" end
+        t:commit()
+        if capture then capture.phase,capture.certainty="publish","committed" end
+        return value,events
+    end)
+    self.bound,self.tallies=nil,nil
+    self.writer,self.pending,self.activeRule,self.failed=nil,nil,nil,nil
+    if not ok then
+        if capture and capture.certainty=="unknown" then
+            self.blocked=true
+            if self.env.lastCause then capture.cause=self.env:lastCause() end
+        end
+        t:abort()
+        error(result,0)
+    end
+    if batch then
+        self.revision=self.revision+1
+        if capture then
+            local published,err=pcall(self._publish,self,batch)
+            if not published then self.blocked=true error(err,0) end
+        else self:_publish(batch) end
+    end
+    if self.binding then
+        self.capture.phase="delivery"
+        self.policy.live(self,"delivery")
+    end
+    return result
 end
-
-local open_env = function(datadir, opts, mapsize, maxdbs)
-  local ok, err, errno
-  assert(datadir, errors.NO_BLANK_OR_NIL.err)
-  local cd = lfs.currentdir()
-  assert(lfs.chdir(datadir), errors.DIR_DOES_NOT_EXIST.err)
-  lfs.chdir(cd)
-  
-  local lmdbenv = lightningmdb.env_create()
-  lmdbenv:set_maxdbs(maxdbs or conf.MAX_DBS)
-  ok, err = lmdbenv:set_mapsize((mapsize or conf.NUM_PAGES * PAGE_SIZE))
-  assert(ok, err)
-  ok, err, errno = lmdbenv:open(datadir, (opts or lightningmdb.MDB_WRITEMAP), OPEN_ENV)
-  if not ok then 
-	return ok, err, errno
-  else
-    return lmdbenv
-  end
+function DB:transaction(fn) return self:_write(fn) end
+-- Called by the owner's idle scheduler. True means this pass is complete.
+function DB:compactStep(budget)
+    assert(not self.closed and not self.writer and not self.reading and not self.dispatching,"PERSIST.BUSY")
+    assert(self.env.compactStep,"PERSIST.SPACE_PROVIDER")
+    assert(budget==nil or (math.type(budget)=="integer" and budget>=1 and budget<=32),"PERSIST.COMPACT_BUDGET")
+    return self.env:compactStep(budget)
 end
-
---- Open an existing database. Asserts if the data directory does not exist
--- @param datadir Base directory that contains the database files
-persist.open = function(datadir)
-  local mt = {__index = env }
-  local new_env = {}
-  setmetatable(new_env,mt)
-
-  new_env.datadir = datadir
-  new_env.lmdb_env = open_env(new_env.datadir)
-  
-  new_env.index = new_env:open_or_new_db("__ptables")
-  return new_env
+function DB:cacheLimit(pages,purge)
+    assert(not self.closed and not self.writer and not self.reading and not self.dispatching,"PERSIST.BUSY")
+    assert(self.env.cacheLimit,"PERSIST.CACHE_PROVIDER")
+    checkCache(pages)
+    assert(purge==nil or type(purge)=="boolean","PERSIST.CACHE_PURGE")
+    self.env:cacheLimit(pages,purge)
 end
-
---- Returns a new lmdb environment. Throws an error if datadir directory
---  already exists.
--- @param datadir A base directory to find the lmdb files.
-persist.new = function(datadir)
-  local cd = lfs.currentdir()
-  local exists = lfs.chdir(datadir)
-  lfs.chdir(cd)
-
-  if exists then
-   --should we be using error() here? I say yes because
-   --this needs to be catistrophic, not catchable (except through pcall)
-    error("Directory:" .. datadir .. "\n" .. errors.DIR_ALREADY_EXISTS.err)
-  end
-  if not exists then
-    assert(lfs.mkdir(datadir))
-  end
-
+function DB:cacheStats()
+    assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+    assert(self.env.cacheLimit,"PERSIST.CACHE_PROVIDER")
+    return self.env:metrics()
 end
-
-
---- Opens a database or creates a new one if it does not exist
--- NOTES: need to create the __ptables and __indexes tables
--- __database = {key="", value={duplicates="", indexes={}, relationships={}}}
--- __indexes = {key="",value={__func="function(k,v,...) return v end", dirty=false,  }}
--- __relationships = {}
---]]
-
-persist.open_or_new = function(datadir)
-  local cd = lfs.currentdir()
-  local exists = lfs.chdir(datadir)
-  lfs.chdir(cd)
---Found existing. 
-  if exists then return persist.open(datadir) end
--- Create a new database and open it.
-  persist.new(datadir)
-  -- Insert a new __ptables kvs into the new environment. We can't use the persist API because it requires access
-  -- to the __ptables kvs so we use the base lightningmdb API.
-  --TODO: Need to change this to allow overriding of the default settings
-  local lmdbenv = open_env(datadir)
-  local tx = lmdbenv:txn_begin(nil, 0)
-  local opts = MDB.CREATE
-
---change __ptables to __dtables
-  local dh = assert(tx:dbi_open("__ptables", opts))
-  local ok, err, errno = tx:put(dh, "_", serpent.block({duplicates=false, indexes={}, relationships={}}),  MDB.NOOVERWRITE)
-  if not ok then
-    tx:abort()
-    lmdbenv:close()
-    error(err, errno)
-  end
-  tx:commit()
-  lmdbenv:close()
-  return persist.open(datadir)
+function DB:space()
+    assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
+    assert(self.env.space,"PERSIST.SPACE_PROVIDER")
+    return self.env:space()
 end
-
-persist.delete = function(datadir)
-  return nil, errors.NOT_IMPLEMENTED.err, errors.NOT_IMPLEMENETED.errno
+-- Rejections leave ownership intact. A returned result always consumes it.
+function DB:syncAndClose()
+    assert(not self.closed and not self.writer and not self.dispatching and not self.reading
+        and not self.binding and not self.capture,"PERSIST.BUSY")
+    assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
+    assert(self.journal or #self.queue==0,"PERSIST.PENDING")
+    assert((self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose,"PERSIST.CLOSE_PROVIDER")
+    local ok,failures=self.env:syncAndClose()
+    self.closed=true
+    self:_shutdown()
+    return ok,failures
 end
-
-return persist
+function DB:close()
+    assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
+    assert(self.journal or #self.queue==0,"PERSIST.PENDING")
+    self:_shutdown()
+    self.env:close()
+    self.closed=true
+end
+P.open_or_new=P.open
+local function bridge(self,...)
+    require("persist.compat")(P,DB)
+    return DB.open_or_new_db(self,...)
+end
+DB.open_or_new_db,DB.open_database=bridge,bridge
+function DB:list_dbs()
+    require("persist.compat")(P,DB)
+    return DB.list_dbs(self)
+end
+return P

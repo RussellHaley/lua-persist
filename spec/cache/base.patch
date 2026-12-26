@@ -1,0 +1,586 @@
+--- tree.c
++++ tree.c
+@@ -31,15 +31,7 @@
+ typedef struct { unsigned char b[PS]; unsigned char nonce[12],units; } Page;
+ typedef struct { unsigned id,old; Page p; } Dirty;
+ #include "storage.inc"
+-enum { GROUP=16, MAX_CACHE=2048, BUCKETS=256 };
+-typedef struct {
+-    Page page;
+-    uint16_t offsets[64],tag,next;
+-    unsigned char steps,recent;
+-} Slot;
+-typedef struct { Slot slots[GROUP]; } Block;
+ struct Tree {
+-    LPAllocator allocator;
+     Storage io;
+     int dead;
+     struct Frames *frames;
+@@ -50,42 +42,15 @@
+     uint16_t retired[MAXDIRTY];
+     unsigned char state[MAXP]; /* free, live, previous, staging */
+     Dirty *dirty[MAXDIRTY];
+-    Block base,*blocks[MAX_CACHE/GROUP];
+-    uint16_t buckets[BUCKETS]; /* links use slot + 1 */
+-    unsigned hand,pages,ceiling,requests,misses,quiet;
++    Page cache[16];
++    unsigned tags[16], hand;
+     Metrics stats;
++    uint16_t offsets[16][64];
++    unsigned char steps[16];
+ #ifndef LP_ARM_CRC
+     uint32_t crc[4][256];
+ #endif
+ };
+-static void *reserve(const LPAllocator *a,LPRegion region,size_t bytes) {
+-    if (!a || !a->allocate) return calloc(1,bytes);
+-    void *p=a->allocate(a->context,region,bytes);
+-    if (p) memset(p,0,bytes);
+-    return p;
+-}
+-static void release(const LPAllocator *a,LPRegion region,void *p,size_t bytes) {
+-    if (a->release) a->release(a->context,region,p,bytes);
+-    else free(p);
+-}
+-static void *tree_alloc(Tree *t,LPRegion region,size_t bytes) {
+-    void *p=reserve(&t->allocator,region,bytes);
+-    if (p) {
+-        t->stats.nativeBytes+=bytes;
+-        if (t->stats.nativeBytes>t->stats.nativePeak) t->stats.nativePeak=t->stats.nativeBytes;
+-    }
+-    return p;
+-}
+-static void tree_free(Tree *t,LPRegion region,void *p,size_t bytes) {
+-#ifdef LP_FRAMES
+-    if (region==LP_DIRTY && t->sealed) {
+-        volatile unsigned char *data=p;
+-        for (size_t i=0;i<bytes;i++) data[i]=0;
+-    }
+-#endif
+-    t->stats.nativeBytes-=bytes;
+-    release(&t->allocator,region,p,bytes);
+-}
+ static unsigned get16(const unsigned char *p) { return p[0]+256u*p[1]; }
+ static void put16(unsigned char *p,unsigned n) { p[0]=n; p[1]=n>>8; }
+ static unsigned get32(const unsigned char *p) { return get16(p)|(get16(p+2)<<16); }
+@@ -115,120 +80,9 @@
+ static int size(const unsigned char *p) { return 4+get16(p)+get16(p+2); }
+ static int end(const Page *p) { return get16(p->b+4); }
+ static int branch(const Page *p) { return p->b[6]; }
+-static Slot *entry(Tree *t,unsigned i) {
+-    return &t->blocks[i/GROUP]->slots[i%GROUP];
+-}
+-static void invalidate(Tree *t,unsigned id) {
+-    uint16_t *link=&t->buckets[id%BUCKETS];
+-    while (*link) {
+-        Slot *s=entry(t,*link-1);
+-        if (s->tag==id+1) {
+-            *link=s->next;
+-            s->tag=s->recent=0;
+-            return;
+-        }
+-        link=&s->next;
+-    }
+-}
+-static void clear_block(Block *b) {
+-    volatile unsigned char *p=(volatile unsigned char *)b;
+-    for (size_t i=0;i<sizeof *b;i++) p[i]=0;
+-}
+-static void drop_block(Tree *t) {
+-    unsigned first=t->pages-GROUP;
+-    Block *b=t->blocks[first/GROUP];
+-    for (unsigned i=0;i<GROUP;i++)
+-        if (b->slots[i].tag) invalidate(t,b->slots[i].tag-1);
+-    clear_block(b);
+-    tree_free(t,LP_CACHE,b,sizeof *b);
+-    t->blocks[first/GROUP]=NULL;
+-    t->pages=first;
+-    if (t->hand>=first) t->hand=0;
+-}
+-int tree_cache_limit(Tree *t,unsigned pages) {
+-    if (!t || pages<GROUP || pages>MAX_CACHE || pages%GROUP) return -1;
+-    while (t->pages>pages) drop_block(t);
+-    t->ceiling=pages;
+-    t->requests=t->misses=t->quiet=0;
+-    return 0;
+-}
+-void tree_cache_purge(Tree *t) {
+-    while (t->pages>GROUP) drop_block(t);
+-    clear_block(&t->base);
+-    memset(t->buckets,0,sizeof t->buckets);
+-    t->hand=t->requests=t->misses=t->quiet=0;
+-}
+-/* Only at a new lookup, after any borrowed page has expired. Sustained
+- * misses grow one block per window. A quiet workload gives blocks back. */
+-static void adapt(Tree *t) {
+-    if (t->ceiling==GROUP || ++t->requests<=256) return;
+-    if (t->misses>=16 && t->pages<t->ceiling) {
+-        Block *b=tree_alloc(t,LP_CACHE,sizeof *b);
+-        if (b) {
+-            t->blocks[t->pages/GROUP]=b;
+-            t->hand=t->pages;
+-            t->pages+=GROUP;
+-        } else t->stats.growthFailures++;
+-    }
+-    t->quiet=t->misses==0?t->quiet+1:0;
+-    if (t->quiet>=32 && t->pages>GROUP) {
+-        drop_block(t);
+-        t->quiet=0;
+-    }
+-    t->requests=1;
+-    t->misses=0;
+-}
+-static int cached(Tree *t,unsigned id) {
+-    adapt(t);
+-    for (unsigned link=t->buckets[id%BUCKETS];link;) {
+-        Slot *s=entry(t,link-1);
+-        if (s->tag==id+1) {
+-            s->recent=1;
+-            t->stats.hits++;
+-            return (int)link-1;
+-        }
+-        link=s->next;
+-    }
+-    if (t->ceiling>GROUP) t->misses++;
+-    return -1;
+-}
+-static int remember(Tree *t,unsigned id,const Page *p) {
+-    Slot *s;
+-    unsigned last;
+-    do {
+-        last=t->hand;
+-        if (++t->hand==t->pages) t->hand=0;
+-        s=entry(t,last);
+-        if (!s->recent) break;
+-        s->recent=0;
+-    } while (1);
+-    if (s->tag) {
+-        invalidate(t,s->tag-1);
+-        t->stats.evictions++;
+-    }
+-    s->tag=id+1;
+-    s->steps=0;
+-    s->page=*p;
+-    s->next=t->buckets[id%BUCKETS];
+-    t->buckets[id%BUCKETS]=last+1;
+-    return (int)last;
+-}
+ #ifdef LP_FRAMES
+ #include "frames.inc"
+ #endif
+-static int load_slot(Tree *t,unsigned id,Page *p) {
+-    t->stats.reads++;
+-    size_t off=(size_t)id*PS;
+-#ifdef LP_FRAMES
+-    if (t->frames) {
+-        if (frame_read(t,id,p)) return -1;
+-    } else
+-#endif
+-    if (storage_read(&t->io,p,PS,off)) return -1;
+-    if (!t->frames) { p->units=1; memset(p->nonce,0,12); }
+-    if (get32(p->b)!=sum(t,p->b)) return -1;
+-    return remember(t,id,p);
+-}
+ static int read_page(Tree *t,unsigned id,Page *p) {
+     if (id>=MAXP) {
+         if (!t->frames || id-MAXP>=t->nd) return -1;
+@@ -242,13 +96,28 @@
+         }
+         return -1;
+     }
+-    int slot=cached(t,id);
+-    if (slot<0) return load_slot(t,id,p)<0?-1:0;
+-    *p=entry(t,slot)->page;
++    for (unsigned i=0;i<16;i++) if (t->tags[i]==id+1) {
++        *p=t->cache[i];
++        return 0;
++    }
++    t->stats.reads++;
++    size_t off=(size_t)id*PS;
++#ifdef LP_FRAMES
++    if (t->frames) {
++        if (frame_read(t,id,p)) return -1;
++    } else
++#endif
++    if (storage_read(&t->io,p,PS,off)) return -1;
++    if (!t->frames) { p->units=1; memset(p->nonce,0,12); }
++    if (get32(p->b)!=sum(t,p->b)) return -1;
++    unsigned slot=t->hand++%16;
++    t->steps[slot]=0;
++    t->tags[slot]=id+1;
++    t->cache[slot]=*p;
+     return 0;
+ }
+ static int write_page(Tree *t,unsigned id,Page *p) {
+-    invalidate(t,id);
++    for (unsigned i=0;i<16;i++) if (t->tags[i]==id+1) t->tags[i]=0;
+     put32(p->b,sum(t,p->b));
+     t->stats.written+=PS;
+     return storage_write(&t->io,p,PS,(size_t)id*PS);
+@@ -285,19 +154,12 @@
+         if (mark(t,child(p.b+i),role,depth+1,p.b+i+size(p.b+i)-(t->sealed?12:0))) return -1;
+     return 0;
+ }
+-Tree *tree_open_alloc(const char *path,int mapped,const char *method,const char *keyfile,const LPDevice *device,int create,const LPAllocator *a) {
++static Tree *open_tree(const char *path,int mapped,const char *method,const char *keyfile,const LPDevice *device,int create) {
+ #ifdef __NuttX__
+     if (mapped) return NULL;
+ #endif
+-    if ((!path)==(!device) || (mapped && (device || method || keyfile)) || (create && !device)) return NULL;
+-    if (a && (!a->allocate || !a->release)) return NULL;
+-    Tree *t=reserve(a,LP_OWNER,sizeof *t);
++    Tree *t=calloc(1,sizeof *t);
+     if (!t) return NULL;
+-    if (a) t->allocator=*a;
+-    t->blocks[0]=&t->base;
+-    t->pages=t->ceiling=GROUP;
+-    t->stats.nativeBytes=t->stats.nativePeak=sizeof *t;
+-    t->io.fd=-1;
+ #ifndef LP_ARM_CRC
+     for (unsigned i=0;i<256;i++) {
+         uint32_t c=i;
+@@ -311,13 +173,14 @@
+ #endif
+     if (method || keyfile) {
+ #ifdef LP_FRAMES
+-        t->frames=frames_open(t,method,keyfile);
+-        if (!t->frames) goto fail;
++        t->frames=frames_open(method,keyfile);
++        if (!t->frames) { free(t); return NULL; }
+         t->sealed=t->frames->sealed;
+ #else
+-        goto fail;
+-#endif
+-    }
++        free(t); return NULL;
++#endif
++    }
++    t->io.fd=-1;
+     size_t bytes;
+     if (storage_open(&t->io,path,mapped,device,t->frames!=NULL) || storage_size(&t->io,&bytes)) goto fail;
+     t->limit=device?(unsigned)(bytes/(t->frames?512:PS)):MAXP;
+@@ -366,14 +229,6 @@
+     tree_close(t);
+     return NULL;
+ }
+-static Tree *open_tree(const char *path,int mapped,const char *method,const char *keyfile,
+-                       const LPDevice *device,int create) {
+-    const LPAllocator *a=NULL;
+-#ifdef LP_PLATFORM_ALLOCATOR
+-    a=lp_platform_allocator();
+-#endif
+-    return tree_open_alloc(path,mapped,method,keyfile,device,create,a);
+-}
+ Tree *tree_open(const char *path,int mapped) { return open_tree(path,mapped,NULL,NULL,NULL,0); }
+ Tree *tree_open_frames(const char *path,const char *method,const char *keyfile) {
+     return open_tree(path,0,method,keyfile,NULL,0);
+@@ -388,7 +243,10 @@
+     while (t->nd) {
+         Dirty *d=t->dirty[--t->nd];
+         if (!t->frames) t->state[d->id]=0;
+-        tree_free(t,LP_DIRTY,d,sizeof *d);
++#ifdef LP_FRAMES
++        if (t->sealed) wipe(d,sizeof *d);
++#endif
++        free(d);
+     }
+     if (t->frames && !t->dead && had_dirty) {
+         for (unsigned i=2;i<MAXP;i++) if ((t->state[i]&3)==3) t->state[i]=0;
+@@ -399,21 +257,19 @@
+     if (!t) return;
+     tree_abort(t);
+     storage_close(&t->io);
+-    tree_cache_purge(t);
+-    LPAllocator a=t->allocator;
+-#ifdef LP_FRAMES
+-    frames_free(t,t->frames);
++#ifdef LP_FRAMES
++    frames_free(t->frames);
+     if (t->sealed) wipe(t,sizeof *t);
+ #endif
+-    release(&a,LP_OWNER,t,sizeof *t);
++    free(t);
+ }
+ static Dirty *copy_page(Tree *t,unsigned old) {
+     if (t->frames) {
+         if (old>=MAXP) return old-MAXP<t->nd?t->dirty[old-MAXP]:NULL;
+         if (t->nd>=MAXDIRTY) return NULL;
+-        Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
++        Dirty *d=calloc(1,sizeof *d);
+         if (!d) return NULL;
+-        if (old && read_page(t,old,&d->p)) { tree_free(t,LP_DIRTY,d,sizeof *d); return NULL; }
++        if (old && read_page(t,old,&d->p)) { free(d); return NULL; }
+         if (!old) put16(d->p.b+4,HEAD);
+         d->id=MAXP+t->nd; d->old=old;
+         t->dirty[t->nd++]=d;
+@@ -429,9 +285,9 @@
+         unsigned id=t->hint++;
+         if (t->hint>=t->limit) t->hint=2;
+         if (t->state[id]) continue;
+-        Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
++        Dirty *d=calloc(1,sizeof *d);
+         if (!d) return NULL;
+-        if (old && read_page(t,old,&d->p)) { tree_free(t,LP_DIRTY,d,sizeof *d); return NULL; }
++        if (old && read_page(t,old,&d->p)) { free(d); return NULL; }
+         if (!old) put16(d->p.b+4,HEAD);
+         d->id=id; d->old=old;
+         t->state[id]=3;
+@@ -699,7 +555,8 @@
+             unsigned len=t->state[d->old]>>2;
+             for (unsigned i=d->old;i<d->old+len;i++) t->state[i]++;
+         }
+-        tree_free(t,LP_DIRTY,d,sizeof *d);
++        if (t->sealed) wipe(d,sizeof *d);
++        free(d);
+     }
+     return 0;
+ }
+@@ -804,7 +661,7 @@
+         Dirty *d=t->dirty[--t->nd];
+         if (d->id) t->state[d->id]=1;
+         if (d->old) t->state[d->old]=2;
+-        tree_free(t,LP_DIRTY,d,sizeof *d);
++        free(d);
+     }
+     rotate_retired(t);
+     t->hint=2;
+@@ -816,9 +673,6 @@
+ #ifdef LP_FRAMES
+     if (t->frames) t->stats.workspace=workspace(t->frames);
+ #endif
+-    t->stats.cachePages=t->pages;
+-    t->stats.cacheLimit=t->ceiling;
+-    t->stats.cacheBytes=t->pages*sizeof(Slot);
+     return t->stats;
+ }
+ 
+--- tree.h
++++ tree.h
+@@ -4,25 +4,11 @@
+ #include <stddef.h>
+ #include "storage.h"
+ typedef struct Tree Tree;
+-/* Callbacks are per owner. Return suitably aligned memory or NULL.
+- * Context remains valid through close. No reentry from either callback. */
+-typedef enum { LP_OWNER, LP_DIRTY, LP_TRANSFORM, LP_CACHE } LPRegion;
+-typedef struct {
+-    void *context;
+-    void *(*allocate)(void *,LPRegion,size_t);
+-    void (*release)(void *,LPRegion,void *,size_t);
+-} LPAllocator;
+-/* Define LP_PLATFORM_ALLOCATOR to install board policy for ordinary opens. */
+-#ifdef LP_PLATFORM_ALLOCATOR
+-const LPAllocator *lp_platform_allocator(void);
+-#endif
+-Tree *tree_open_alloc(const char *path,int mapped,const char *method,const char *keyfile,
+-                      const LPDevice *device,int create,const LPAllocator *allocator);
+ typedef struct {
+     unsigned char key[256], value[1728];
+     int n, m;
+ } Item;
+-typedef struct { unsigned long reads,written,syncs,peak,workspace,nativeBytes,nativePeak,cachePages,cacheBytes,cacheLimit,hits,evictions,growthFailures; } Metrics;
++typedef struct { unsigned long reads,written,syncs,peak,workspace; } Metrics;
+ /* create!=0 requires a blank fixed range. Existing media must open with zero. */
+ Tree *tree_open_device(const LPDevice *,int create,const char *method,const char *keyfile);
+ Tree *tree_open(const char *path,int mapped);
+@@ -44,7 +30,4 @@
+ int tree_limit(Tree *,unsigned,unsigned);
+ int tree_space(Tree *,Space *);
+ Metrics tree_metrics(Tree *);
+-/* Single owner, between transactions. 16..2048 pages in steps of 16. */
+-int tree_cache_limit(Tree *,unsigned pages);
+-void tree_cache_purge(Tree *);
+ #endif
+--- lp_native.c
++++ lp_native.c
+@@ -267,29 +267,12 @@
+ #undef FIELD
+     return 1;
+ }
+-static int cache_limit(lua_State *L) {
+-    Store *s=handle(L);
+-    if (!s->tree || s->active) return luaL_error(L,"PERSIST.BUSY");
+-    lua_Integer pages=luaL_checkinteger(L,2);
+-    if (pages<16 || pages>2048 || tree_cache_limit(s->tree,(unsigned)pages))
+-        return luaL_error(L,"PERSIST.CACHE_LIMIT");
+-    if (lua_toboolean(L,3)) tree_cache_purge(s->tree);
+-    return 0;
+-}
+ static int metrics(lua_State *L) {
+     Store *s=handle(L);
+     lua_newtable(L);
+     if (s->tree) {
+         Metrics m=tree_metrics(s->tree);
+         lua_pushinteger(L,m.reads); lua_setfield(L,-2,"reads");
+-        lua_pushinteger(L,m.cachePages); lua_setfield(L,-2,"cachePages");
+-        lua_pushinteger(L,m.cacheBytes); lua_setfield(L,-2,"cacheBytes");
+-        lua_pushinteger(L,m.cacheLimit); lua_setfield(L,-2,"cacheLimit");
+-        lua_pushinteger(L,m.hits); lua_setfield(L,-2,"hits");
+-        lua_pushinteger(L,m.evictions); lua_setfield(L,-2,"evictions");
+-        lua_pushinteger(L,m.growthFailures); lua_setfield(L,-2,"growthFailures");
+-        lua_pushinteger(L,m.nativeBytes); lua_setfield(L,-2,"nativeBytes");
+-        lua_pushinteger(L,m.nativePeak); lua_setfield(L,-2,"nativePeak");
+         lua_pushinteger(L,m.workspace); lua_setfield(L,-2,"workspace");
+         lua_pushinteger(L,m.peak); lua_setfield(L,-2,"peakPages");
+         lua_pushinteger(L,m.written); lua_setfield(L,-2,"bytes");
+@@ -314,7 +297,7 @@
+ }
+ int luaopen_lp_native(lua_State *L) {
+     static const luaL_Reg methods[]={{"begin",begin},{"finish",finish},{"put",put},
+-        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
++        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"space",space},{"metrics",metrics},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+     luaL_newmetatable(L,HANDLE);
+     luaL_setfuncs(L,methods,0);
+     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
+--- frames.inc
++++ frames.inc
+@@ -29,19 +29,19 @@
+     volatile unsigned char *p=ptr;
+     while (n--) *p++=0;
+ }
+-static void frames_free(Tree *t,Frames *f) {
++static void frames_free(Frames *f) {
+     if (!f) return;
+-    if (f->lz) { wipe(f->lz,LZ4_sizeofState()); tree_free(t,LP_TRANSFORM,f->lz,LZ4_sizeofState()); }
++    if (f->lz) { wipe(f->lz,LZ4_sizeofState()); free(f->lz); }
+ #ifdef LP_HOST_TRANSFORMS
+     ZSTD_freeCCtx(f->zc); ZSTD_freeDCtx(f->zd);
+ #endif
+ #ifdef LP_MBED_SIM
+     mbedtls_gcm_free(&f->gcm);
+ #endif
+-    wipe(f,sizeof *f); tree_free(t,LP_TRANSFORM,f,sizeof *f);
+-}
+-static Frames *frames_open(Tree *t,const char *method,const char *keyfile) {
+-    Frames *f=tree_alloc(t,LP_TRANSFORM,sizeof *f);
++    wipe(f,sizeof *f); free(f);
++}
++static Frames *frames_open(const char *method,const char *keyfile) {
++    Frames *f=calloc(1,sizeof *f);
+     if (!f) return NULL;
+ #ifdef LP_MBED_SIM
+     mbedtls_gcm_init(&f->gcm);
+@@ -50,7 +50,7 @@
+     else if (!strcmp(method,"prefix")) f->method=PREFIX;
+     else if (!strcmp(method,"lz4")) {
+         f->method=LZ4_PAGE;
+-        f->lz=tree_alloc(t,LP_TRANSFORM,LZ4_sizeofState());
++        f->lz=malloc(LZ4_sizeofState());
+         if (!f->lz) goto fail;
+     }
+ #ifdef LP_HOST_TRANSFORMS
+@@ -91,7 +91,7 @@
+     }
+     return f;
+ fail:
+-    frames_free(t,f);
++    frames_free(f);
+     return NULL;
+ }
+ static unsigned workspace(Frames *f) {
+@@ -222,7 +222,7 @@
+         if (protect(f,1,len)) return -1;
+         if (nonce) memcpy(nonce,h+16,12);
+     } else memcpy(h+HDR,f->plain,len);
+-    invalidate(t,id);
++    for (unsigned i=0;i<16;i++) if (t->tags[i]==id+1) t->tags[i]=0;
+     size_t bytes=count*unit;
+     if (storage_write(&t->io,h,bytes,(size_t)id*unit)) return -1;
+ #ifdef LP_WRITE_TRACE
+--- cursor.inc
++++ cursor.inc
+@@ -1,19 +1,19 @@
+ /* Positions are valid only during a single read transaction. Store physical
+  * IDs and offsets, never pointers that outlive cache replacement. */
+ static int advance(Tree *t,int slot,int pos,int reverse) {
+-    const Page *p=&entry(t,slot)->page;
++    const Page *p=t->cache+slot;
+     if (!reverse) return pos+size(p->b+pos);
+     if (pos==HEAD) return 0;
+     int prev=HEAD;
+     /* A reverse walk used to rescan every preceding entry. Build the
+      * same sparse offsets as point reads, then back up at most 16 pairs. */
+-    if (entry(t,slot)->steps<=1) index_offsets(t,slot);
+-    int lo=0,hi=entry(t,slot)->steps-1;
++    if (t->steps[slot]<=1) index_offsets(t,slot);
++    int lo=0,hi=t->steps[slot]-1;
+     while (lo<hi) {
+         int mid=(lo+hi)/2;
+-        if (entry(t,slot)->offsets[mid]<pos) lo=mid+1; else hi=mid;
++        if (t->offsets[slot][mid]<pos) lo=mid+1; else hi=mid;
+     }
+-    if (lo) prev=entry(t,slot)->offsets[lo-1];
++    if (lo) prev=t->offsets[slot][lo-1];
+     while (prev+size(p->b+prev)<pos) prev+=size(p->b+prev);
+     return prev;
+ }
+@@ -27,7 +27,7 @@
+         if(d>HEIGHT) return -1;
+         int slot=borrow(t,c->page[d]);
+         if(slot<0) return -1;
+-        const Page *p=&entry(t,slot)->page;
++        const Page *p=t->cache+slot;
+         if (!descend) pos=advance(t,slot,c->offset[d],reverse);
+         else if (initial && branch(p)) pos=branch_pos(t,slot,r);
+         else {
+--- read.inc
++++ read.inc
+@@ -2,28 +2,28 @@
+  * page read. Sparse offsets are rebuilt lazily after slot replacement. */
+ static int borrow(Tree *t,unsigned id) {
+     if(id<2 || id>=MAXP) return -1;
+-    int slot=cached(t,id);
+-    if (slot>=0) return slot;
++    for(unsigned i=0;i<16;i++) if(t->tags[i]==id+1) return (int)i;
+     Page tmp;
+-    return load_slot(t,id,&tmp);
++    if(read_page(t,id,&tmp)) return -1;
++    return (t->hand-1)%16;
+ }
+ static void index_offsets(Tree *t,int slot) {
+-    const Page *p=&entry(t,slot)->page;
++    const Page *p=t->cache+slot;
+     unsigned n=0;
+-    entry(t,slot)->steps=1;
++    t->steps[slot]=1;
+     for(int i=HEAD;i<end(p);i+=size(p->b+i))
+-        if(n++%16==0) entry(t,slot)->offsets[entry(t,slot)->steps++-1]=i;
++        if(n++%16==0) t->offsets[slot][t->steps[slot]++-1]=i;
+ }
+ static int lower_start(Tree *t,int slot,const Item *r) {
+-    const Page *p=&entry(t,slot)->page;
+-    uint16_t *offset=entry(t,slot)->offsets;
++    const Page *p=t->cache+slot;
++    uint16_t *offset=t->offsets[slot];
+     /* First access to a leaf is generally a cold point lookup. */
+-    if(!entry(t,slot)->steps){
+-        entry(t,slot)->steps=1;
++    if(!t->steps[slot]){
++        t->steps[slot]=1;
+         return HEAD;
+     }
+-    if(entry(t,slot)->steps==1) index_offsets(t,slot);
+-    int a=0,b=entry(t,slot)->steps-1;
++    if(t->steps[slot]==1) index_offsets(t,slot);
++    int a=0,b=t->steps[slot]-1;
+     while(a<b){
+         int mid=(a+b)/2;
+         if(compare(p->b+offset[mid],r)<=0) a=mid+1;
+@@ -32,7 +32,7 @@
+     return a?offset[a-1]:HEAD;
+ }
+ static int branch_pos(Tree *t,int slot,const Item *r) {
+-    const Page *p=&entry(t,slot)->page;
++    const Page *p=t->cache+slot;
+     int pos=lower_start(t,slot,r);
+     for(int j=pos+size(p->b+pos);j<end(p);j+=size(p->b+j)){
+         if(compare(p->b+j,r)>0) break;
+@@ -45,7 +45,7 @@
+     for(int depth=0;depth<=HEIGHT;depth++){
+         int slot=borrow(t,id);
+         if(slot<0) return -1;
+-        const Page *p=&entry(t,slot)->page;
++        const Page *p=t->cache+slot;
+         if(branch(p)){
+             id=child(p->b+branch_pos(t,slot,r));
+             continue;
