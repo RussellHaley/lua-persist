@@ -701,3 +701,65 @@ The internal SRAM build now prefers retaining branch pages during scattered read
 A service request ending or returning `DENIED` does not establish that pages were erased. Block further delivery, clear views, invalidate authority and retire the owner on the serialized worker after work has quiesced. The policy owner can close directly. It does not expose `cacheLimit` outside a request. After key revocation, checked sync-and-close may reject before consuming the owner. Use ordinary close for cleanup if necessary, preserve any uncertain state and withhold publication. Never depend on an already revoked client grant to perform cleanup. A held result table remains accessible after this sequence.
 
 See `branch-cache.typ` for measured tradeoffs and the outstanding hardening review.
+
+#pagebreak()
+= Verified offline maintenance
+Use `persist.maintenance` for a frozen single-collection replacement. The existing
+`persist.rebuild` and `persist.generation` contracts remain available. The new
+API alternates handles, including on a single-owner RAM32 pool.
+
+Each factory returns a database, its declared collection and a stable nonsecret
+store identity. The host must establish distinct backing stores, exclusive
+ownership, a frozen source, current authorization and an immutable generation.
+Identity strings are host attestations. They cannot establish physical identity.
+Factories must close a handle if declaration fails. Use protected storage and
+keys for both stores and preserve the original throughout.
+
+```lua
+local m = require("persist.maintenance")
+local budget = {
+    rows = 20, visits = 100, bytes = 262144,
+    reserve = function(phase)
+        return hostReservationStillValid(phase)
+    end
+}
+local result = m.step(openFrozenSource, openCandidate,
+    sourceGeneration, budget, validateLinks)
+-- Schedule another step until result.verified is true.
+```
+
+Reserve space before starting for the source, candidate, provider overhead,
+checkpoints and any journal or backup. The trusted reservation callback must
+confirm that the reservation and enforced storage limit remain valid before
+each candidate commit. A false result stops the step. The SDK cannot reserve
+filesystem space or guarantee a hard disk quota itself. Reject journalled,
+custom, protected-policy and multi-collection stores in this release. Do not
+weaken protection to participate. Stock providers must support seek and
+reopening. Memory-only stores are rejected. File and SQLite providers may
+allocate more than the logical budget; use native RAM32 for its fixed pool.
+
+Rows and encoded key/value visits are bounded per step. A single row and all
+its index entries must fit the visit and byte limits or the step raises
+`PERSIST.OVERSIZED`. Schema, checkpoint and provider bookkeeping have additional
+overhead. The byte budget measures logical encoded data, including derived
+entries, and is not a Lua heap or physical I/O limit. Link validation must be a
+trusted bounded read-only function returning true. It receives the row, phase,
+candidate collection and remaining visit and byte budgets. Return true plus
+additional visits and bytes consumed when performing link reads. The validator
+must honor these limits before reading. It must verify the
+application's relevant links and tombstones or explicitly establish that none
+apply. This single-collection API cannot validate external stores atomically.
+
+Copy and checkpoint commit together. Audit checkpoints advance after read-only
+checks. Reopen on each step and repeat the audit before a verified outcome.
+If a commit acknowledgement is lost, reopen and use the durable marker.
+Stop on a close, authorization or verification failure. A changed revision,
+identity or declaration invalidates continuation. The source remains
+authoritative. The host may discard an isolated failed candidate after
+investigation. The host owns publication, durable pointer changes and retirement.
+
+For a read-only check, call `m.audit(source, target, generation, budget, links,
+checkpoint)` repeatedly. It returns completion and a caller-owned checkpoint.
+Keep the checkpoint trusted and bind it to the same frozen stores. This call
+never writes either store. Audit checkpoints contain keys and schema metadata
+and require the same protection as the stores.
