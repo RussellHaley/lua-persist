@@ -281,11 +281,18 @@ static int load_slot(Tree *t,unsigned id,Page *p) {
     size_t off=(size_t)id*PS;
 #ifdef LP_FRAMES
     if (t->frames) {
-        if (frame_read(t,id,p)) return -1;
-    } else
+        if (frame_read(t,id,p) || get32(p->b)!=sum(t,p->b) || (t->wide && valid(t,p))) {
+            if (t->sealed) {
+                wipe(p,sizeof *p);
+                clear_workspace(t);
+            }
+            return -1;
+        }
+        return remember(t,id,p);
+    }
 #endif
     if (storage_read(&t->io,p,PS,off)) { t->cause="PERSIST.IO"; return -1; }
-    if (!t->frames) { p->units=1; memset(p->nonce,0,12); }
+    p->units=1; memset(p->nonce,0,12);
     if (get32(p->b)!=sum(t,p->b) || (t->wide && valid(t,p))) return -1;
     return remember(t,id,p);
 }
