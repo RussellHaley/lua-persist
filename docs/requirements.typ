@@ -198,3 +198,7 @@ The trusted host must be able to fence new requests and retire a policy-owned en
 
 == Native residual data
 An encrypted frame write that leaves a cache slot vacant must clear the detached page. Eviction replaces a full page and block release clears the full block. A failed encrypted frame read must clear the output page and the engine's transform workspaces. A failed encrypted frame write must clear the transform workspaces. Preserve existing I/O and recovery behavior. Verify these paths on synthetic markers and test the encrypted database on reopen.
+
+
+== Private point-read admission
+Require an encrypted native LPS3 owner with an opaque provider key reference, a trusted live-grant guard, and a frozen owner-supplied collection schema and field allowlist. A granted request may resolve only declared collections and permitted point or batch reads through the restricted interface. Filter out undisclosed fields, reject structured selected fields, and forbid unrestricted catalog, query, mutation, subscription and maintenance access. Treat point IDs, found flags and requested revisions as part of the granted read contract. Deny access after retirement or authority loss.

@@ -19,7 +19,68 @@ local function cover(db)
         maintenance=cap.maintenance and "privileged" or false,cache=db.env.cacheLimit~=nil,
         nativeWindow=false,fusedFirst=false,directStage=false,countSlot=false,
         request=true,revalidation=db.guard.valid~=nil,retire=true}
+    if db.privateCollections then
+        cap.capacity,cap.statistics,cap.maintenance=false,false,false
+        cap.seek,cap.reverse,cap.compound=false,false,false
+        cap.pageProjection,cap.cursorProjection=false,false
+        cap.projection,cap.space="allowlisted",false
+        local policy=cap.policy
+        policy.mutation,policy.cursor,policy.seek=false,false,false
+        policy.covering,policy.subscription,policy.maintenance,policy.cache=false,false,false,false
+        policy.projection="allowlisted"
+    end
     return cap
+end
+local function project(row,fields)
+    if not row then return nil end
+    local visible={}
+    for _,name in ipairs(fields) do
+        local value=row[name]
+        local kind=type(value)
+        -- A selected field must not disclose a structured subtree.
+        assert(kind=="nil" or kind=="string" or kind=="number" or kind=="boolean","PERSIST.DENIED")
+        visible[name]=value
+    end
+    return visible
+end
+local function privateService(db,check)
+    return {collection=function(_,name,opts)
+        check()
+        assert(type(name)=="string" and opts==nil,"PERSIST.DENIED")
+        local config=assert(db.privateCollections[name],"PERSIST.DENIED")
+        local c=db:collection(name,config.schema)
+        db.policy.check(c,"collection")
+        local function authorizeProjection(id)
+            assert(type(id)=="string" or math.type(id)=="integer","PERSIST.DENIED")
+            db.policy.check(c,"project","id",{table.unpack(config.fields)},nil,nil,nil,id)
+        end
+        return {
+            get=function(_,id)
+                check()
+                authorizeProjection(id)
+                return project(c:get(id),config.fields)
+            end,
+            getWithRevision=function(_,id)
+                check()
+                authorizeProjection(id)
+                local row,revision=c:getWithRevision(id)
+                return project(row,config.fields),revision
+            end,
+            getMany=function(_,ids,opts)
+                check()
+                assert(opts==nil,"PERSIST.DENIED")
+                local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+                -- Do not reread the caller's array after invoking a guard.
+                local chosen={table.unpack(ids,1,n)}
+                for i=1,n do authorizeProjection(chosen[i]) end
+                local rows=c:getMany(chosen)
+                for _,row in ipairs(rows) do
+                    row.value=project(row.value,config.fields)
+                end
+                return rows
+            end,
+        }
+    end}
 end
 local function service(db,b)
     local policy=db.policy
@@ -27,6 +88,7 @@ local function service(db,b)
         assert(db.binding==b and not db.closed,"PERSIST.DENIED")
         policy.live(db,"operation")
     end
+    if db.privateCollections then return privateService(db,check) end
     local wrap
     local function invoke(obj,name,...)
         check()

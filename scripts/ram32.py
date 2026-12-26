@@ -44,7 +44,10 @@ def test(stage,tmp):
         assert code or 'PASS' in msg
         if msg: print(msg,flush=True)
     call(root/'check.lua','pool')
-    if stage=='probe':call(root/'lifetime.lua','lifetime')
+    if stage=='probe':
+        call(root/'lifetime.lua','lifetime')
+        call('spec/sdk/retire.lua','retirement','lab')
+        call('spec/sdk/security.lua','private','lab')
     call('spec/checked/close.lua','close')
     def check(phase,code=0):
         call('spec/scale/check.lua','cycle',phase,code=code)

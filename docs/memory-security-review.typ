@@ -1,7 +1,7 @@
 #import "style.typ": *
 #show: template.with("Memory security review", version:"LPS3 / RC3")
 = What the SDK protects today
-#note[*Decision proposed.* Keep native buffer clearing for every encrypted owner. Tie cleanup to loss of authority. Prototype a separate Lua state for sensitive work. Keep long-lived secrets behind provider operations. The first SDK increment admits Standard explicitly and rejects unavailable profiles before opening a store.]
+#note[*Decision proposed.* Keep native buffer clearing for every encrypted owner. Tie cleanup to loss of authority. Prototype a separate Lua state for sensitive work. Keep long-lived secrets behind provider operations. The SDK admits Standard explicitly and supports a restricted Private read interface. See `private-mode.typ` for the implemented profile and remaining host controls.]
 
 == Evidence from an encrypted owner
 A host test followed a synthetic 16-byte marker in one private 384 KiB pool. The Lua caller kept the first result throughout. The policy denied a later request before the provider could check the revoked key.
