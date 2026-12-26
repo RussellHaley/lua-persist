@@ -22,7 +22,9 @@ assert(messages:get(1)==nil)
 db:close()
 ```
 
-For installation from a local checkout use `luarocks make lua-persist-0.3.0rc4-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices.
+For installation from a local checkout use `luarocks make lua-persist-0.3.0rc4-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
+
+The development SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
 
 ## Verify and measure
 

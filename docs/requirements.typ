@@ -206,3 +206,9 @@ Require an encrypted native LPS3 owner with an opaque provider key reference, a 
 
 == Private ordered reads and writes
 Enable ordered reads only on projected fields with an explicit owner allowlist and index. Bound each read to 128 candidates in one snapshot. Require point and field authorization for every candidate before fetching its row. Fail the whole terminal on any denial. Opt in individually to insert, revision-checked update or revision-checked delete. Snapshot and validate allowed scalar inputs before invoking the policy guard. Preserve existing fields outside an update patch. Retain commit certainty and verify denial, stale revisions, bounds, index order and reopen.
+
+== Sensitive runtime
+Require an independent native-created Lua state using the bounded wiping allocator before admitting Sensitive. The host chooses incremental or generational collection and reports the effective mode. Require an encrypted native store, opaque key reference, trusted schema and grant validation. Admit only trusted program code. Bound request and result types, revalidate before delivery, and retire without requiring further client traffic. Verify erasure of the entire arena after state closure, including bootstrap failures and allocation exhaustion. Report storage and arena outcomes separately.
+
+== Secret operations
+Require an explicitly qualified trusted provider and a declared set of operations. Accept only provider-validated opaque handles with no raw secret input or generic data path. Enforce a boolean or declared fixed-width decimal result and reject invalid output. Fence results when authority changes and retire through the host while idle. Fail closed if cleanup fails and allow retirement retry without admitting requests. Qualify physical custody and platform isolation separately.

@@ -10,9 +10,13 @@ local function rejected(profile,code)
     assert(not ok and err.code==code and err.phase=="open")
     assert(opens==0)
 end
-for _,profile in ipairs({"private","sensitive","secret"}) do
+for _,profile in ipairs({"private","sensitive"}) do
     rejected(profile,"SECURITY_UNAVAILABLE")
 end
+rejected("secret","SECURITY_PROFILE")
+local supported,why=persist.tryOpen(nil,{security="secret"})
+assert(not supported and why.code=="SECURITY_UNAVAILABLE")
+assert(opens==0)
 for _,profile in ipairs({"unknown","",false,42,{}}) do
     rejected(profile,"SECURITY_PROFILE")
 end
@@ -68,6 +72,9 @@ unavailable(options,"SECURITY_PROFILE")
 options=configuration(io.stdout)
 options.privateCollections={}
 unavailable(options,"SECURITY_PROFILE")
+options=configuration(io.stdout)
+options.security="sensitive"
+unavailable(options,"SECURITY_UNAVAILABLE")
 
 if arg[2]=="lab" then
     local lab=require("lab")

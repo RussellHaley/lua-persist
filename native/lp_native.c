@@ -4,6 +4,9 @@
 #include <time.h>
 #include <string.h>
 #include "tree.h"
+#ifdef LP_SENSITIVE
+#include "sensitive.h"
+#endif
 #include "compact.inc"
 extern unsigned long lp_sql_bytes,lp_sql_syncs;
 #define HANDLE "lp.native"
@@ -380,6 +383,12 @@ static int now(lua_State *L) {
 #endif
     return 1;
 }
+#ifdef LP_SENSITIVE
+static int sensitive_gc(lua_State *L) {
+    lua_pushstring(L,lp_sensitive_gc_mode(L));
+    return 1;
+}
+#endif
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
         {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
@@ -400,5 +409,8 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
     lua_pushcfunction(L,open_db); lua_setfield(L,-2,"open");
     lua_pushcfunction(L,now); lua_setfield(L,-2,"clock");
+#ifdef LP_SENSITIVE
+    lua_pushcfunction(L,sensitive_gc); lua_setfield(L,-2,"sensitiveGC");
+#endif
     return 1;
 }

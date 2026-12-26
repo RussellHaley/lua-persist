@@ -3,7 +3,7 @@
 
 = A restricted encrypted owner
 
-Private is an opt-in policy owner for an encrypted native LPS3 store. The trusted caller supplies the native key reference, a policy guard that validates the live grant, and a per-collection allowlist. The ordinary store API keeps its current behavior when the profile is omitted or set to Standard. Sensitive and Secret remain reserved.
+Private is an opt-in policy owner for an encrypted native LPS3 store. The trusted caller supplies the native key reference, a policy guard that validates the live grant, and a per-collection allowlist. The ordinary store API keeps its current behavior when the profile is omitted or set to Standard. Sensitive and Secret use separate host contracts described in the memory security review.
 
 The Private interface supports projected point reads, bounded batches and opt-in indexed ordering. A trusted collection may enable insert, conditional update and conditional delete independently. Generic queries, caller-defined projections, subscriptions, and maintenance remain unavailable through the request interface. The trusted owner can retire the connection independently of request traffic. Returned records are still Lua values in the recipient's state and follow the recipient's lifetime.
 

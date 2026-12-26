@@ -1,0 +1,7 @@
+macOS-26.6.2-arm64-arm-64bit-Mach-O
+cc -O2 -DMAKE_LIB -DLP_INTERNAL_RAM32 -DLP_RAM32_HOST_TEST -DLP_FRAMES -DLP_HOST_TRANSFORMS -DLZ4_MEMORY_USAGE=12 -Ibuild/sensitive -Inative -Ibuild/study/deps/lz4/lib -I<PHONE_ROOT>/third_party/sqlite -I/opt/homebrew/opt/openssl@3/include -I/opt/homebrew/opt/zstd/include spec/memguard/sensitive.c build/sensitive/onelua.c build/sensitive/tree.c build/study/deps/lz4/lib/lz4.c build/sql-kv.o build/sql-vfs.o -L/opt/homebrew/opt/openssl@3/lib -L/opt/homebrew/opt/zstd/lib -lcrypto -lzstd -o build/sensitive/probe
+Apple clang version 21.0.0 (clang-2100.4.1.1)
+Target: arm64-apple-darwin25.6.0
+Thread model: posix
+InstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin
+2b2d3c1a050904332bebe8b6f32d03a780cfd514
