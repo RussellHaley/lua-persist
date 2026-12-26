@@ -33,6 +33,13 @@ end
 function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
 function P.open(path,opts)
     opts=opts or {}
+    if opts.security~=nil then
+        local profile=opts.security
+        assert(profile=="standard" or profile=="private" or profile=="sensitive" or profile=="secret",
+            "PERSIST.SECURITY_PROFILE")
+        -- Stronger profiles require lifecycle and isolation controls not yet available.
+        assert(profile=="standard","PERSIST.SECURITY_UNAVAILABLE")
+    end
     if opts.legacySource~=nil then
         assert(opts.legacySource==true and opts.encryption and opts.largeVolume==nil and not opts.trimBytes
             and not opts.mergeLeaves and not opts.policy and not opts.journal,"PERSIST.MIGRATION")
@@ -336,7 +343,7 @@ function C:preflight(row)
     return result
 end
 function DB:capabilities()
-    return {version=1,limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+    return {version=1,securityProfile="standard",limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
         compound=self.seek,layout=self.format,
         syncAndClose=(self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose~=nil,
         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},

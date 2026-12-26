@@ -6,6 +6,7 @@ local categories={
     CAPACITY="capacity",MAP_LIMIT="capacity",SPACE_LIMIT="capacity",IO="io",
     READ="io",DEVICE_BUSY="busy",WRITE="storage",REOPEN="storage",TREE_OPEN="io",SQLITE_OPEN="io",BUSY="busy",CONFLICT="conflict",
     PLAN="plan",NO_INDEX="plan",NO_ORDER_INDEX="plan",BUDGET="budget",
+    SECURITY_PROFILE="plan",SECURITY_UNAVAILABLE="denied",
     STALE="stale",TOKEN="stale",DENIED="denied",SCHEMA="schema",
     OUTCOME_UNKNOWN="unknown",RECOVERY_REQUIRED="unknown",COMMIT="io",
     MIGRATION="migration",VERIFY="migration"}

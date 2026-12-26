@@ -188,3 +188,7 @@ repeat validation before returning a verified candidate. Test interrupted
 acknowledgements, corrupt entries, stale identities and insufficient capacity.
 Require protected scratch and host-enforced space reservation. Keep activation
 and retirement host-owned. Defer online repair and incremental replay.
+
+
+= Security profile admission
+An omitted profile or explicit Standard preserves the existing store behavior. Encryption, authorization and cache configuration still apply independently. Report the active profile in owner capabilities. Reject invalid profile values and recognized profiles whose required controls are unavailable before touching storage. See `spec/sdk/security.lua` for the open-time contract.
