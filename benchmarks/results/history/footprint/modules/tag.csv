@@ -1,0 +1,61 @@
+trial,origin,bytes,blocks
+1,VM and libraries,36474,285
+1,Harness,23661,378
+1,Fixture,8896,68
+1,persist,23459,302
+1,persist.codec,4421,54
+1,persist.query,14580,175
+1,persist.observe,17111,174
+1,persist.journal,4565,46
+1,Open and workload,9839,128
+1,persist.providers.native,5428,62
+1,lp_native,0,0
+1,persist.packed,10881,94
+2,VM and libraries,36218,285
+2,Harness,23661,378
+2,Fixture,8896,68
+2,persist,23459,302
+2,persist.codec,4421,54
+2,persist.query,14580,175
+2,persist.observe,17111,174
+2,persist.journal,4565,46
+2,Open and workload,9839,128
+2,persist.providers.native,5428,62
+2,lp_native,0,0
+2,persist.packed,10881,94
+3,VM and libraries,36218,285
+3,Harness,23661,378
+3,Fixture,8896,68
+3,persist,23459,302
+3,persist.codec,4421,54
+3,persist.query,14580,175
+3,persist.observe,17111,174
+3,persist.journal,4565,46
+3,Open and workload,9839,128
+3,persist.providers.native,5428,62
+3,lp_native,0,0
+3,persist.packed,10881,94
+4,VM and libraries,36826,285
+4,Harness,23661,378
+4,Fixture,8896,68
+4,persist,23459,302
+4,persist.codec,4421,54
+4,persist.query,14580,175
+4,persist.observe,17111,174
+4,persist.journal,4565,46
+4,Open and workload,9839,128
+4,persist.providers.native,5428,62
+4,lp_native,0,0
+4,persist.packed,10881,94
+5,VM and libraries,36826,285
+5,Harness,23661,378
+5,Fixture,8896,68
+5,persist,23459,302
+5,persist.codec,4421,54
+5,persist.query,14580,175
+5,persist.observe,17111,174
+5,persist.journal,4565,46
+5,Open and workload,9839,128
+5,persist.providers.native,5428,62
+5,lp_native,0,0
+5,persist.packed,10881,94
