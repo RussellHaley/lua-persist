@@ -1,0 +1,32 @@
+#import "style.typ": *
+#show: template.with("SDK roadmap", version:"0.3 RC3")
+= LuaPersist development priorities
+#note[*Current baseline.* The working SDK includes observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
+
+== 1. Read performance and memory
+Measure random p95 alongside median reads, cache misses and elapsed time for the whole sequence. Separate index traversal, decryption, decompression, Lua materialization and result validation. Compare latest-20 windows, projections, indexed lookups and bulk reads at several sizes. Report retained memory and collection costs. Keep provider semantics and authorization checks intact.
+
+== 2. Index management
+Inventory existing schema and offline rebuild behavior before extending it. Cover creation, removal, full rebuild, incremental refresh and integrity verification. Test interrupted builds, concurrent writes, stale cursors and bounded resumption. Require an independently validated replacement before publication. Preserve an authoritative recovery path. Measure scratch space, write amplification and observer behavior during online maintenance.
+
+== 3. Memory hardening
+Start with invalidated slots, stack temporaries and cleanup on errors. Add revocation while idle and retirement of outstanding results, autosave buffers and observer snapshots. Measure a wiping allocator and a separate sensitive Lua state independently. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
+
+== 4. Security configuration
+Introduce Standard, Private, Sensitive and Secret policies after their underlying controls pass. Define per-collection authority, protected placement, effective cache reporting and tests for unsupported configurations. Keep platform authorization in the host service.
+
+== 5. Hardware and cache qualification
+Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on real boards. Evaluate an authenticated encrypted secondary cache in external memory. Require evidence for freshness, power loss and failure handling before deployment.
+#pagebreak()
+= Portability and release checks
+== Independent repository and build
+The repository contains the C tree, device interface, Lua bindings, providers, tests and Typst sources. The macOS host and NuttX simulator have exercised the native path. The tree uses POSIX facilities and a device abstraction. The combined module includes SQLite. The current `scripts/native.sh` consumes the handset's SQLite sources, configuration and VFS. The Makefile defaults to a Python environment under the handset tree for some studies.
+
++ Build the native tree and Lua binding from a clean standalone checkout with documented dependencies. Separate optional SQLite support from the native build. Keep phone-specific configuration in a platform integration target.
++ Verify LuaRocks packaging for Lua modules and optional C modules separately. Run the portable suites without a handset checkout. Add clean macOS and Linux builds, then evaluate Windows file APIs and toolchain support.
++ Validate file compatibility, reopen, flush failures, crash recovery and limits on each claimed platform. Distinguish emulator evidence from physical storage results.
+
+== Evidence for every milestone
+Use encrypted native LPS3 with LZ4, AES-256-GCM and adaptive 32-page retention as the performance control. Change one factor at a time. Rotate fresh trials over identical data. Record configuration, data shape, p50, p95, full sequence time, live and reserved RAM, Lua heap, process RSS, disk length and bytes written. Explain variance and unknowns.
+
+Run relevant provider regressions and recovery tests before adoption. Test cleanup deadlines and residual copies for security changes. Update requirements, architecture, developer guidance and measurements in Typst. Publish capabilities by provider and platform. A successful host test alone cannot qualify a handset build.

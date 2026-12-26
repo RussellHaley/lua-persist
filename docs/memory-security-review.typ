@@ -78,3 +78,21 @@ Check linker ranges and boot configuration, worker privileges, unauthorized task
 
 == 4. Measure before adoption
 Use the encrypted optimized 32-page build as the control. Rotate one change at a time. Report p50 and p95 latency, RAM reserved and live, stack peaks, disk writes and recovery outcomes. Keep cache tuning, encrypted external caching, index rebuild and refresh work separate. Any external cache needs authenticated pages and freshness checks before reuse.
+#pagebreak()
+= Proposed cache policy
+#note[*Security takes precedence.* An application requests capacity. The trusted policy determines permitted placement, plaintext lifetime and limits. The SDK chooses a supported capacity within those constraints. See `docs/roadmap.typ` for sequencing.]
+
+== Admission and reporting
++ Resolve the strongest applicable requirements across the owner, collection, operation and user grant. Treat pages shared by collections according to the most restrictive applicable rule.
++ Check the provider and build capabilities, permitted memory region, available protected budget and policy ceiling. Reserve space for metadata, dirty pages, transforms and other required allocations first. A page count alone does not establish fit.
++ For a preferred ceiling, choose the largest supported limit within all bounds. Report the requested, permitted, effective and currently resident page counts, placement and reason for any reduction to the trusted owner. A hard minimum that cannot fit must fail. Reject unavailable mandatory protection before reading.
++ Apply the same checks to adaptive growth and explicit changes. On authority loss block delivery immediately and retire affected plaintext. On policy tightening quiesce the owner and clear ineligible pages before resuming. Fail closed if the new rules cannot be met.
+
+== Examples for a future provider
+#table(columns:(1.1fr,1fr,1fr,2fr),
+[*Request*],[*Policy cap*],[*Verified fit*],[*Outcome*],
+[256 preferred],[128],[64],[64 pages, capacity limited],
+[16 preferred],[32],[32],[16 pages],
+[64 minimum],[32],[32],[Reject the request],
+[No plaintext cache],[0],[32],[Use a compatible provider or reject])
+These are illustrative limits. No profile imposes a universal numeric ceiling. A larger cache is possible when the protected region and policy permit it. The current bounded build still caps at 32 and has no zero-page mode. A secret operation can use a provider handle without exposing the underlying secret to Lua. Prohibit fallback to unprotected memory even under pressure.

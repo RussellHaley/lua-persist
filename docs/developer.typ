@@ -671,7 +671,7 @@ For C, pass the address of the owning pointer to `tree_sync_close`. A negative s
 = Sensitive record lifetimes
 A returned table owns its own Lua values. Purging the page cache, closing the store, revoking the key or collecting garbage cannot recall a row that callers still hold. Limit projections, avoid retained query results for sensitive views, cancel pending deliveries and clear application references on lock. Avoid passing secret values to logs or generic observers. Keep operations on key material in the trusted provider.
 
-See `docs/memory-security-review.typ` for measured clearing costs, proposed security profiles and the dedicated Lua state design. The profiles are proposals and have no runtime selector.
+See `docs/memory-security-review.typ` for measured clearing costs, proposed security profiles and the dedicated Lua state design. The profiles are proposals and have no runtime selector. See `docs/roadmap.typ` for sequencing and portability work.
 
 The current native `cacheLimit(pages,true)` clears cached pages, frame wire, plaintext, scratch and LZ4 state. The previous SDK cleared only cached pages on explicit purge. Neither operation revokes an application reference. Earlier experimental measurements are in `memory-hardening.typ`. For the implemented configuration and costs see `ram32.typ`.
 
