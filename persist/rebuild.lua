@@ -1,3 +1,4 @@
+-- For bounded independent verification and alternating handles, use persist.maintenance.
 -- One offline collection per isolated destination. Caller exclusively owns
 -- both handles and supplies a stable, unique source generation identifier.
 local codec=require("persist.codec")
