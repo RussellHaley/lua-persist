@@ -350,3 +350,21 @@ The bounded build starts its scan at the existing CLOCK hand. An empty slot wins
 See `docs/memory-security-review.typ` for measured clearing costs, proposed security profiles and the dedicated Lua state design. The profiles are proposals and have no runtime selector. See `docs/roadmap.typ` for sequencing and portability work.
 
 Logical invalidation disconnects a page from lookup. The old bytes may survive in the unused slot. Reuse replaces the page, while explicit purge clears complete cache blocks and frame workspaces. Policy denial and key invalidation are separate events. A policy check may reject a request before reaching the provider. A revoked key triggers a purge when observed by the engine. A trusted service must schedule cleanup independently of the next client request.
+
+#pagebreak()
+= Frozen replacement
+`persist.maintenance` uses sequential checked opens and closes to support the
+single-owner RAM32 pool. The host supplies distinct stable identities and a
+frozen generation. A versioned candidate marker binds both schemas, formats
+and revisions. Copy commits data and marker in one transaction. Metadata-only
+transactions record audit progress without synthetic row notifications.
+
+The auditor independently encodes ordered components and covering payloads,
+compares primary keys and canonical rows, checks each expected index value,
+then scans primary and index namespaces and reconciles cardinalities and
+predicate counts. Equal counts alone cannot hide missing or swapped entries
+because expected values are checked individually. A second pass follows
+reopening. Host link validation is required. The SDK returns a candidate
+identity and revision for host-owned activation. Physical identity, writer
+fencing, storage reservation, encryption and pointer durability remain host
+responsibilities. Provider barriers determine crash durability.
