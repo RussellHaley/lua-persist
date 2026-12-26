@@ -194,7 +194,7 @@ function M.step(source,target,generation,budget,links)
             assert(codec.encode({generation,db.revision,db.format,c.name,c.tag,c.schema,id})==codec.encode(identity),"PERSIST.MIGRATION")
             catalog(db,c)
             db:_read(function(t)
-                while #rows<(s.phase=="links" and 1 or budget.rows) do
+                while #rows<budget.rows do
                     local k,v=t:seek(last or c.prefix,false,last~=nil)
                     if not k or k:sub(1,#c.prefix)~=c.prefix then break end
                     local n=#k+#v
@@ -261,15 +261,20 @@ function M.step(source,target,generation,budget,links)
                 s.audited=(s.audited or 0)+accepted
             end)
         elseif s.phase=="links" and #rows>0 then
-            for _,row in ipairs(rows) do
-                local ok,v,n=links(row,"links",c,budget.visits-visits,budget.bytes-used)
+            local accepted,cost,work=0,0,0
+            for i,row in ipairs(rows) do
+                if cost+sizes[i]>budget.bytes or work+1>budget.visits then break end
+                local ok,v,n=links(row,"links",c,budget.visits-work-1,budget.bytes-cost-sizes[i])
+                if ok==nil and v=="budget" and accepted>0 then break end
                 check(ok==true)
                 v,n=v or 0,n or 0
                 assert(math.type(v)=="integer" and v>=0 and math.type(n)=="integer" and n>=0
-                    and visits+v<=budget.visits and used+n<=budget.bytes,"PERSIST.OVERSIZED")
-                visits,used=visits+v,used+n
+                    and work+1+v<=budget.visits and cost+sizes[i]+n<=budget.bytes,"PERSIST.OVERSIZED")
+                accepted,cost,work=i,cost+sizes[i]+n,work+1+v
             end
-            s.key=last
+            assert(accepted>0,"PERSIST.OVERSIZED")
+            visits,used=work,cost
+            s.key=keys[accepted]
         elseif s.phase=="links" then
             s.phase,s.key,s.ns,s.scanned="extra",nil,1,0
         elseif s.phase=="copy" then
