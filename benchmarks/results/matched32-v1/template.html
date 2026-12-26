@@ -1,0 +1,32 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>LuaPersist · Matched runs</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:1040px;background:#f2f5f6;color:#192f3d;font:16px/1.5 system-ui;padding:clamp(14px,4vw,50px)}small{color:#056659;font-weight:700;letter-spacing:1.8px}h1{font-size:clamp(27px,4vw,40px);letter-spacing:-1.3px;margin:8px 0 4px}p{margin:4px 0 20px;color:#49616c}section{background:white;border-radius:14px;padding:clamp(12px,3vw,28px);border:1px solid #dae5e7}header{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:18px}label{font-size:13px;font-weight:600;color:#435966;flex:1;min-width:150px}select{display:block;margin-top:5px;width:100%;padding:9px;border:1px solid #afc4ca;background:white;color:#172b38;font:15px system-ui;border-radius:6px}h2{font-size:21px;margin:0 0 8px}#rows>div{display:grid;align-items:center;grid-template-columns:138px auto 96px;gap:14px;padding:10px 0;font-size:15px}b{text-align:right;font-variant-numeric:tabular-nums}i{height:16px;background:#eaf0f3;border-radius:3px}em{display:block;border-radius:3px;height:100%;background:#7494a9}#rows>div:first-child{color:#006c5d;font-weight:700}#rows>div:first-child em{background:#008375}#rows>div:nth-child(2) em{background:#24455c}details{margin:24px 0 8px}summary{cursor:pointer;font-weight:650}table{margin:12px 0;width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}td,th{border-bottom:1px solid #d8e4e7;padding:8px;text-align:right;white-space:nowrap}td:first-child,th:first-child{text-align:left}footer{margin:20px 0;color:#4f626c;font-size:14px}#note{color:#005548;font-weight:600;margin:16px 0 0}@media(max-width:560px){#rows>div{grid-template-columns:99px auto 65px;gap:7px;font-size:12px}label{min-width:132px}select{font-size:13px}}
+</style>
+<small>LUAPERSIST &nbsp; / &nbsp; LPS3</small>
+<h1>Seven ways to store a message</h1><p>98 fresh processes · Apple M4 Max · Seven trials per configuration and size</p>
+<header>
+<label>Messages<select id=size><option value=large>100,000</option><option value=base>10,000</option></select></label>
+<label>Measure<select id=op><option value=random>Random get</option><option value=get>Fixed-stride get</option><option value=phone>Contact lookup</option><option value=latest20>Latest 20</option><option value=peers20>20 peer IDs</option><option value=update>Update one flag</option><option value=contacts>25 contacts</option><option value=messages>25 messages</option><option value=jobs>25 jobs</option><option value=enqueue>Queue one job</option><option value=react>Dispatch one job</option><option value=total>Full workload</option><option value=rss>Peak process memory</option><option value=disk>File size</option></select></label>
+<label>Statistic<select id=stat><option value=p50_ns>Median latency</option><option value=p95_ns>95th percentile</option><option value=total_ns>Phase time</option></select></label></header>
+<section><h2 id=heading></h2><p id=subtitle></p><div id=rows></div><div id=note aria-live=polite></div>
+<details><summary>Show all seven trials</summary><div style="overflow:auto"><table id=trials></table></div></details></section>
+<footer>Encrypted LP uses the 32-page native build with branch preference, AES-256-GCM and LZ4. All other configurations are unencrypted. Native plain and Native LZ4 use the 16-page general default. RSS includes libraries, runtime and touched mapped pages. Total time covers all eleven phases, excluding reopen and final checks. The larger fixture also raises the job count from 1,000 to 100,000. Host measurements only.</footer>
+<script>
+const db=__DATA__
+const el=id=>document.getElementById(id),sizeBox=el('size'),op=el('op'),stat=el('stat')
+function show(){
+const special=['total','disk','rss'].includes(op.value)
+stat.disabled=special
+const metric=op.value+(special?'':stat.value),unit=['rss','disk'].includes(metric)?'MiB':(metric==='total'||stat.value==='total_ns'?'ms':'µs')
+const rows=Object.entries(db[sizeBox.value]).map(([label,all])=>{let v=all.map(r=>r[metric]);return [label,[...v].sort((x,y)=>x-y)[3],v]})
+const max=Math.max(...rows.map(x=>x[1])),fmt=n=>n.toFixed(unit==='µs'?3:2)
+el('heading').textContent=op.selectedOptions[0].text+' · '+unit
+el('subtitle').textContent='Median of seven '+(special?'runs':stat.value==='total_ns'?'phase totals':stat.value==='p95_ns'?'per-run 95th percentiles':'per-run medians')+' · Shorter is better'
+el('rows').innerHTML=rows.map(([label,m])=>'<div><span>'+label+'</span><i><em style="width:'+100*m/max+'%"></em></i><b>'+fmt(m)+'</b></div>').join('')
+const delta=100*(rows[0][1]/rows[1][1]-1)
+el('note').textContent='Encrypted LP vs C SQLite · '+(Math.abs(delta)<0.05?'Equal at displayed precision':Math.abs(delta).toFixed(1)+'% '+(delta>0?'higher':'lower'))
+el('trials').innerHTML='<tr><th>Path</th>'+rows[0][2].map((_,i)=>'<th>Run '+(i+1)+'</th>').join('')+'</tr>'+rows.map(([label,m,v])=>'<tr><td>'+label+'</td>'+v.map(x=>'<td>'+fmt(x)+'</td>').join('')+'</tr>').join('')
+}
+for(const box of [sizeBox,op,stat])box.onchange=show
+show()
+</script></html>
