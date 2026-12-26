@@ -51,6 +51,8 @@ The handset controls authentication, lock, view retirement and delivery. LuaPers
 = Dedicated Lua state
 Use #link("https://www.lua.org/manual/5.5/manual.html#lua_newstate")[lua_newstate] with its own allocator. A #link("https://www.lua.org/manual/5.5/manual.html#lua_newthread")[coroutine] shares the original state. A second state separates object graphs and makes collective teardown possible. Hardware or OS enforcement must separately restrict memory access.
 
+The host feasibility probe and its measured allocator cost are in `secure-state-prototype.typ`. Sensitive remains unavailable while its execution and placement controls are being qualified.
+
 == Allocation and execution contract
 + Create one state on demand for a sensitive session. Run trusted modules only. Allowlist native bindings. Exclude unrestricted module loading, debugging, file access and diagnostic dumps. Audit direct C allocations separately.
 + Allocate from dedicated internal memory with a hard cap and no fallback. Wipe released blocks and discarded tails on shrink. Preserve the original allocation on failed resize. Include temporary double allocation, alignment and fragmentation in admission tests.
