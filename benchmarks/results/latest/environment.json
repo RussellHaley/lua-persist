@@ -1,0 +1,29 @@
+{
+  "contract": 2,
+  "mode": "full",
+  "revision": "17b58d577280f7af23ded3dd9da8fa1e8b49ce22",
+  "dirty": false,
+  "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M4 Max",
+  "python": "3.15.3",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "utc": "2026-12-26T18:54:31.275084+00:00",
+  "libraries": {
+    "lua": "5.5.1",
+    "sqlite3": "3.55.0",
+    "libzstd": "1.6.0",
+    "openssl": "3.5.10"
+  },
+  "sources": {
+    "benchmarks/workloads/bulk.lua": "f2b9fe6d77b758771d143e96e5dc765e4015c148ec36b22260b387b8b887e8da",
+    "benchmarks/workloads/crud.inc": "093431e2515a20ee07f76d17c3c341aacdb4a00a9bada3f8e993c1664cd08094",
+    "benchmarks/workloads/meter.h": "1071ef3b3bc3e620d2adfa82afa9e44055f4080d064be3fe385ce17ba3729094",
+    "benchmarks/workloads/raw.c": "9ed1f088133f204df580504db6054cbd499f5102af3ad48481a4ffed7031e253",
+    "benchmarks/workloads/runner.c": "f5bcc128807e9c2e9831819633cab46b82570bca6071fa247480f8cf60d8ed31",
+    "platform/host/build.sh": "cebdf8cecae08256f4dbcad90fbe5e29f6b029df28bd4bc0569f53504d0e25e9",
+    "platform/host/binding.c": "c683b476b61e8640017a74663baa2b1788bcc41854245d5298abf4df0d1c3b2e",
+    "benchmarks/run.py": "605569d8ce5cd152db1247c7a0e43653c9f1aee5c38390ee76a666e5ae00bf9b"
+  },
+  "fixture": "f122937234905881a26e2bee09167edfce525240d9775fac5737a7adb61e4040",
+  "sha256": "d157ab34712464c4ad06a01b35a1a7094071e339e78f3369f45873e7278b67a0"
+}

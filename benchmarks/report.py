@@ -1,0 +1,142 @@
+"""Validate all samples before rendering or publishing. No benchmark rerun is required."""
+from collections import defaultdict
+import csv, json, shutil, statistics, subprocess, sys, tempfile
+from pathlib import Path
+from run import check, counts, digest, ENGINES, FIELDS, MODES, SIZES
+
+PUBLISHED=Path('benchmarks/results/latest')
+LABEL={'aes':'LP LZ4 + AES','c':'C SQLite','lua':'Lua SQLite','sqlite':'LP SQLite',
+       'lmdb':'LP LMDB','compact':'LP Native','lz4':'LP LZ4'}
+ORDER=['aes',*ENGINES[:-1]]
+GROUPS=[
+ ('Reads, µs',['get','random','latest20','phone','peers20'],['Single','Random','Last 20','Phone','20 IDs']),
+ ('Read groups, µs',['random100','many100','seq1000','many1000'],['100 gets','100 batch','1k gets','1k batch']),
+ ('Create, µs',[],[]),('Update, µs',[],[]),('Delete, µs',[],[])]
+for group,op in zip(GROUPS[2:],['create','edit','delete']):
+    group[1].extend(op+suffix for suffix in ('1','20','100','100serial','1000'))
+    group[2].extend(['Single','20','100','100 serial','1,000'])
+
+def validate(folder):
+    meta=json.loads((folder/'environment.json').read_text())
+    path=folder/'trials.csv'
+    check(meta['contract']==2 and digest(path)==meta['sha256'],'contract or data checksum mismatch')
+    sizes,reps=MODES[meta['mode']]
+    stats=defaultdict(list)
+    with path.open() as stream:
+        reader=csv.DictReader(stream)
+        check(reader.fieldnames==FIELDS,'unexpected schema')
+        for size in sizes:
+            for t in range(reps):
+                for order,e in enumerate(ENGINES[t:]+ENGINES[:t]):
+                    memory=None
+                    for op,n in counts(size).items():
+                        row=next(reader,None)
+                        check(row and None not in row and [row[k] for k in FIELDS[:6]]==
+                              [size,str(t+1),str(order+1),e,op,str(n)],(size,t,e,op,'incomplete or reordered'))
+                        v={k:int(row[k]) for k in FIELDS[6:]}
+                        check(0<v['p50_ns']<=v['p95_ns']<=v['p99_ns']<=v['max_ns']<=v['total_ns']
+                              <=v['max_ns']*n and min(v.values())>=0,op)
+                        check(v['file_bytes'] and v['rss_bytes'] and (v['lua_bytes']>0)==(e!='c')
+                              and (v['sqlite_bytes']>0)==(e in ('c','lua','sqlite'))
+                              and (v['native_peak']>0)==(e in ('aes','compact','lz4')),e)
+                        m=[v[k] for k in FIELDS[11:]]
+                        check(memory is None or memory==m,'inconsistent process metrics')
+                        memory=m
+                        stats[size,e,op].append(v)
+        check(next(reader,None) is None,'unexpected extra row')
+    result={}
+    for (size,e,op),rows in stats.items():
+        med={k:(max if k=='max_ns' else statistics.median)(r[k] for r in rows) for k in rows[0]}
+        med['groups_per_second']=round(counts(size)[op]*1e9/med['total_ns'],2)
+        result.setdefault(size,{}).setdefault(e,{})[op]=med
+    return meta,result
+
+def table(title,headers,values,md):
+    if md:
+        return '\n'.join(['#### '+title,'','| Path | '+' | '.join(headers)+' |',
+                 '|---|'+'---:|'*len(headers),*['| '+LABEL[e]+' | '+' | '.join(values(e))+' |' for e in ORDER]])+'\n'
+    rows=[['Path',*headers]]+[[LABEL[e],*values(e)] for e in ORDER]
+    return '== '+title+'\n#table(columns:(1.55fr,'+'1fr,'*len(headers)+'),align:(left,'+'right,'*len(headers)+'),\n'+'\n'.join(
+        ''.join('[*'+v+'*],' if i<2 else '['+v+'],' for v in row) for i,row in enumerate(rows))+')\n'
+
+def tables(data,md=False):
+    parts=[]
+    for title,ops,headers in GROUPS:
+        parts.append(table(title,headers,lambda e:[f"{data[e][o]['p50_ns']/1000:,.2f}" for o in ops],md))
+    parts.append(table('Random single reads, µs',['P50','P95','P99','Worst'],lambda e:[
+        f"{data[e]['random'][k+'_ns']/1000:,.2f}" for k in ('p50','p95','p99','max')],md))
+    def resources(e):
+        row=data[e]['get']
+        return [f'{row[k]/div:,.2f}' if row[k] else '–' for k,div in (
+            ('rss_bytes',2**20),('lua_bytes',1024),('sqlite_bytes',1024),('native_peak',1024),
+            ('file_bytes',2**20))]
+    parts.append(table('Resources per process',['RSS MiB','Lua KiB','SQL KiB','Tree KiB','Disk MiB'],resources,md))
+    return parts
+
+def render(meta,results):
+    origin=f"Contract v2 · {meta['utc'][:10]} · {meta['cpu']} · {meta['revision'][:10]}"+(' (modified)' if meta['dirty'] else '')
+    guide=('Times are medians of trial medians per whole group. Single uses dispersed keys. '
+           'Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. '
+           'Writes of 100 and 1,000 use commits of 25. Serial commits every row. '
+           'Only LP LZ4 + AES is encrypted. Repeated message bodies favor compression.')
+    md=[origin,guide]
+    typ=['#import "../../docs/style.typ": *','#show: template.with("Matched CRUD",version:"LPS3 / v2")',
+         '#set table(inset:3.5pt)','#show table: set text(size:9pt)']
+    for size,data in reversed(list(results.items())):
+        title=f'{SIZES[size][1]:,} messages'
+        if size=='large':md+=['### '+title,*tables(data,True)]
+        t=tables(data)
+        typ+=['= '+title,'#note['+origin+']',guide,*t[:3],'#pagebreak()','= '+title+' · mutations and resources',*t[3:],
+              'Peaks overlap RSS. Disk is the final logical data file after deletes. A dash marks an unavailable component. The bounded owner reserves 384 KiB. Host RSS includes runtime and library pages. Worst is the maximum over all trials.','#pagebreak()']
+    typ+=['= Reading these results',
+          'The full run rotates all seven engines through seven positions at each size. Quick and scale are single-round checks. Fresh processes use private stores and disposable encryption keys. Each phase of the CRUD extension closes and reopens the store for verification outside the timed interval.',
+          'Latest 20 measures descending retrieval. Write groups touch new test records. Updates change the read flag. Deletes remove the same IDs. A random-100 batch uses one read transaction. The 1,000-row batch uses four groups of 250.',
+          'A one-sample bulk phase cannot estimate a tail. The raw CSV includes counts, per-process percentiles, elapsed times and measured native writes. The summary adds groups per second. Garbage collector pauses and cross-provider write amplification are unavailable in this contract. See benchmarks/specification.typ for detailed limitations.',
+          '#raw('+json.dumps(json.dumps({k:meta[k] for k in ('mode','revision','os','cpu','libraries','compiler','utc','sha256')},indent=2))+',block:true)']
+    md+=['Peak allocator components overlap RSS. Disk is final logical size. [Full trial data](benchmarks/results/latest/trials.csv) · [Method](benchmarks/specification.typ) · [Typst](benchmarks/reports/latest.typ)']
+    return '\n'.join(typ)+'\n','\n\n'.join(md)+'\n'
+
+def compare(meta,stats):
+    old,prev=validate(PUBLISHED)
+    for field in ('contract','mode','cpu','os','compiler','libraries','fixture','sources'):
+        check(old[field]==meta[field],f'incompatible {field}')
+    for size in stats:
+        for e in ORDER:
+            for op,v in stats[size][e].items():
+                for metric in ('p50_ns','p95_ns','total_ns','rss_bytes','file_bytes'):
+                    if metric in ('rss_bytes','file_bytes') and op!='get':continue
+                    change=v[metric]/prev[size][e][op][metric]-1
+                    print(size,e,op,metric,f'{change:+.1%}', 'review' if change>0.1 else '')
+
+def main(action,folder):
+    meta,stats=validate(folder)
+    if action=='compare':
+        return compare(meta,stats)
+    out=Path('build/reports')
+    out.mkdir(parents=True,exist_ok=True)
+    typ,md=render(meta,stats)
+    src=out/'latest.typ'
+    src.write_text(typ)
+    subprocess.run(['typst','compile','--root','.',src,out/'latest.pdf'],check=True)
+    summary=json.dumps(stats,sort_keys=True,indent=2)+'\n'
+    (out/'summary.json').write_text(summary)
+    if action in ('publish','check'):
+        check(meta['mode']=='full' and not meta['dirty'],'only clean full runs are publishable')
+        readme=Path('README.md')
+        before,after='<!-- benchmark:start -->','<!-- benchmark:end -->'
+        head,body=readme.read_text().split(before)
+        _,tail=body.split(after)
+        files={readme:head+before+'\n\n'+md+'\n'+after+tail,
+               Path('benchmarks/reports/latest.typ'):typ,PUBLISHED/'summary.json':summary}
+        for name in ('trials.csv','environment.json'):
+            files[PUBLISHED/name]=(folder/name).read_text()
+        if action=='check':
+            for path,value in files.items():check(path.read_text()==value,f'stale {path}')
+        else:
+            for path,sha in meta['sources'].items():check(digest(path)==sha,f'changed {path}')
+            subprocess.run(['git','diff','--exit-code',meta['revision'],'--','native','persist','platform/host/env.sh','benchmarks/workloads'],check=True)
+            PUBLISHED.mkdir(parents=True,exist_ok=True)
+            for path,value in files.items():path.write_text(value)
+    print('PASS',action,meta['mode'],out/'latest.pdf')
+if __name__=='__main__':
+    main(sys.argv[1],Path(sys.argv[2]))

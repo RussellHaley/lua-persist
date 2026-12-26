@@ -120,7 +120,7 @@ Call dispatch periodically. Drain to zero before shutdown, then close subscripti
   [`make lmdb`],[Git, C compiler, Lua headers and pkg-config or `LUA_INCLUDE`. Fetch pinned LMDB 0.9.33 into the ignored build directory and run the host suite.],
   [`make nuttx`],[Python with pexpect and a built NuttX simulator with Lua and a working-directory mount at `/data`. Override `PYTHON` and `NUTTX_SIM` for other layouts.],
   [`make sanitize`],[Clang sanitizer support and the phone project’s Lua 5.4 sources. Set `LUA_SRC` for a separate checkout.],
-  [`make docs`, `make verify`],[Render five documents. Verify runs the checks. Benchmarks have separate targets.],
+  [`make docs`, `make verify`],[Compile the guides and research reports. Verify runs host regression, recovery and report checks. See `platform/qualification.typ` for platform checks and `benchmarks/specification.typ` for the current seven-engine workflow.],
 )
 
 == Configure limits
@@ -177,7 +177,7 @@ The default phone source path is `$HOME/feature-phone/software`. Override `PHONE
   [`make native`],[Build the macOS module and run the host suites for tree, mapped and SQLite.],
   [`make native-sim`],[Build the private NuttX image with the lp command. Run contracts, model checks and cross-boot journal cases.],
   [`make tree-check`],[Run the instrumented Lua runner with native adapter and tree under sanitizers. Stop the process at commit boundaries and test a torn root. SQLite amalgamation and VFS objects are outside sanitizer instrumentation.],
-  [`make benchmark`],[Run the base workload three times per runtime and provider. Save `build/bench-base.csv`.],
+  [`make benchmark-legacy`],[Run the base workload three times per runtime and provider. Save `build/bench-base.csv`.],
   [`make benchmark-large`],[Run three expanded host trials per provider. Save `build/bench-large.csv`.],
 )
 

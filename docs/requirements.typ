@@ -23,7 +23,7 @@ LuaPersist 0.2 is a single-owner Lua 5.4+ library for ordered records and live q
 = Verification and release boundaries
 
 == Repeatable checks
-Run `make verify` from the repository root. The developer guide gives dependencies and individual targets. Inputs consist of synthetic records. The test harness creates disposable databases and uses a separate working directory for the simulator.
+Run `make verify` for the standalone host and `make qualify` for platform qualification. The developer guide gives dependencies and individual targets. Inputs consist of synthetic records. The test harness creates disposable databases and uses a separate working directory for the simulator.
 
 #table(columns:(1.15fr,2.2fr),
   [*Test*],[*What a passing run establishes*],
@@ -50,7 +50,7 @@ Run `make verify` from the repository root. The developer guide gives dependenci
   [LP12],[Require explicit restart with an identical, ordered, versioned rule list. Reject missing journal mode and mismatched definitions.],[Version and restart processes],
   [LP13],[A failed job must leave its source and pending intent available. Stop automatic processing. A no-op handler must acknowledge its job.],[Failure and no-op restart cases],
   [LP14],[Simulate interruption on either side of root publication and damage a root. Recover a consistent generation and prevent duplicate committed effects.],[`scripts/crash.py`],
-  [LP15],[Collect p50, p95, maximum latency, store size, bytes issued, sync calls and restart cost on repeatable synthetic workloads. Preserve individual trials.],[`make benchmark` and `make benchmark-large`],
+  [LP15],[Collect p50, p95, maximum latency, store size, bytes issued, sync calls and restart cost on repeatable synthetic workloads. Preserve individual trials.],[`make benchmark-legacy` and `make benchmark-large`],
 )
 == Limits across recovery
 The limits suite restarts between sibling reactions and exhausts the original shared job budget. A separate oversized journal entry must roll back the entire source batch and allow a later smaller transaction. Journal mode must reject the volatile memory provider.
