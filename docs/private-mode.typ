@@ -36,7 +36,7 @@ Set the schema at the owner boundary. An application request supplies a known co
 
 == Trust boundary
 
-The host authenticates the user, supplies the profile and configuration, issues generation-scoped grants and restricts which modules may open providers directly. The key service owns the opaque key reference. LuaPersist verifies the desired profile at open, enforces that owner's API and denies delivery after revocation. It does not configure CPU or DMA access permissions. Record and index bytes can still share a decrypted page in the authorized worker.
+The host authenticates the user, supplies the profile and configuration, issues generation-scoped grants and restricts which modules may open providers directly. See `handset-retirement.typ` for the handset storage-worker integration and its verification boundary. The key service owns the opaque key reference. LuaPersist verifies the desired profile at open, enforces that owner's API and denies delivery after revocation. It does not configure CPU or DMA access permissions. Record and index bytes can still share a decrypted page in the authorized worker.
 
 Private mode is initially for an existing store with a known schema. Application writes and ordered query projections need a separate contract and tests before a handset profile can opt in. Verification must demonstrate that denied point reads and batches never deliver a row, an absent field does not reveal its value, and lock schedules retirement when the client is idle.
 
