@@ -66,7 +66,10 @@ function M.query(c,q,index,op,rev)
         if spec.name==index then fields=spec.fields end
     end
     M.check(c,op,index,fields,q,rev)
-    M.check(c,"project",index,fields,q,rev)
+    -- Private ordered reads authorize their actual output fields per row.
+    if not (c.db.privateCollections and q.privateOrdered) then
+        M.check(c,"project",index,fields,q,rev)
+    end
     M.check(c,"iterate",index,fields,q,rev)
     if index and index~="id" then M.check(c,"fetch","id",nil,q,rev) end
     if c.db.rowPolicy then
@@ -90,6 +93,10 @@ function M.resource(c,k,q)
     end
     assert(c.key(id)==s,"PERSIST.PLAN")
     M.point(c,id,q)
+    if q and q.privateOrdered and c.db.privateCollections then
+        local config=assert(c.db.privateCollections[c.name],"PERSIST.DENIED")
+        M.check(c,"project",q.order.field,{table.unpack(config.fields)},q,q.order.rev,nil,id)
+    end
     return id
 end
 return M

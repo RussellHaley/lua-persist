@@ -42,13 +42,46 @@ local function privateCollections(opts)
     local ok,collections=pcall(codec.copy,opts.privateCollections)
     assert(ok and type(collections)=="table" and next(collections),"PERSIST.SECURITY_PROFILE")
     local names=require("persist.ranges").names
+    local function fieldSet(fields)
+        local set={}
+        for _,field in ipairs(fields) do set[field]=true end
+        return set
+    end
     for name,config in pairs(collections) do
         assert(type(name)=="string" and #name>0 and type(config)=="table"
             and type(config.schema)=="table","PERSIST.SECURITY_PROFILE")
         for option in pairs(config) do
-            assert(option=="schema" or option=="fields","PERSIST.SECURITY_PROFILE")
+            assert(option=="schema" or option=="fields" or option=="order" or option=="writes",
+                "PERSIST.SECURITY_PROFILE")
         end
         config.fields=names(config.fields,1,"PERSIST.SECURITY_PROFILE")
+        if config.order~=nil then
+            local visible=fieldSet(config.fields)
+            local indexes={id=true}
+            assert(config.schema.indexes==nil or type(config.schema.indexes)=="table",
+                "PERSIST.SECURITY_PROFILE")
+            for _,index in ipairs(config.schema.indexes or {}) do
+                if type(index)=="string" then indexes[index]=true end
+            end
+            local order=names(config.order,1,"PERSIST.SECURITY_PROFILE")
+            for _,field in ipairs(order) do
+                assert(visible[field] and indexes[field],"PERSIST.SECURITY_PROFILE")
+            end
+            config.order=fieldSet(order)
+        end
+        if config.writes~=nil then
+            assert(type(config.writes)=="table" and next(config.writes),"PERSIST.SECURITY_PROFILE")
+            for operation,fields in pairs(config.writes) do
+                if operation=="delete" then
+                    assert(fields==true,"PERSIST.SECURITY_PROFILE")
+                else
+                    assert(operation=="insert" or operation=="update","PERSIST.SECURITY_PROFILE")
+                    local approved=fieldSet(names(fields,1,"PERSIST.SECURITY_PROFILE"))
+                    assert(not approved.id,"PERSIST.SECURITY_PROFILE")
+                    config.writes[operation]=approved
+                end
+            end
+        end
     end
     return collections
 end
