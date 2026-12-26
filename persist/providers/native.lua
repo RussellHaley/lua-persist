@@ -66,12 +66,6 @@ function M.open(path,opts)
         if not native.compact then local _,v=h:seek(k,0,false) return v end
         return h:seek(k,0,false,true)
     end
-    if native.many and opts.provider~="sqlite" then
-        function methods:many(keys)
-            assert(active==self and not write,"PERSIST.READ_ONLY")
-            return h:many(keys)
-        end
-    end
     function methods:put(k,v) assert(active==self and write) h:put(k,v) end
     function methods:del(k) assert(active==self and write) h:put(k,nil) end
     function methods:cursor(prefix,reverse)
