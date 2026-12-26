@@ -46,6 +46,14 @@ The host authenticates the user, supplies the profile and configuration, issues 
 
 Private mode uses a known owner-provided schema. The handset qualifies the bounded interfaces on a disposable encrypted profile before enrolling any production profile. Verification must demonstrate that denied point reads and batches never deliver a row, an absent field does not reveal its value, and lock schedules retirement when the client is idle.
 
+== 0.4 handset candidate evidence
+
+The handset test `phone-lp-private-qualification` builds the candidate SDK with the handset record-protection provider and vault code. The fixture acquires an opaque key lease and opens a disposable encrypted LPS3 store. It checks bounded ascending and descending order, field and row denial, insert, conditional update and delete, stale revisions, and an actual write denial followed by rollback. It revokes the grant and key, waits for an independent process to claim the ownership lock before allowing the candidate process to exit, and reopens with a fresh key lease to verify the durable rows.
+
+The frozen handset source and SDK candidate passed seven CTests. They covered the Private fixture, idle retirement, tree recovery, RC3, access integration, and both operator builds. The SDK inputs manifest SHA-256 is `48c24a28784485fdaec75151944d9b9a0fcf726eb3fdba943f488aedf62d25a0`. The source snapshot prevented app changes in the shared checkout from invalidating the compiled module inventory during the run.
+
+This is an isolated host candidate using the handset's key and storage components. The separate idle-retirement test drives actual handset events. Existing application profiles still use the previous policy wrapper and SDK pin. A production migration requires explicit activation and rollback evidence for the new SDK, handset application coverage, and physical-device qualification.
+
 == Release boundary
 
 Use 0.4.0 for the first supported security-mode release. The SDK gains a new public selection and capability contract, along with host responsibilities for provisioning, authority and delivery. Existing 0.3 stores keep their encoding. Qualification for 0.4 covers hosted activation, stale deliveries, failure cases and version rollback. RC4 stays available while these changes are under development.
