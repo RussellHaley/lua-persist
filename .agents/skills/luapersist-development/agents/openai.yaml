@@ -1,0 +1,4 @@
+interface:
+  display_name: "LuaPersist Development"
+  short_description: "Run LuaPersist qualification and matched CRUD studies"
+  default_prompt: "Use $luapersist-development to verify an approved SDK change and report its measured impact."

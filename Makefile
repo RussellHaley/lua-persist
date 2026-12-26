@@ -22,9 +22,9 @@ sanitize: lmdb
 
 docs:
 	mkdir -p build
-	@for f in requirements architecture developer measurement five storage seven lookup memory footprint reclaim compare media sdk cost rc3; do typst compile docs/$$f.typ build/$$f.pdf || exit 1; done
+	@for f in $$(grep -l '^#show: template' docs/*.typ) benchmarks/specification.typ platform/qualification.typ; do typst compile --root . "$$f" "build/$$(basename "$$f" .typ).pdf" || exit 1; done
 
-verify: test sanitize nuttx docs tree-check native-sim
+verify-platform: test sanitize nuttx docs tree-check native-sim
 
 .PHONY: native native-sim tree-check benchmark benchmark-large
 native: check
@@ -39,7 +39,7 @@ native-sim:
 tree-check: native
 	bash scripts/tree-check.sh
 
-benchmark: native native-sim
+benchmark-legacy: native native-sim
 	$(PYTHON) scripts/bench.py
 
 benchmark-large: native
@@ -188,3 +188,42 @@ rc3: check
 	typst compile docs/rc3.typ build/rc3.pdf
 rc3-phone:
 	bash scripts/rc3-phone.sh
+
+# Standalone host path. Platform reproduction remains opt-in.
+.NOTPARALLEL:
+.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare report update-readme report-check
+doctor:
+	bash platform/host/doctor.sh
+host: doctor
+	bash platform/host/build.sh
+regression: host check
+	bash platform/host/check.sh regression
+recovery: host
+	bash platform/host/check.sh recovery
+verify: regression recovery docs report-check
+qualify:
+	bash platform/nuttx/qualify.sh
+benchmark: benchmark-full
+benchmark-quick benchmark-full: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/run.py $(@:benchmark-%=%)'
+	python3 benchmarks/report.py render build/benchmarks/$(@:benchmark-%=%)
+benchmark-scale: host
+	python3 benchmarks/scale.py
+benchmark-compare:
+	python3 benchmarks/report.py compare build/benchmarks/full
+report:
+	python3 benchmarks/report.py render $(if $(wildcard build/benchmarks/full/environment.json),build/benchmarks/full,benchmarks/results/latest)
+update-readme:
+	python3 benchmarks/report.py publish build/benchmarks/full
+report-check:
+	python3 benchmarks/report.py check benchmarks/results/latest
+	python3 benchmarks/test_report.py
+
+.PHONY: research
+research:
+	python3 scripts/sdk-compare.py
+	python3 scripts/sdk-large.py
+	python3 scripts/checked.py bench
+	python3 scripts/ram32.py
+	python3 scripts/ram32-results.py
+	python3 scripts/ram32-locality.py

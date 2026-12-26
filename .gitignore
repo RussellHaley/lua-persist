@@ -4,3 +4,5 @@ test/data-words
 
 /build/
 /scripts/__pycache__/
+
+/benchmarks/__pycache__/

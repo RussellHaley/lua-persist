@@ -20,9 +20,11 @@ Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on rea
 #pagebreak()
 = Portability and release checks
 == Independent repository and build
-The repository contains the C tree, device interface, Lua bindings, providers, tests and Typst sources. The macOS host and NuttX simulator have exercised the native path. The tree uses POSIX facilities and a device abstraction. The combined module includes SQLite. The current `scripts/native.sh` consumes the handset's SQLite sources, configuration and VFS. The Makefile defaults to a Python environment under the handset tree for some studies.
+The repository contains the C tree, device interface, Lua bindings, providers, tests and Typst sources. The macOS host and NuttX simulator have exercised the native path. The tree uses POSIX facilities and a device abstraction. The combined module includes SQLite. The historical platform script `scripts/native.sh` consumes the handset's SQLite sources, configuration and VFS. The Makefile defaults to a Python environment under the handset tree for some studies.
 
-+ Build the native tree and Lua binding from a clean standalone checkout with documented dependencies. Separate optional SQLite support from the native build. Keep phone-specific configuration in a platform integration target.
+The standalone host path now builds with `make host` and installed Lua and SQLite. Run `make verify` and see `platform/qualification.typ` for coverage. The matched benchmark contract and current results live under `benchmarks/`.
+
++ Separate optional SQLite support from the native build. Keep phone-specific configuration in a platform integration target.
 + Verify LuaRocks packaging for Lua modules and optional C modules separately. Run the portable suites without a handset checkout. Add clean macOS and Linux builds, then evaluate Windows file APIs and toolchain support.
 + Validate file compatibility, reopen, flush failures, crash recovery and limits on each claimed platform. Distinguish emulator evidence from physical storage results.
 

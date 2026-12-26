@@ -1,0 +1,29 @@
+#import "../docs/style.typ": *
+#show: template.with("Qualification runbook",version:"LPS3")
+= Choose a test boundary
+#note[*Regular development.* Run `make doctor`, `make verify` and `make benchmark-quick`. No phone tree is required. The standalone C binding uses the default host SQLite VFS. Metered VFS bytes and sync counts require the separate instrumentation build.]
+
+== Standalone checkout
+Select the desired Lua through PATH and PKG_CONFIG_PATH. Both must identify the same ABI. Lua 5.5 uses the seeded form of lua_newstate. The host runner supplies its allocation tracker through this API. It requires no fork of Lua. Make host pins LMDB and LZ4 under build. For disconnected runs, prepopulate `build/lmdb` and `build/study/deps/lz4` with clean Git clones at the commits in `platform/host/build.sh`. Keep these directories outside Git.
+
+The native regression target stages private modules to avoid accidentally testing another build. The recovery target tests abrupt exits before and after root publication, a damaged root, replay and the encrypted pool limit. The report check validates all trial counts, ordering, statistics, checksum and generated files. A quick run is suitable for smoke testing. Full runs take several minutes. Run the million-row encrypted benchmark separately. The compact unencrypted formats have lower storage limits.
+
+== Platform release checks
+Run `make qualify` from a clean disposable checkout with the handset source available through PHONE_ROOT (default under the user's home at feature-phone/software). The current scripts expect the project's macOS tools, Homebrew, an Arm bare-metal toolchain, Bash, patches, simulator build prerequisites, Git archives of apps and NuttX, the cached Lua tarball and a built Lua simulator. Configure PYTHON or LP_PYTHON with pexpect, NUTTX_SIM for the binary and LUA_SRC for the sanitizer source tree. Allow at least 10 GiB free and pinned dependency downloads.
+
+The platform target runs the former verify workflow, 32-bit Lua, compatibility, RC3, cache, storage, sanitizer, fault, migration, revocation, large-volume and bounded simulator checks. The dense test needs at least 6 GiB free on its temporary file system. Watch the first failing command. Keep the failing log and rerun only that stage after fixing the cause. No deployment or handset activation is part of the suite.
+
+#pagebreak()
+= Additional research
+The current optional `make research` target runs after qualification. It measures legacy SDK compatibility and 100,000-row windows, checked shutdown, cache hardening and workload locality. The separate scripts in `benchmarks/experiments.csv` identify older studies. Their output and dependencies reflect their original source revisions. Never overwrite current tables with a historical replay. Work in a disposable copy for a replay, since older targets can regenerate documents in place.
+
+== Evidence map
+- `benchmarks/results/latest/` contains the current host data, summarized statistics and environment. Run `make report` with no local full data to rebuild the published report. Use `make report-check` to check it even if local data exists.
+- `benchmarks/results/matched32-v1/` contains the original eleven-phase inputs, source and measured rows. Compile report.typ in that directory. Its historical launcher expects a specific temporary build path. Use the v2 runner for new measurements.
+- `benchmarks/results/history/` contains legacy trial tables and selected historical analysis scripts. Pilots are exploratory. Original path fragments are retained for provenance. The archive includes the OpenSSL and Mbed TLS comparison, 32-page studies and prior SQL baselines.
+- `spec/history/inputs.json` maps frozen Lua modules to SHA-256 checksums. These files replace patching old changes into a continuously evolving working directory. Historical tests use the current native bindings. Old binaries and system libraries are outside that comparison.
+
+== Publication procedure
+Record a clean local revision before running the full suite. Use `make benchmark-compare` before replacing a published result. Review runtime, CPU, build inputs and tool versions. When methods differ, open a separate comparison series. A corrected reporting script can be checked against saved raw data. Do not claim a historical platform test was rerun merely because a report compiled.
+
+Keep compiled reports, keys, binary dependencies and temporary profiles under ignored build paths. Report board support only after testing access isolation, real storage flush barriers and reset behavior on the device.
