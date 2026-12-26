@@ -17,6 +17,7 @@ case "$1" in
         python3 scripts/crash.py
         umask 077
         head -c32 /dev/urandom > build/key
-        LUA_CPATH='./build/pool/?.so' lua spec/ram32/check.lua build/db build/key ;;
+        LUA_CPATH='./build/pool/?.so' lua spec/ram32/check.lua build/db build/key
+        LUA_CPATH='./build/pool/?.so' lua spec/sdk/retire.lua build/retired-db build/key ;;
     *) exit 2 ;;
 esac

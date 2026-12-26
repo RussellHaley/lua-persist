@@ -1,6 +1,7 @@
 -- The service owns this connection. Only the allowlisted methods below cross
 -- the boundary. Neither provider transactions nor internal query objects escape.
 local M={}
+local failure=require("persist.failure")
 local chain={}
 for name in ("where filter select map orderBy orderByDescending thenBy thenByDescending startsWith between requireIndex requireBounded withStats after before take"):gmatch("%S+") do chain[name]=true end
 local methods={
@@ -17,7 +18,7 @@ local function cover(db)
         seek=db.seek,projection="checked",covering="checked",subscription=true,
         maintenance=cap.maintenance and "privileged" or false,cache=db.env.cacheLimit~=nil,
         nativeWindow=false,fusedFirst=false,directStage=false,countSlot=false,
-        request=true,revalidation=db.guard.valid~=nil}
+        request=true,revalidation=db.guard.valid~=nil,retire=true}
     return cap
 end
 local function service(db,b)
@@ -72,19 +73,87 @@ local function service(db,b)
     end
     return wrap(db,"db")
 end
+local function retirementStatus(db,ok,checked,code,flags,reconcile)
+    local status={closed=db.closed==true,checked=checked,code=code,flags=flags,reconcile=reconcile}
+    if status.closed then
+        -- Store a separate result so an owner cannot modify the outcome of a retry.
+        db.retirement={ok=ok,checked=checked,code=code,flags=flags,reconcile=reconcile}
+    end
+    return ok,status
+end
+local function retireIdle(db)
+    if db.closed then
+        return retirementStatus(db,true,false,false,0,false)
+    end
+    local code=false
+    local reconcile=db.blocked==true
+    if (db.provider=="tree" or db.provider=="mapped") and db.env.syncAndClose then
+        local accepted,ok,flags=pcall(db.syncAndClose,db)
+        if accepted then
+            return retirementStatus(db,ok,true,not ok and "IO" or false,flags,not ok)
+        end
+        code=failure.describe(ok,{phase="retire",certainty="none"}).code or "IO"
+        if code~="DENIED" and code~="RECOVERY_REQUIRED" then
+            return retirementStatus(db,false,false,code,0,reconcile)
+        end
+        -- These checked-close rejections leave the native owner intact.
+        -- Drop the handle and wipe its memory without claiming a verified sync.
+        reconcile=reconcile or code=="RECOVERY_REQUIRED"
+    elseif reconcile then
+        code="RECOVERY_REQUIRED"
+    end
+    local accepted,err=pcall(db.close,db)
+    if not accepted then
+        code=failure.describe(err,{phase="retire",certainty="none"}).code or "IO"
+        return retirementStatus(db,false,false,code,0,reconcile)
+    end
+    return retirementStatus(db,code==false,false,code,0,reconcile)
+end
+local function retire(db)
+    db.retiring=true
+    if db.retirementRunning or db.binding or db.capture or db.writer or db.reading or db.dispatching then
+        return false,{closed=false,checked=false,code="BUSY",flags=0,reconcile=false}
+    end
+    local previous=db.retirement
+    if previous then
+        return retirementStatus(db,previous.ok,previous.checked,previous.code,previous.flags,previous.reconcile)
+    end
+    db.retirementRunning=true
+    local ok,status=retireIdle(db)
+    db.retirementRunning=nil
+    return ok,status
+end
 function M.connection(db)
     local owner={}
     function owner:capabilities() return cover(db) end
-    function owner:syncAndClose() return db:syncAndClose() end
+    function owner:retire() return retire(db) end
+    function owner:syncAndClose()
+        assert(not db.retirementRunning,"PERSIST.BUSY")
+        db.retirementRunning=true
+        local accepted,ok,flags=pcall(db.syncAndClose,db)
+        db.retirementRunning=nil
+        if not accepted then error(ok,0) end
+        if db.retiring then
+            retirementStatus(db,ok,true,not ok and "IO" or false,flags,not ok)
+        end
+        return ok,flags
+    end
     function owner:close()
-        assert(not db.binding,"PERSIST.BUSY")
-        return db:close()
+        assert(not db.binding and not db.retirementRunning,"PERSIST.BUSY")
+        db.retirementRunning=true
+        local accepted,err=pcall(db.close,db)
+        db.retirementRunning=nil
+        if not accepted then error(err,0) end
     end
     function owner:request(token,fn)
-        if db.binding or db.closed then
-            return false,require("persist.failure").describe("PERSIST.BUSY",{phase="begin",certainty="none"})
+        if db.retiring then
+            return false,failure.describe("PERSIST.DENIED",{phase="begin",certainty="none"})
+        end
+        if db.binding or db.closed or db.capture or db.writer or db.reading or db.dispatching then
+            return false,failure.describe("PERSIST.BUSY",{phase="begin",certainty="none"})
         end
         local b={token=token}
+        local certainty
         db.binding=b
         local ok,value=db:attempt(function()
             assert(token~=nil,"PERSIST.DENIED")
@@ -93,11 +162,19 @@ function M.connection(db)
             db.capture.phase="delivery"
             db.policy.live(db,"delivery")
             if db.env.checkKey then db.env:checkKey() end
+            if db.retiring then db.policy.live(db,"delivery") end
+            certainty=db.capture.certainty
             return result
         end)
         db.binding=nil
         b.token=nil
         db:_shutdown()
+        if db.retiring then
+            retire(db)
+            if ok then
+                return false,failure.describe("PERSIST.DENIED",{phase="delivery",certainty=certainty})
+            end
+        end
         return ok,value
     end
     return owner

@@ -15,7 +15,7 @@ Start with invalidated slots, stack temporaries and cleanup on errors. Add revoc
 == 4. Security configuration
 The open API accepts Standard as an explicit selection of existing behavior. Private, Sensitive and Secret are reserved and rejected before provider open.
 
-Implement trusted owner cleanup on idle lock or revocation before admitting Private. Test an idle lock with no subsequent request and require blocked delivery followed by checked teardown. Then define projection and retention contracts, cache limits and effective capacity reporting for the trusted owner. Admit Sensitive and Secret only after their underlying controls and placement pass qualification. Keep platform authorization in the host service.
+The trusted policy owner can now retire independently of client traffic. The host integrates its lock and revocation events with this operation. Keep Private unavailable until projection and lifecycle requirements can be enforced, including retirement of data already delivered to callers. Then define projection and retention contracts, cache limits and effective capacity reporting for the trusted owner. Admit Sensitive and Secret only after their underlying controls and placement pass qualification. Keep platform authorization in the host service.
 
 == 5. Hardware and cache qualification
 Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on real boards. Evaluate an authenticated encrypted secondary cache in external memory. Require evidence for freshness, power loss and failure handling before deployment.
