@@ -13,6 +13,7 @@ for backend in "$@"; do
     lua spec/cost/layout.lua "$backend" "$temp/dense-$backend"
     lua spec/sdk/reactive.lua "$backend" "$temp/live-$backend"
     lua spec/sdk/rebuild.lua "$backend" "$temp/rebuild-$backend"
+    if [ "$backend" != memory ]; then lua spec/sdk/maintenance.lua "$backend" "$temp/maintenance-$backend"; fi
     lua spec/run.lua "$backend" "$temp/db-$backend"
     lua spec/footprint/check.lua "$backend" "$temp/features-$backend"
     case "$backend" in tree|mapped) lua spec/reclaim/check.lua "$backend" "$temp/reclaim-$backend"; lua spec/footprint/space.lua "$backend" "$temp/space-$backend";; esac
@@ -26,4 +27,6 @@ for backend in "$@"; do
         lua spec/run.lua "$backend" "$temp/db-$backend" reopen
     fi
 done
+lua spec/sdk/maintenance-faults.lua "$temp/maintenance-fault"
+lua spec/sdk/maintenance-recovery.lua "$temp/maintenance-recovery"
 lua spec/faults.lua "$temp/damage"
