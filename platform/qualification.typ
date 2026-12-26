@@ -8,6 +8,10 @@ Select the desired Lua through PATH and PKG_CONFIG_PATH. Both must identify the 
 
 The native regression target stages private modules to avoid accidentally testing another build. The recovery target tests abrupt exits before and after root publication, a damaged root, replay and the encrypted pool limit. The report check validates all trial counts, ordering, statistics, checksum and generated files. A quick run is suitable for smoke testing. Full runs take several minutes. Run the million-row encrypted benchmark separately. The compact unencrypted formats have lower storage limits.
 
+== GitHub CI
+
+The macOS workflow runs the existing SDK tests, recovery checks and Typst/report verification through `make verify`. It also runs the small seven-provider workload as a correctness smoke check. Its timing samples are excluded from published comparisons. The workflow uses read-only repository permissions. Handset and board qualification use their separate environments.
+
 == Platform release checks
 Run `make qualify` from a clean disposable checkout with the handset source available through PHONE_ROOT (default under the user's home at feature-phone/software). The current scripts expect the project's macOS tools, Homebrew, an Arm bare-metal toolchain, Bash, patches, simulator build prerequisites, Git archives of apps and NuttX, the cached Lua tarball and a built Lua simulator. Configure PYTHON or LP_PYTHON with pexpect, NUTTX_SIM for the binary and LUA_SRC for the sanitizer source tree. Allow at least 10 GiB free and pinned dependency downloads.
 
