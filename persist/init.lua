@@ -353,6 +353,7 @@ function C:getMany(ids,opts)
     local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
     local rows=self.db:_read(function(t)
         local results={}
+        local read,decode=self.read,self.decode
         for i=1,n do
             local id=ids[i]
             local raw=t:get(key(self,id))
@@ -360,7 +361,8 @@ function C:getMany(ids,opts)
                 stats.lookups=stats.lookups+1
                 if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
             end
-            results[i]={id=id,found=raw~=nil,value=raw and self.decode(raw,id).data}
+            results[i]={id=id,found=raw~=nil,value=raw and
+                (read and read(raw,id) or decode(raw,id).data)}
         end
         return results
     end)
