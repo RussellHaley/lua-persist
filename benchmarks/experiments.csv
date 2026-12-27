@@ -36,3 +36,5 @@ Bounded Lua state,secure-state-prototype,scripts/secure-state.sh,Keep experiment
 Encrypted Sensitive GC,sensitive-mode,scripts/sensitive.py,Keep incremental and generational selectable,Host research with collector instrumentation
 Security mode facades,security-benchmark,benchmark-security,Measure Standard Private and inert Secret separately,Opaque-key probe with seven fresh trials
 Current Sensitive runtime,security-benchmark,sensitive-profile,Measure both collectors and arena pressure,Eight fresh trials with an explicit 8 MiB host arena
+Numeric record types,benchmark-refresh,benchmark-types,Compare integer and float payloads in compact records,Seven paired trials per managed configuration
+Random batch read attribution,read-profile,benchmark-read-profile,Use one-pass binary integer key encoding and retain binary64,Encrypted host profiling and paired SDK verification

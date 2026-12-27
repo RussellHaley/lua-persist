@@ -36,6 +36,8 @@ The profile reserves an explicit 8 MiB host-only arena. This is measurement head
 
 == Measured results
 
+For the latest host rerun, see `benchmark-refresh.typ` and the data in `benchmarks/results/refresh/`. The tables below record the original security benchmark results.
+
 Median p50 and p95 are microseconds. RSS and file size are MiB. Bulk phases have limited tail evidence even though point and denial phases have 1,000 samples.
 
 #table(columns:(1fr,1fr,1.2fr,1.2fr,0.8fr,0.8fr),

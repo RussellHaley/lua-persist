@@ -48,3 +48,12 @@ The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes with 
 Heap columns show live Lua bytes before, after and following one forced full collection per phase. Forced collection time is recorded outside timed operations and differs from automatic pauses. Native peak and cumulative issued bytes are per owner and reset at reopen. The policy owner does not expose internal counters. Negative sentinels mark unavailable counters. RSS and process Lua peak repeat across a trial. Lifecycle observations use no SQL equivalent and remain outside the main comparison.
 
 The million-row check separately runs the encrypted thirty-phase workload once. It uses 1,000 contacts and 1,000 jobs. The compact plaintext configurations have lower size ceilings. See `build/benchmarks/scale/million.log` for timing and resource fields. Treat one trial as a capacity check.
+
+
+== Separate numeric field measurements
+
+Run `make benchmark-types` for the paired integer and float workload. Both arms exercise the same SDK operations and retain the same integer IDs and sort keys. The changed payload field uses either a signed 32-bit integer or a Lua float. This suite measures the cost of that choice in managed records. The seven-engine matched contract continues to measure the existing inbox workload. See `docs/benchmark-refresh.typ` for the type workload, results and evidence paths.
+
+== Random batch read profiling
+
+Run `make benchmark-read-profile` to profile the encrypted 32-page inbox and the resident compact decoder. This diagnostic builds a separate inbox-only fixture and retains the matched random-100 ID schedule. Compare key construction, raw lookups, resident decoding and the public SDK call as separate measurements. See `docs/read-profile.typ` for methods, paired results and fixture caveats.

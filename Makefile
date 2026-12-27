@@ -193,7 +193,7 @@ rc3-phone:
 
 # Standalone host path. Platform reproduction remains opt-in.
 .NOTPARALLEL:
-.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security sensitive-profile report update-readme report-check
+.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security benchmark-types benchmark-read-profile sensitive-profile report update-readme report-check
 doctor:
 	bash platform/host/doctor.sh
 host: doctor
@@ -218,6 +218,11 @@ benchmark-quick benchmark-full: host
 	python3 benchmarks/report.py render build/benchmarks/$(@:benchmark-%=%)
 benchmark-scale: host
 	python3 benchmarks/scale.py
+benchmark-read-profile: host
+	python3 benchmarks/read_profile.py getmany
+	python3 benchmarks/read_profile.py float
+benchmark-types: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/numeric_crud.py'
 benchmark-security: host
 	python3 scripts/ram32.py check probe
 	bash -ec 'source platform/host/env.sh; python3 benchmarks/security.py'
