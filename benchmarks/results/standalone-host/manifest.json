@@ -1,0 +1,25 @@
+{
+  "revision": "4db6d3d8c8baa197dbbacb872b12d685cd1df0c9",
+  "supplemental_python": "3.9.6",
+  "supplemental_os": "macOS-26.6.2-arm64-arm-64bit",
+  "cpu": "Apple M4 Max",
+  "artifact_sha256": {
+    "lifecycle.csv": "6fb2cfd094cdaf05e95034b5e5ae6f7f780f357c440072275860da653dfb84df",
+    "mac-crypto-environment.json": "51416b29817ac03761699c821a1bd34d36c54e0205310242e7b52a28c1a0ff0a",
+    "mac-crypto-times.csv": "c46c6c9970cdd7b84ed8e6839c2907d70faceaff097b1d7767e6b3bc259183b5",
+    "mac-crypto-trials.json": "54caffb0e37798a45db3a6301bd04fdb2cc68b57a4e15dc7c83eb6c1c745ea0d",
+    "million.log": "05776509f942b889e406f2fe3d917b9c3b066f714a0f1596b2d925f2061bc3cf",
+    "numeric-crud.csv": "18bb3693676c96a5d300db9c941455ab830f08134b749d79a30e56c10722e3d9",
+    "numeric-environment.json": "6f70aab730895dc3e344e46b210ccc362cc8588d15176e949aea77cb842d962f",
+    "offline-10000.json": "0cc280e519a84e65982630151ae5eb2d306e816ef65343b23c3b84fd8b0f19e9",
+    "offline-100000.json": "6dd55e35537429c33f0a64f1cb80be5f59f1b307536a2bf8f9cf6ac89cdaebd8",
+    "random-read-environment.json": "276647e63ac082edfe621a10697ef7ce1d82a653d6f4b17e8548fd74ca6aba83",
+    "random-read.csv": "5a61c53cb052009c9cc282c19b19cea0903d1c88311bac3c9fe3abfe99246470",
+    "resident-decode-environment.json": "216720b505a6047d34a51b7dddcb36e8f03186fb9635a7c4cbc865e9ab7e367f",
+    "resident-decode.csv": "b475bcaa50454a63a5c88f0dbbcfc8e69629de80d7531e588644fae8e3fee133",
+    "retirement-environment.json": "befc0b7f04152b4cbfa7f8ec44a3644460a9391d7b6173f699a7b74bc71774b1",
+    "retirement.csv": "90c652e0b1f899383c3937f4374497acdb750a78390e0071c907d06e35f261da",
+    "sensitive-environment.json": "be692f7c1130f22b6ab5302484b68a5867aab62539f001a0b04ffec4f7910377",
+    "sensitive.csv": "4e63bce62f36612bfd869ca0635468bc730d9970bcabec3fa24e1fc4481852f4"
+  }
+}
