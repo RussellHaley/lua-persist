@@ -1,6 +1,22 @@
 /* Wire-compatible with persist.packed. Capture a private copy of the validated
  * field names and a byte per type. A high bit marks an optional field. */
+#include <float.h>
+#include <math.h>
 #include <stdint.h>
+_Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024,
+    "compact float fields require IEEE binary64 doubles");
+static void store_float64(unsigned char *p,double value) {
+    uint64_t bits;
+    memcpy(&bits,&value,sizeof bits);
+    for(int i=7;i>=0;i--) {p[i]=(unsigned char)bits;bits>>=8;}
+}
+static double load_float64(const unsigned char *p) {
+    uint64_t bits=0;
+    for(int i=0;i<8;i++) bits=(bits<<8)|p[i];
+    double value;
+    memcpy(&value,&bits,sizeof value);
+    return value;
+}
 static void store_be(unsigned char *p,uint32_t n,int len) {
     while(len){p[--len]=(unsigned char)n;n>>=8;}
 }
@@ -49,6 +65,11 @@ static int compact_encode(lua_State *L) {
             } else if(kind=='i'){
                 if(n+4>sizeof raw) return luaL_error(L,"PERSIST.VALUE_LIMIT");
                 store_be(raw+n,(uint32_t)integer32(L,-1),4);n+=4;
+            } else if(kind=='d'){
+                if(lua_type(L,-1)!=LUA_TNUMBER || lua_isinteger(L,-1))
+                    return luaL_error(L,"PERSIST.FLOAT");
+                if(n+8>sizeof raw) return luaL_error(L,"PERSIST.VALUE_LIMIT");
+                store_float64(raw+n,(double)lua_tonumber(L,-1));n+=8;
             } else {
                 if(lua_type(L,-1)!=LUA_TSTRING) return luaL_error(L,"PERSIST.BYTES");
                 size_t len;
@@ -96,6 +117,17 @@ static int compact_decode(lua_State *L) {
             if(len-pos<4) goto bad;
             if(take) lua_pushinteger(L,(int32_t)load_be(raw+pos,4));
             pos+=4;
+        } else if(kind=='d'){
+            if(len-pos<8) goto bad;
+            double encoded=load_float64(raw+pos);
+            if(sizeof(lua_Number)==sizeof(float) && isfinite(encoded) &&
+                (encoded>FLT_MAX || encoded< -FLT_MAX))
+                return luaL_error(L,"PERSIST.FLOAT_RANGE");
+            lua_Number value=(lua_Number)encoded;
+            if(sizeof(lua_Number)<sizeof(double) && encoded==encoded && (double)value!=encoded)
+                return luaL_error(L,"PERSIST.FLOAT_RANGE");
+            if(take) lua_pushnumber(L,value);
+            pos+=8;
         } else {
             if(len-pos<2) goto bad;
             size_t n=load_be(raw+pos,2);pos+=2;

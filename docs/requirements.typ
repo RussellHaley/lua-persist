@@ -212,3 +212,8 @@ Require an independent native-created Lua state using the bounded wiping allocat
 
 == Secret operations
 Require an explicitly qualified trusted provider and a declared set of operations. Accept only provider-validated opaque handles with no raw secret input or generic data path. Enforce a boolean or declared fixed-width decimal result and reject invalid output. Fence results when authority changes and retire through the host while idle. Fail closed if cleanup fails and allow retirement retry without admitting requests. Qualify physical custody and platform isolation separately.
+
+
+== Numeric value compatibility
+
+Classic and binary legacy values must preserve the Lua float subtype. Compact records must support required and optional declared float fields and allow their inclusion in covering projections. Existing integer values, keys and schemas retain their wire representation. A narrower Lua runtime must reject finite values it cannot represent exactly. Verify create, read, update, delete and reopen, and compare the native and portable compact layouts.

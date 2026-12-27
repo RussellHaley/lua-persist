@@ -54,9 +54,11 @@ if persist.isDirty(person) then
 end
 ```
 
+The maintainer prefers this draft-and-save syntax for editing an existing record. Change fields through ordinary Lua assignment and save the draft explicitly. `persist.save(person)` returns the new revision. If the saved record changed or was deleted after the draft was opened, it raises `PERSIST.CONFLICT`. Reload the record and reconcile the edits before trying again.
+
 Register a collection before accessing it through `tx`. Use `insert(row)`, `update(id, patch)` and `delete(id)` for writes. An update replaces supplied top-level fields. Use a draft to remove a field by assigning nil. A draft is valid outside transactions. Its metatable keeps field names available to the application, so save, revert and dirty checks are module functions. `get(id)` returns detached data or nil. `persist.revert(draft)` restores the last saved baseline.
 
-Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. Register the same indexes on every reopen. Rebuilding indexes requires an explicit migration. Records cannot contain shared child references, cycles, metatables, floating-point numbers or functions.
+Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. Register the same indexes on every reopen. Rebuilding indexes requires an explicit migration. Classic records accept plain acyclic tables and scalar values. Table keys are strings or signed 32-bit integers. Functions, threads and userdata cannot be stored directly.
 
 == Compose a query
 #table(columns:(1.25fr,2fr),
@@ -205,7 +207,18 @@ messages:insert({id=1, stamp=42, body="hello", read=false})
 assert(messages:where("stamp",42):first().read == false)
 db:close()
 ```
-Use a fresh path for this example. Reuse the exact schema on every open. The ID is implicit. Use signed 32-bit integers, byte strings and booleans. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+Use a fresh path for this example. Reuse the exact schema on every open. The ID is implicit. Use signed 32-bit integers, byte strings, booleans and explicitly declared float fields. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+
+=== Storing Lua floats
+
+Classic records and binary collections with `codec = "legacy"` store a Lua float directly, including values inside nested tables. With the compact codec, declare `{"loss", "float"}` in the field list and write `{id = 1, loss = 0.025}`. A float field requires a Lua float. Use `1.0` when the value is an exact whole number and should still have Lua’s float subtype. Pass the optional marker as the third element to allow absence.
+
+The wire payload uses eight bytes in IEEE binary64 order. Signed zero and infinities round-trip. NaN round-trips as NaN and Lua still compares it unequal to itself. NaN payload bits are runtime-dependent. On a Lua build with binary32 numbers, reads reject values that would lose precision with `PERSIST.FLOAT_RANGE`. Write precision is limited by the source Lua runtime.
+
+Float values can be read through an integer or string ID, included in a covering projection, or tested with a predicate such as `where(function(row) return row.loss < 0.1 end)`. Keep float fields out of ID and index declarations. Private projection and mutation allowlists, Sensitive and Secret host result types, and the restricted MessagePack and CBOR profiles keep their existing type contracts.
+
+Existing non-float bytes and schemas retain their encoding. Before deploying a float schema or writing floats into a classic collection, upgrade every process that might read it. Keep a pre-upgrade snapshot if older SDK readers must remain usable. Changing a compact field’s declared type requires a schema migration.
+
 
 Binary layout defaults to `codec="compact"`. Select `"legacy"`, `"cbor"` or `"msgpack"` for generic maps under binary keys. These choices persist per collection. Leave layout unset for classic databases. Keep the process locale fixed to C for stable sorting.
 

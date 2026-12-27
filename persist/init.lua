@@ -465,13 +465,13 @@ function C:edit(id)
     return require("persist.record").wrap(self,assert(self:_row(id),"PERSIST.MISSING"))
 end
 
--- Compact records have only scalar fields. Distinguish float input from
--- integral storage even when Lua would compare the two as equal.
+-- Compact records have only scalar fields. Preserve numeric subtypes
+-- and signed zero when coalescing changes.
 local function equal(c,a,b)
     if not c.flat then return codec.encode(a)==codec.encode(b) end
     if getmetatable(b) then return false end
     for k,v in pairs(b) do
-        if v~=a[k] or (type(v)=="number" and math.type(v)~="integer") then return false end
+        if not codec.sameScalar(a[k],v) then return false end
     end
     for k in pairs(a) do if b[k]==nil then return false end end
     return true

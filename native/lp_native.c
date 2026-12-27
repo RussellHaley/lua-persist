@@ -407,6 +407,7 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushboolean(L,1); lua_setfield(L,-2,"largeWindows");
     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
+    lua_pushboolean(L,1); lua_setfield(L,-2,"compactFloat");
     lua_pushcfunction(L,open_db); lua_setfield(L,-2,"open");
     lua_pushcfunction(L,now); lua_setfield(L,-2,"clock");
 #ifdef LP_SENSITIVE
