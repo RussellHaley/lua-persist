@@ -35,7 +35,10 @@ print("PASS security profile admission and standard compatibility")
 
 local guard={epoch="active"}
 function guard:authority() return self.epoch end
-function guard:valid(token) return token=="authorized" and self.epoch=="active" end
+function guard:valid(token,phase)
+    if phase=="delivery" and self.delivery then self.delivery() end
+    return token=="authorized" and self.epoch=="active"
+end
 function guard:authorize(request)
     if request.operation=="project" then
         assert(math.type(request.id)=="integer")
@@ -192,10 +195,25 @@ if arg[2]=="lab" then
     local insertedRevision=result
     ok,result=request(function(c) return c:deleteIf(3,insertedRevision) end)
     assert(ok and result==true)
-    assert(owner:retire())
+
+    ok,result=request(function(c) local _,revision=c:getWithRevision(1) return revision end)
+    assert(ok and math.type(result)=="integer")
+    local deliveredRevision=result
+    guard.delivery=function()
+        guard.delivery=nil
+        local pending,reason=owner:retire()
+        assert(not pending and reason.code=="BUSY")
+    end
+    ok,result=request(function(c) return c:updateIf(1,{visible="committed"},deliveredRevision) end)
+    assert(not ok and result.code=="DENIED" and result.certainty=="committed" and result.reconcile)
+    local retired,status=owner:retire()
+    assert(not retired and status.closed and status.reconcile)
+    local retryOK,retry=owner:retire()
+    assert(not retryOK and retry.closed and retry.reconcile)
+
     seed=persist.open(indexPath,standard)
     rows=seed:collection("items",entry.schema)
-    assert(rows:get(1).visible=="d" and rows:get(1).secret=="keep" and not rows:get(3))
+    assert(rows:get(1).visible=="committed" and rows:get(1).secret=="keep" and not rows:get(3))
     assert(seed:syncAndClose())
     print("PASS encrypted Private ordered projection and conditional writes")
 

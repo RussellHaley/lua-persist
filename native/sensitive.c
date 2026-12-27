@@ -106,7 +106,8 @@ static int close_owner(lua_State *L) {
     lua_pop(L, 1);
     lua_getfield(L, 4, "reconcile");
     luaL_checktype(L, -1, LUA_TBOOLEAN);
-    status.reconcile = lua_toboolean(L, -1) || !status.owner_closed || status.flags != 0;
+    status.reconcile = s->retirement.reconcile || lua_toboolean(L, -1) ||
+        !status.owner_closed || status.flags != 0;
     lua_pop(L, 1);
     s->retirement = status;
     s->retirement_code = lua_toboolean(L, 3) && status.owner_closed &&
@@ -345,6 +346,7 @@ lp_sensitive_code lp_sensitive_request(lp_sensitive_session *s, int64_t grant, u
         }
     }
     s->running=0;
+    if (call.outcome.reconcile) s->retirement.reconcile=1;
     if (s->retiring) lp_sensitive_retire(s, NULL);
 
 done:

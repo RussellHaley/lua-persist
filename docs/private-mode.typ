@@ -57,3 +57,7 @@ This is an isolated host candidate using the handset's key and storage component
 == Release boundary
 
 Use 0.4.0 for the first supported security-mode release. The SDK gains a new public selection and capability contract, along with host responsibilities for provisioning, authority and delivery. Existing 0.3 stores keep their encoding. Qualification for 0.4 covers hosted activation, stale deliveries, failure cases and version rollback. RC4 stays available while these changes are under development.
+
+== Performance measurement
+
+Run `make benchmark-security` for the separate seven-trial Standard/Private/inert-Secret contract. It measures projected reads, batches, ordered reads, conditional writes, denials and checked reopen without changing the published Standard v2 workload. See `security-benchmark.typ` for the measurements and interpretation limits.
