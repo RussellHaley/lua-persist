@@ -22,7 +22,7 @@ assert(messages:get(1)==nil)
 db:close()
 ```
 
-For installation from a local checkout use `luarocks make lua-persist-0.3.0rc4-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
+The latest release tag is `v0.3.0rc4`. Its rockspec is `lua-persist-0.3.0rc4-1.rockspec`. The next planned security-mode release is `0.4.0`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
 
 The development SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
 
@@ -58,6 +58,9 @@ Standalone host runs are the active benchmark track. Handset-dependent simulator
 
 ## Latest matched benchmarks
 
+The [standalone host refresh](docs/standalone-host-benchmarks.typ) covers million-row capacity, SDK lifecycle, numeric CRUD, Mac crypto providers, read profiling, Sensitive, trusted retirement and offline rebuilds. The matched tables below come from the committed SDK revision recorded in the run metadata.
+
+
 The [NuttX WolfCrypt comparison](docs/wolfcrypt.typ) measured **1.908 ms with Mbed TLS** and **2.233 ms with WolfCrypt 5.5.4** for random batches of 100. Peak heap and final file sizes were close. The report also maps the U5 and N6 hardware AES-GCM paths and records the U5 lab adapter’s cross-build check.
 
 The [crypto provider comparison](docs/crypto-provider.typ) measured random-100 P50 at **0.283 ms with Mac OpenSSL**, **0.883 ms with Mac Mbed TLS**, and **2.035 ms through the NuttX handset callback**. The report includes CRUD, peak memory, live stack watermarks and file size for the same 10,000-row workload.
@@ -72,7 +75,7 @@ The [random-100 study](benchmarks/random100.typ) retained the original cache pol
 
 <!-- benchmark:start -->
 
-Contract v2 · 2026-12-27 · Apple M4 Max · c9e7951a67
+Contract v2 · 2026-12-27 · Apple M4 Max · 4db6d3d8c8
 
 Times are medians of trial medians per whole group. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Only LP LZ4 + AES is encrypted. Repeated message bodies favor compression.
 
@@ -82,85 +85,85 @@ Times are medians of trial medians per whole group. Single uses dispersed keys. 
 
 | Path | Single | Random | Last 20 | Phone | 20 IDs |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 3.50 | 3.29 | 9.71 | 6.96 | 7.71 |
-| C SQLite | 6.21 | 5.88 | 9.21 | 5.54 | 7.29 |
-| Lua SQLite | 6.46 | 6.46 | 15.12 | 5.50 | 8.04 |
-| LP SQLite | 8.54 | 8.00 | 46.00 | 12.42 | 42.46 |
-| LP LMDB | 4.21 | 3.58 | 38.88 | 7.33 | 38.00 |
-| LP Native | 3.21 | 3.00 | 9.75 | 4.21 | 7.62 |
-| LP LZ4 | 4.29 | 4.08 | 9.71 | 6.29 | 7.62 |
+| LP LZ4 + AES | 3.42 | 3.25 | 9.62 | 6.29 | 7.71 |
+| C SQLite | 5.58 | 5.12 | 8.92 | 4.71 | 6.42 |
+| Lua SQLite | 6.38 | 5.96 | 15.71 | 5.75 | 8.00 |
+| LP SQLite | 7.25 | 7.71 | 47.88 | 12.04 | 44.29 |
+| LP LMDB | 4.04 | 3.42 | 38.33 | 6.88 | 38.00 |
+| LP Native | 3.17 | 3.00 | 9.71 | 4.21 | 7.62 |
+| LP LZ4 | 4.29 | 4.04 | 9.71 | 6.21 | 7.58 |
 
 #### Read groups, µs
 
 | Path | 100 gets | 100 batch | 1k gets | 1k batch |
 |---|---:|---:|---:|---:|
-| LP LZ4 + AES | 333.71 | 300.96 | 1,309.42 | 1,110.50 |
-| C SQLite | 576.88 | 112.67 | 4,883.25 | 422.50 |
-| Lua SQLite | 632.75 | 155.71 | 5,511.00 | 813.50 |
-| LP SQLite | 821.71 | 248.08 | 6,713.17 | 1,335.79 |
-| LP LMDB | 340.17 | 185.58 | 3,215.88 | 1,543.96 |
-| LP Native | 288.96 | 265.25 | 1,263.42 | 1,086.88 |
-| LP LZ4 | 364.38 | 342.21 | 1,314.83 | 1,124.38 |
+| LP LZ4 + AES | 323.75 | 293.38 | 1,322.29 | 995.04 |
+| C SQLite | 539.38 | 117.58 | 4,305.71 | 420.67 |
+| Lua SQLite | 628.00 | 163.25 | 4,873.42 | 794.88 |
+| LP SQLite | 778.46 | 245.92 | 5,562.96 | 1,226.00 |
+| LP LMDB | 331.12 | 163.38 | 3,130.88 | 1,365.92 |
+| LP Native | 285.79 | 250.29 | 1,280.88 | 929.04 |
+| LP LZ4 | 365.17 | 332.21 | 1,297.92 | 961.25 |
 
 #### Create, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 216.38 | 314.04 | 1,588.79 | 22,158.58 | 13,292.46 |
-| C SQLite | 236.96 | 293.62 | 1,359.12 | 25,757.71 | 13,307.25 |
-| Lua SQLite | 227.79 | 273.71 | 1,312.29 | 25,304.08 | 12,662.88 |
-| LP SQLite | 293.75 | 513.54 | 2,590.29 | 30,559.12 | 24,064.83 |
-| LP LMDB | 203.58 | 292.92 | 1,348.71 | 20,213.29 | 12,024.46 |
-| LP Native | 157.96 | 231.79 | 1,261.33 | 15,810.25 | 10,543.25 |
-| LP LZ4 | 221.25 | 313.17 | 1,572.42 | 20,101.92 | 13,999.96 |
+| LP LZ4 + AES | 219.54 | 339.12 | 1,544.00 | 23,316.04 | 14,073.08 |
+| C SQLite | 239.29 | 288.83 | 1,468.25 | 24,333.83 | 12,888.54 |
+| Lua SQLite | 271.83 | 275.96 | 1,536.50 | 28,286.54 | 12,124.46 |
+| LP SQLite | 292.04 | 517.46 | 2,459.58 | 30,497.12 | 24,426.08 |
+| LP LMDB | 230.96 | 313.33 | 1,401.42 | 22,176.58 | 13,436.46 |
+| LP Native | 157.04 | 248.50 | 1,392.67 | 16,144.00 | 11,147.96 |
+| LP LZ4 | 245.54 | 353.92 | 1,686.75 | 21,306.88 | 17,769.54 |
 
 #### Update, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 185.79 | 339.88 | 1,735.83 | 19,102.58 | 14,567.42 |
-| C SQLite | 234.42 | 242.58 | 1,052.79 | 21,165.33 | 9,854.46 |
-| Lua SQLite | 220.42 | 230.75 | 962.08 | 23,679.75 | 9,506.33 |
-| LP SQLite | 270.79 | 455.67 | 2,211.21 | 27,426.17 | 18,655.92 |
-| LP LMDB | 164.29 | 302.79 | 1,512.54 | 16,261.79 | 13,955.83 |
-| LP Native | 143.00 | 298.08 | 1,510.33 | 14,077.83 | 13,057.88 |
-| LP LZ4 | 171.33 | 344.00 | 1,909.75 | 17,184.88 | 14,820.42 |
+| LP LZ4 + AES | 191.79 | 350.21 | 1,779.54 | 19,093.67 | 14,782.92 |
+| C SQLite | 230.88 | 242.92 | 1,146.71 | 24,912.17 | 9,969.58 |
+| Lua SQLite | 246.96 | 229.33 | 1,162.79 | 24,798.21 | 9,830.83 |
+| LP SQLite | 272.92 | 451.67 | 2,128.79 | 27,933.00 | 19,672.54 |
+| LP LMDB | 177.67 | 323.42 | 1,736.54 | 16,222.71 | 14,752.12 |
+| LP Native | 153.00 | 319.38 | 1,553.88 | 15,308.42 | 13,887.25 |
+| LP LZ4 | 201.38 | 356.08 | 2,008.79 | 20,782.42 | 18,448.62 |
 
 #### Delete, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 230.79 | 322.42 | 1,568.88 | 21,425.38 | 12,313.67 |
-| C SQLite | 235.92 | 279.46 | 1,373.38 | 24,147.58 | 12,086.92 |
-| Lua SQLite | 236.08 | 265.00 | 1,251.08 | 25,216.38 | 12,350.58 |
-| LP SQLite | 290.79 | 499.38 | 2,196.25 | 28,398.38 | 18,761.96 |
-| LP LMDB | 216.25 | 274.00 | 1,162.83 | 19,406.29 | 11,371.58 |
-| LP Native | 158.62 | 263.50 | 1,396.38 | 17,808.67 | 11,587.71 |
-| LP LZ4 | 200.54 | 282.04 | 1,565.08 | 20,523.83 | 12,125.96 |
+| LP LZ4 + AES | 240.12 | 372.33 | 1,613.21 | 22,105.08 | 12,620.21 |
+| C SQLite | 242.42 | 302.62 | 1,454.08 | 23,608.38 | 13,915.00 |
+| Lua SQLite | 290.62 | 317.79 | 1,571.75 | 24,493.12 | 12,692.17 |
+| LP SQLite | 298.42 | 484.08 | 2,232.62 | 29,182.83 | 20,271.21 |
+| LP LMDB | 228.08 | 343.96 | 1,573.67 | 22,219.29 | 12,647.83 |
+| LP Native | 179.83 | 277.88 | 1,399.38 | 18,573.25 | 12,257.62 |
+| LP LZ4 | 233.62 | 324.46 | 1,825.62 | 24,175.42 | 16,527.21 |
 
 #### Random single reads, µs
 
 | Path | P50 | P95 | P99 | Worst |
 |---|---:|---:|---:|---:|
-| LP LZ4 + AES | 3.29 | 4.21 | 7.75 | 47.17 |
-| C SQLite | 5.88 | 9.33 | 11.04 | 55.58 |
-| Lua SQLite | 6.46 | 10.96 | 14.12 | 83.29 |
-| LP SQLite | 8.00 | 11.00 | 15.50 | 83.17 |
-| LP LMDB | 3.58 | 4.62 | 11.00 | 44.83 |
-| LP Native | 3.00 | 3.75 | 7.21 | 84.04 |
-| LP LZ4 | 4.08 | 4.83 | 7.54 | 45.29 |
+| LP LZ4 + AES | 3.25 | 4.17 | 7.75 | 59.83 |
+| C SQLite | 5.12 | 6.58 | 9.71 | 254.29 |
+| Lua SQLite | 5.96 | 7.79 | 13.62 | 59.96 |
+| LP SQLite | 7.71 | 10.67 | 15.96 | 1,010.58 |
+| LP LMDB | 3.42 | 4.62 | 10.54 | 54.04 |
+| LP Native | 3.00 | 3.75 | 8.62 | 97.21 |
+| LP LZ4 | 4.04 | 5.12 | 7.58 | 51.71 |
 
 #### Resources per process
 
 | Path | RSS MiB | Lua KiB | SQL KiB | Tree KiB | Disk MiB |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 7.30 | 1,081.08 | – | 239.05 | 6.48 |
-| C SQLite | 3.39 | – | 186.86 | – | 14.75 |
-| Lua SQLite | 4.78 | 186.63 | 186.86 | – | 14.75 |
-| LP SQLite | 6.23 | 795.91 | 159.70 | – | 21.64 |
-| LP LMDB | 36.77 | 963.52 | – | – | 33.64 |
-| LP Native | 5.19 | 1,080.41 | – | 158.11 | 21.45 |
-| LP LZ4 | 5.36 | 1,056.96 | – | 174.76 | 7.70 |
+| LP LZ4 + AES | 7.42 | 1,086.91 | – | 239.05 | 6.48 |
+| C SQLite | 3.36 | – | 186.86 | – | 14.75 |
+| Lua SQLite | 4.77 | 186.63 | 186.86 | – | 14.75 |
+| LP SQLite | 6.42 | 1,004.81 | 159.70 | – | 21.64 |
+| LP LMDB | 36.77 | 1,037.17 | – | – | 33.64 |
+| LP Native | 5.27 | 1,079.19 | – | 158.11 | 21.45 |
+| LP LZ4 | 5.34 | 1,077.43 | – | 174.76 | 7.70 |
 
 Peak allocator components overlap RSS. Disk is final logical size. [Full trial data](benchmarks/results/latest/trials.csv) · [Method](benchmarks/specification.typ) · [Typst](benchmarks/reports/latest.typ)
 

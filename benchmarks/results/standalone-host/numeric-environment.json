@@ -1,0 +1,27 @@
+{
+  "contract": 1,
+  "population": 10000,
+  "trials": 7,
+  "sources": {
+    "benchmarks/numeric_crud.py": "bed608a80cd41f3710ea2e410cead0693678e9a66d5b6ece7f624664bb8c055b",
+    "benchmarks/numeric_crud.lua": "0a0dbbff2d91846eacd8456f167445eaf97d66f6b5716c070626d55e63c18ea5",
+    "build/host/runner": "9f30a0a2cc8c3e20cbae26b16111f8f2b5801e16cd876e2b0fe0475b60df1ac8",
+    "build/host/lp_native.so": "40f30a1c5918a54acdd4635df8d0d20faa0cf67bd811aad7e53a4e3f791c0f91",
+    "build/host/pool/lp_native.so": "a63cc5bc182e7017375a41723d03ec94a49cde5ba39678985451adecaa881d16",
+    "build/host/lp_lmdb.so": "ea290891442e0418c528433aed6e7fa2720f1b7255b1eb7a97ce62d5eb6fbd63"
+  },
+  "revision": "4db6d3d8c8baa197dbbacb872b12d685cd1df0c9",
+  "dirty": false,
+  "os": "macOS-26.6.2-arm64-arm-64bit",
+  "machine": "arm64",
+  "cpu": "Apple M4 Max",
+  "libraries": {
+    "lua": "5.5.1",
+    "sqlite3": "3.55.0",
+    "openssl": "3.5.10",
+    "libzstd": "1.6.0"
+  },
+  "python": "3.9.6",
+  "utc": "2026-12-27T06:30:48.526747+00:00",
+  "sha256": "18bb3693676c96a5d300db9c941455ab830f08134b749d79a30e56c10722e3d9"
+}
