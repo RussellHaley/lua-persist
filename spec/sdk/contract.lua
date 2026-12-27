@@ -52,6 +52,16 @@ fails("PLAN",function() q:thenBy("id"):page(12) end)
 fails("PROJECTION",function() q:select({"id","id"}) end)
 local many=c:getMany({2,90,2})
 assert(many[1].found and not many[2].found and many[3].value.id==2 and many[1].value~=many[3].value)
+local keys=db:collection("batchKeys",binary and {slot=2,fields={{"label","bytes"}}} or {})
+local low,high,text=-2147483647-1,2147483647,"id\0suffix"
+for _,id in ipairs({low,high,text}) do keys:insert({id=id,label="present"}) end
+local batch,stats=keys:getMany({high,low,text,0,high},{stats=true})
+assert(batch[1].value.id==high and batch[2].value.id==low and batch[3].value.id==text)
+assert(not batch[4].found and batch[4].id==0 and batch[5].value~=batch[1].value)
+assert(stats.lookups==5 and stats.found==4 and stats.decodedBytes>0 and stats.physicalBytes==false)
+fails("INTEGER",function() keys:getMany({1.25}) end)
+fails("ID",function() keys:getMany({false}) end)
+
 assert(not pcall(db.transaction,db,function() c:update(36,{archived=true}) error("rollback") end))
 assert(q:first().id==36)
 local row,revision=c:getWithRevision(36)

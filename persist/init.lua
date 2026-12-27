@@ -429,11 +429,16 @@ function C:getMany(ids,opts)
         ids=copy
     end
     local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
+    -- Build the binary integer primary key in one allocation. Other IDs
+    -- use the same validation and key construction as point reads.
+    local prefix,pack=self.binary and self.prefix,string.pack
     local rows=self.db:_read(function(t)
         local results={}
         for i=1,n do
             local id=ids[i]
-            local raw=t:get(key(self,id))
+            local primary=prefix and math.type(id)=="integer" and id>=-2147483647-1 and id<=2147483647
+                and pack(">c3Bi4",prefix,105,id~(-2147483647-1)) or key(self,id)
+            local raw=t:get(primary)
             if stats then
                 stats.lookups=stats.lookups+1
                 if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
