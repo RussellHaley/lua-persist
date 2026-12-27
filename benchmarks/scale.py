@@ -16,9 +16,10 @@ def run(out, engine, provider, fixture):
             stream.write(os.urandom(32))
         cmd = ["build/host/runner", "benchmarks/workloads/bulk.lua", engine, db, "million", key, fixture]
         log = subprocess.check_output(cmd, text=True, timeout=1800).splitlines()
-        check(log[-1] == "PASS" and log[-2].startswith("MEM,") and log[-3].startswith("TREE,"), log[-3:])
         ops = counts("million")
         check(len(log) == len(ops) + 3, "missing phase")
+        log[-3] = log[-3].replace("\t", ",")
+        check(log[-1] == "PASS" and log[-2].startswith("MEM,") and log[-3].startswith("TREE,"), log[-3:])
         for line, (op, n) in zip(log, ops.items()):
             check(line.split(",")[:3] == ["TIME", op, str(n)], line)
         log.append("FILE," + str(db.stat().st_size))

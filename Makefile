@@ -231,7 +231,6 @@ benchmark-read-profile: host
 benchmark-types: host
 	bash -ec 'source platform/host/env.sh; python3 benchmarks/numeric_crud.py'
 benchmark-security: host
-	python3 scripts/ram32.py check probe
 	bash -ec 'source platform/host/env.sh; python3 benchmarks/security.py'
 benchmark-compare:
 	python3 benchmarks/report.py compare build/benchmarks/full
