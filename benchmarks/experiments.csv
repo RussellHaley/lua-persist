@@ -34,3 +34,5 @@ Trusted idle cleanup,idle-cleanup-benchmark,benchmarks/retire.py,Keep the truste
 Encrypted cache residue,native-cache-cleanup,benchmark-sdk,Clear detached encrypted frame slots,Host latency and synthetic slot checks
 Bounded Lua state,secure-state-prototype,scripts/secure-state.sh,Keep experimental after measuring allocator overhead,Host allocator workload separate from database
 Encrypted Sensitive GC,sensitive-mode,scripts/sensitive.py,Keep incremental and generational selectable,Host research with collector instrumentation
+Security mode facades,security-benchmark,benchmark-security,Measure Standard Private and inert Secret separately,Opaque-key probe with seven fresh trials
+Current Sensitive runtime,security-benchmark,sensitive-profile,Measure both collectors and arena pressure,Eight fresh trials with an explicit 8 MiB host arena

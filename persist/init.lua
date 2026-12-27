@@ -163,6 +163,7 @@ function P.open(path,opts)
     db.legacySource=opts.legacySource
     db.privateCollections=private
     db.sensitiveGC=sensitiveGC
+    db.reconcileRequired=false
     db.binary=opts.layout=="binary"
     db.slots={}
     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")

@@ -1,7 +1,12 @@
 #!/usr/bin/env python3
 """Build the optional Sensitive host interface against the test key authority."""
 import argparse
+import csv
+import datetime
+import json
 import os
+import platform
+import statistics
 from pathlib import Path
 import shlex
 import subprocess
@@ -10,7 +15,10 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode", choices=("check", "sanitize"), nargs="?", default="check")
+parser.add_argument("mode", choices=("check", "sanitize", "profile"), nargs="?", default="check")
+parser.add_argument("--trials", type=int, default=8, help="fresh processes per GC mode in profile mode")
+parser.add_argument("--arena-bytes", type=int, default=8*1024*1024,
+    help="bounded host-only arena size for profile mode (default: 8 MiB)")
 parser.add_argument("--pkg-config", default=os.environ.get("PKG_CONFIG", "pkg-config"))
 parser.add_argument("--lua-source", type=Path, help="optional directory with upstream Lua onelua.c")
 args = parser.parse_args()
@@ -55,7 +63,11 @@ with tempfile.TemporaryDirectory(prefix="sensitive-runtime-", dir=build) as tmp:
     flags = ["-O1", "-g"] if args.mode == "sanitize" else ["-O2"]
     if args.mode == "sanitize":
         flags.extend(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
-    subprocess.run([
+    if args.mode == "profile":
+        if args.arena_bytes < 4096 or args.arena_bytes % 4096:
+            parser.error("--arena-bytes must be a positive multiple of 4096")
+        flags.append(f"-DLP_SENSITIVE_PROFILE_ARENA={args.arena_bytes}")
+    compile_command = [
         os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Wextra", "-Werror",
         *flags, "-DLP_SENSITIVE", "-DLP_FRAMES", "-DLP_HOST_TRANSFORMS",
         "-DLP_INTERNAL_RAM32", "-DLP_RAM32_HOST_TEST", "-DLZ4_MEMORY_USAGE=12",
@@ -64,6 +76,58 @@ with tempfile.TemporaryDirectory(prefix="sensitive-runtime-", dir=build) as tmp:
         "spec/sdk/sensitive-runtime.c", "native/sensitive.c", "native/tree.c", str(lz4 / "lz4.c"),
         *lua_sources, *pkg("--libs", *packages), *lua_libs,
         "-o", str(out / "runtime"),
-    ], check=True)
-    subprocess.run([out / "runtime", out / "sensitive.lpt"],
-                   env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1"), check=True)
+    ]
+    subprocess.run(compile_command, check=True)
+    if args.mode == "profile":
+        if args.trials < 1:
+            parser.error("--trials must be positive")
+        destination = build / "sensitive"
+        destination.mkdir(exist_ok=True)
+        rows = []
+        expected = ["open", "deny", "point", "update100", "close"]
+        for trial in range(1, args.trials + 1):
+            for gc in (1, 2):
+                with tempfile.TemporaryDirectory(prefix=f"profile-{gc}-", dir=destination) as work:
+                    output = subprocess.check_output([
+                        out / "runtime", Path(work) / "sensitive.lpt", "profile", str(gc),
+                    ], text=True, timeout=600, env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1"))
+                    lines = output.splitlines()
+                    if not lines or lines[-1] != "PASS":
+                        raise RuntimeError(f"Sensitive profile failed for GC {gc}")
+                    usage = next(line.split(",") for line in lines if line.startswith("USAGE,"))
+                    mem = lines[-2].split(",")
+                    times = [line.split(",") for line in lines if line.startswith("TIME,")]
+                    if [fields[1] for fields in times] != expected or len(mem) != 5:
+                        raise RuntimeError("invalid Sensitive profile output")
+                    file_bytes = (Path(work) / "sensitive.lpt").stat().st_size
+                    for fields in times:
+                        rows.append([trial, gc, fields[1], *map(int, fields[2:]),
+                            int(mem[1]), *map(int, usage[2:]), file_bytes])
+                    print(f"trial {trial} gc {gc}", flush=True)
+        fields = "trial gc operation n total_ns p50_ns p95_ns p99_ns max_ns rss_bytes arena_reserved arena_live arena_peak arena_rejected longest_scan file_bytes".split()
+        with (destination / "runtime-trials.csv").open("w") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            writer.writerow(fields)
+            writer.writerows(rows)
+        environment = {
+            "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()),
+            "os": platform.platform(), "python": platform.python_version(),
+            "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            "arena_bytes": args.arena_bytes,
+            "build_command": compile_command,
+        }
+        (destination / "runtime-environment.json").write_text(json.dumps(environment, indent=2) + "\n")
+        print("gc operation p50_us p95_us arena_peak_MiB file_MiB")
+        for gc in (1, 2):
+            for operation in expected:
+                selected = [row for row in rows if row[1] == gc and row[2] == operation]
+                p50 = statistics.median(row[5] for row in selected) / 1000
+                p95 = statistics.median(row[6] for row in selected) / 1000
+                peak = statistics.median(row[12] for row in selected) / 1048576
+                size = statistics.median(row[15] for row in selected) / 1048576
+                print(f"{gc} {operation} {p50:.3f} {p95:.3f} {peak:.3f} {size:.3f}")
+        print(f"PASS {len(rows)} current Sensitive runtime phases")
+    else:
+        subprocess.run([out / "runtime", out / "sensitive.lpt"],
+                       env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1"), check=True)
