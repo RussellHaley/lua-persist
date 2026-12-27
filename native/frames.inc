@@ -14,7 +14,7 @@ extern int lp_stm32_frame(unsigned char *,unsigned char *,const unsigned char *,
 #if defined(__ARM_FEATURE_SIMD32)
 #include <arm_acle.h>
 #endif
-#if defined(LP_HOST_TRANSFORMS) && defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR>=3 && !defined(LIBRESSL_VERSION_NUMBER)
+#if defined(LP_HOST_TRANSFORMS) && !defined(LP_HOST_MBED) && defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR>=3 && !defined(LIBRESSL_VERSION_NUMBER)
 #define LP_FETCHED_GCM 1
 #endif
 typedef struct Frames {
@@ -26,7 +26,7 @@ typedef struct Frames {
 #ifdef LP_FETCHED_GCM
     EVP_CIPHER *cipher;
 #endif
-#ifdef LP_MBED_SIM
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
     mbedtls_gcm_context gcm;
 #endif
 #ifdef LP_HOST_TRANSFORMS
@@ -48,7 +48,7 @@ static void frames_free(Tree *t,Frames *f) {
 #ifdef LP_HOST_TRANSFORMS
     ZSTD_freeCCtx(f->zc); ZSTD_freeDCtx(f->zd);
 #endif
-#ifdef LP_MBED_SIM
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
     mbedtls_gcm_free(&f->gcm);
 #endif
     wipe(f,sizeof *f); tree_free(t,LP_TRANSFORM,f,sizeof *f);
@@ -56,7 +56,7 @@ static void frames_free(Tree *t,Frames *f) {
 static Frames *frames_open(Tree *t,const char *method,const char *keyfile,const LPKeyRef *ref) {
     Frames *f=tree_alloc(t,LP_TRANSFORM,sizeof *f);
     if (!f) return NULL;
-#ifdef LP_MBED_SIM
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
     mbedtls_gcm_init(&f->gcm);
 #endif
     if (!method || !strcmp(method,"pack")) f->method=PACK;
@@ -92,6 +92,9 @@ static Frames *frames_open(Tree *t,const char *method,const char *keyfile,const 
         /* This provider descriptor has no per-frame key or nonce state. */
         f->cipher=EVP_CIPHER_fetch(NULL,"AES-256-GCM",NULL);
         if (!f->cipher) goto fail;
+#endif
+#ifdef LP_HOST_MBED
+        if (mbedtls_gcm_setkey(&f->gcm,MBEDTLS_CIPHER_ID_AES,f->key,256)) goto fail;
 #endif
         f->sealed=1;
 #elif defined(LP_MBED_SIM) && defined(CONFIG_ARCH_SIM) && defined(CONFIG_HOST_MACOS)
@@ -131,7 +134,16 @@ static int protect(Frames *f,int enc,int length) {
         if (rc) wipe(f->plain,sizeof f->plain);
         return rc;
     }
-#ifdef LP_HOST_TRANSFORMS
+#if defined(LP_HOST_MBED)
+    unsigned char *h=f->wire,*tag=h+32,*text=h+HDR;
+    if (enc) {
+        if (RAND_bytes(h+16,12)!=1) return -1;
+        return mbedtls_gcm_crypt_and_tag(&f->gcm,MBEDTLS_GCM_ENCRYPT,length,
+            h+16,12,h,32,f->plain,text,16,tag);
+    }
+    int rc=mbedtls_gcm_auth_decrypt(&f->gcm,length,h+16,12,h,32,tag,16,text,f->plain);
+    return rc==MBEDTLS_ERR_GCM_AUTH_FAILED?1:rc;
+#elif defined(LP_HOST_TRANSFORMS)
     unsigned char *h=f->wire,*tag=h+32,*text=h+HDR;
     unsigned char *in=enc?f->plain:text,*out=enc?text:f->plain;
     EVP_CIPHER_CTX *ctx=EVP_CIPHER_CTX_new();

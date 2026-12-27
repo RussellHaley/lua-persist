@@ -2,7 +2,7 @@
 
 python3 benchmarks/numeric_crud.py [--quick]
 Outputs build/benchmarks/types/{trials.csv,environment.json}; quick uses a
-separate types-quick directory. Full runs 7 rotations of 10 fresh processes.
+separate types-quick directory. Full runs 7 rotations of 12 fresh processes.
 No timing runs should overlap builds or other benchmarks. Main-file logical
 length excludes auxiliary files. RSS and Lua allocator peaks cover the process.
 """
@@ -17,7 +17,7 @@ import platform
 import subprocess
 import tempfile
 
-ENGINES = ["sqlite", "lmdb", "compact", "lz4", "aes"]
+ENGINES = ["sqlite", "lmdb", "compact", "lz4", "mbedtls", "aes"]
 PAIRS = [(engine, kind) for engine in ENGINES for kind in ("integer", "float")]
 OPS = {"get": 500, "latest20": 100, "many100": 40,
        "create1": 100, "update1": 100, "delete1": 100}
@@ -47,7 +47,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     sources = [Path("benchmarks/numeric_crud.py"), Path("benchmarks/numeric_crud.lua"),
                *map(Path, ("build/host/runner", "build/host/lp_native.so",
-                           "build/host/pool/lp_native.so", "build/host/lp_lmdb.so"))]
+                           "build/host/pool/lp_native.so", "build/host/pool-mbedtls/lp_native.so", "build/host/lp_lmdb.so"))]
     hashes = {str(p): digest(p) for p in sources}
     n, repetitions = (1000, 1) if args.quick else (10000, 7)
     meta = dict(contract=1, population=n, trials=repetitions, sources=hashes,

@@ -4,12 +4,13 @@ package.path="./?.lua;./?/init.lua"
 package.cpath="./build/host/?.so"
 local engine,kind,path,key,n=arg[1],arg[2],arg[3],arg[4],assert(tonumber(arg[5]))
 assert(kind=="integer" or kind=="float")
-local tree=engine=="compact" or engine=="lz4" or engine=="aes"
+local tree=engine=="compact" or engine=="lz4" or engine=="aes" or engine=="mbedtls"
 if engine=="aes" then package.cpath="./build/host/pool/?.so;"..package.cpath end
+if engine=="mbedtls" then package.cpath="./build/host/pool-mbedtls/?.so;"..package.cpath end
 local p=require("persist")
 local opts={provider=tree and "tree" or engine,layout="binary"}
-if engine=="aes" or engine=="lz4" then opts.compression="lz4" end
-if engine=="aes" then opts.encryption={keyFile=key} end
+if engine=="aes" or engine=="mbedtls" or engine=="lz4" then opts.compression="lz4" end
+if engine=="aes" or engine=="mbedtls" then opts.encryption={keyFile=key} end
 local schema={slot=1,indexes={"stamp"},fields={{"stamp","integer"},{"value",kind}}}
 local db,c
 local sqlitePeak,peakPages=0,0

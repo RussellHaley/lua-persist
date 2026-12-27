@@ -90,7 +90,7 @@ def main():
         env = dict(os.environ, LUA_PATH=f"{ROOT}/?.lua;{ROOT}/?/init.lua;;",
                    LUA_CPATH=f"{work}/?.so;;")
         for trial in range(1, args.trials + 1):
-            order = ("openssl", "mbedtls") if trial % 2 else ("mbedtls", "openssl")
+            order = ("mbedtls", "openssl") if trial % 2 else ("openssl", "mbedtls")
             for position, provider in enumerate(order, 1):
                 db = work / f"{provider}-{trial}.db"
                 print(f"Trial {trial} {provider}", flush=True)
@@ -130,7 +130,7 @@ def main():
     (args.output/"environment.json").write_text(json.dumps(meta, indent=2)+"\n")
     (args.output/"trials.json").write_text(json.dumps(records, indent=2)+"\n")
     with (args.output/"times.csv").open("w", newline="") as f:
-        writer = csv.writer(f)
+        writer = csv.writer(f, lineterminator="\n")
         writer.writerow("trial position provider operation n total_ns p50_ns p95_ns p99_ns max_ns".split())
         for record in records:
             for row in record["times"]:

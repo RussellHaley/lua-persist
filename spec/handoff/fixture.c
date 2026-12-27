@@ -4,6 +4,9 @@
 #include <unistd.h>
 #include <openssl/evp.h>
 #include <openssl/rand.h>
+#ifdef LP_TEST_MBEDTLS
+#include <mbedtls/gcm.h>
+#endif
 static unsigned char keys[3][32];
 static int locked,revoked[3];
 static unsigned epoch=1;
@@ -13,6 +16,25 @@ static int valid(const LPKeyRef *r) {
 }
 static int frame(const LPKeyRef *r,unsigned char *h,unsigned char *plain,int seal,int len) {
     if (!valid(r)) return -1;
+#ifdef LP_TEST_MBEDTLS
+    /* Test authority only. Match the OpenSSL fixture's per-frame lifetime. */
+    mbedtls_gcm_context ctx;
+    unsigned char *tag=h+32,*data=h+48;
+    int rc=-1;
+    mbedtls_gcm_init(&ctx);
+    if (!mbedtls_gcm_setkey(&ctx,MBEDTLS_CIPHER_ID_AES,keys[r->generation-1],256) &&
+        (!seal || RAND_bytes(h+16,12)==1)) {
+        if (seal) {
+            if (!mbedtls_gcm_crypt_and_tag(&ctx,MBEDTLS_GCM_ENCRYPT,len,h+16,12,h,32,
+                    plain,data,16,tag)) rc=0;
+        } else {
+            int result=mbedtls_gcm_auth_decrypt(&ctx,len,h+16,12,h,32,tag,16,data,plain);
+            rc=result==MBEDTLS_ERR_GCM_AUTH_FAILED?1:result;
+        }
+    }
+    mbedtls_gcm_free(&ctx);
+    return rc;
+#else
     EVP_CIPHER_CTX *ctx=EVP_CIPHER_CTX_new();
     if (!ctx) return -1;
     unsigned char *tag=h+32,*data=h+48,*out=seal?data:plain;
@@ -29,6 +51,7 @@ static int frame(const LPKeyRef *r,unsigned char *h,unsigned char *plain,int sea
     }
     EVP_CIPHER_CTX_free(ctx);
     return rc;
+#endif
 }
 static int issue(lua_State *L) {
     LPKeyRef r={NULL,luaL_optinteger(L,2,7),luaL_optinteger(L,3,42),
