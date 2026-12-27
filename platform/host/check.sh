@@ -18,6 +18,8 @@ case "$1" in
         umask 077
         head -c32 /dev/urandom > build/key
         LUA_CPATH='./build/pool/?.so' lua spec/ram32/check.lua build/db build/key
-        LUA_CPATH='./build/pool/?.so' lua spec/sdk/retire.lua build/retired-db build/key ;;
+        LUA_CPATH='./build/pool/?.so' lua spec/sdk/retire.lua build/retired-db build/key
+        head -c32 /dev/urandom > build/wrong-key
+        LUA_CPATH='./build/pool/?.so' lua spec/sdk/frame-keyfile.lua build/tampered-db build/key build/wrong-key ;;
     *) exit 2 ;;
 esac
