@@ -1,9 +1,11 @@
--- Security-mode measurements. Separate from matched benchmark contract v2.
+-- Standalone paired security-mode measurements.
 package.path="./?.lua;./?/init.lua;"..package.path
-package.cpath=package.cpath..";./build/host/pool/?.so"
+package.cpath="./build/host/pool/?.so;"..package.cpath
 local persist=require("persist")
-local mode,path,key=arg[1],arg[2],arg[3]
-assert((mode=="standard" or mode=="private" or mode=="secret") and path and key)
+local mode,path,provider=arg[1],arg[2],arg[3]
+assert((mode=="standard" or mode=="private" or mode=="secret") and path)
+assert(mode=="secret" and provider=="inert" or
+    mode~="secret" and (provider=="mbedtls" or provider=="openssl"))
 
 local function measure(name,n,work)
     local before=collectgarbage("count")
@@ -58,7 +60,7 @@ local schema={slot=1,indexes={"stamp"},fields={
     {"stamp","integer"},{"body","bytes"},{"seen","boolean","optional"},
 }}
 local function body(id) return ("record-"..id):rep(12) end
-local encryption=key=="lab" and {keyRef=require("lab").issue(1)} or {keyFile=key}
+local encryption={keyRef=require("crypto_provider").key(provider)}
 local opts={provider="tree",layout="binary",compression="lz4",encryption=encryption}
 
 -- Setup is outside operation timings. Every arm starts from identical records.
