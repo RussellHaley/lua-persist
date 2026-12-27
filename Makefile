@@ -193,7 +193,7 @@ rc3-phone:
 
 # Standalone host path. Platform reproduction remains opt-in.
 .NOTPARALLEL:
-.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security benchmark-types benchmark-read-profile benchmark-crypto-mac benchmark-crypto-nuttx benchmark-wolfcrypt sensitive-profile report update-readme report-check
+.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security benchmark-types benchmark-read-profile benchmark-crypto-mac benchmark-crypto-nuttx benchmark-wolfcrypt sensitive-profile report update-readme update-readme-new-series report-check
 doctor:
 	bash platform/host/doctor.sh
 host: doctor
@@ -239,6 +239,8 @@ report:
 	python3 benchmarks/report.py render $(if $(wildcard build/benchmarks/full/environment.json),build/benchmarks/full,benchmarks/results/latest)
 update-readme:
 	python3 benchmarks/report.py publish build/benchmarks/full
+update-readme-new-series:
+	python3 benchmarks/report.py publish-new-series build/benchmarks/full
 report-check:
 	python3 benchmarks/report.py check benchmarks/results/latest
 	python3 benchmarks/test_report.py

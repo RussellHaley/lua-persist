@@ -1,7 +1,11 @@
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/host/?.so"
-if arg[1]=="aes" then package.cpath="./build/host/pool/?.so;"..package.cpath end
 local engine,path,scale=arg[1],arg[2],arg[3]
+local encrypted=engine=="mbedtls" or engine=="aes"
+if encrypted then
+    local module=engine=="mbedtls" and "pool-mbedtls" or "pool"
+    package.cpath="./build/host/"..module.."/?.so;"..package.cpath
+end
 local nc,nm,nj=1000,10000,1000
 if scale=="large" then nc,nm,nj=10000,100000,100000 end
 if scale=="small" then nc,nm,nj=100,1000,100 end
@@ -59,15 +63,19 @@ if engine=="lua" then
 else
     local persist=require("persist")
     local peakPages=0
-    local tree=engine=="compact" or engine=="lz4" or engine=="aes"
+    local tree=engine=="compact" or engine=="lz4" or encrypted
     local opts={provider=tree and "tree" or engine,journal=true,compactJournal=true,layout="binary"}
-    if engine=="aes" or engine=="lz4" then opts.compression="lz4" end
-    if engine=="aes" then opts.encryption={keyFile=arg[4]} end
+    if encrypted or engine=="lz4" then opts.compression="lz4" end
+    if encrypted then opts.encryption={keyFile=arg[4]} end
     local bytes,workspace,native=0,0,0
     open=function(expect)
         db=persist.open(path,opts)
-        if engine=="aes" then
-            assert(require("lp_native").internalCacheLimit==32)
+        if encrypted then
+            local native=require("lp_native")
+            assert(native.internalCacheLimit==32)
+            if engine=="mbedtls" or native.hostKeyFileCrypto then
+                assert(native.hostKeyFileCrypto==(engine=="mbedtls" and "mbedtls" or "openssl"))
+            end
             assert(db:cacheStats().cacheLimit==32 and db:capabilities().limits.dirtyPages==34)
         end
         contacts=db:collection("contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})

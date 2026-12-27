@@ -13,10 +13,14 @@ import tempfile
 
 PHASES = ("api", "fetch", "prekey_fetch", "resident_wrapped", "resident_direct", "api_direct")
 DECODE = ("integer_scalar", "float_scalar", "integer_record", "float_record")
-FIELDS = ("population trial order phase n total_ns p50_ns p95_ns p99_ns max_ns "
+FIELDS = ("population trial order provider phase n total_ns p50_ns p95_ns p99_ns max_ns "
           "rss_bytes lua_bytes native_peak_bytes cache_bytes page_loads cache_hits "
           "evictions file_bytes").split()
 RUNNER = "build/host/runner"
+POOLS = {
+    "mbedtls": "build/host/pool-mbedtls/lp_native.so",
+    "openssl": "build/host/pool/lp_native.so",
+}
 
 
 def digest(path):
@@ -41,7 +45,7 @@ def measure(script, *args):
         yield [phase, n, total, p50, p95, p99, worst, rss, lua, *cache]
 
 
-def getmany(out, trials, phases, reference_init, reference_native, candidate_native):
+def getmany(out, trials, phases, reference_init, reference_native, candidate_native, paired):
     rng = random.Random(732)
     fixture = out / "bodies"
     fixture.write_bytes(b"".join(
@@ -53,24 +57,34 @@ def getmany(out, trials, phases, reference_init, reference_native, candidate_nat
             path, key = Path(folder) / "db", Path(folder) / "key"
             with os.fdopen(os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as stream:
                 stream.write(os.urandom(32))
-            assert subprocess.check_output([RUNNER, script, "seed", path, key, str(n), fixture],
-                                           text=True, timeout=180).strip() == "PASS"
+            seed = [RUNNER, script, "seed", path, key, str(n), fixture]
+            if paired:
+                seed.extend(("", POOLS["mbedtls"]))
+            assert subprocess.check_output(seed, text=True, timeout=180).strip() == "PASS"
             size = path.stat().st_size
             for trial in range(trials):
                 start = trial % len(phases)
-                for index, phase in enumerate(phases[start:] + phases[:start], 1):
-                    args = (path, key, n, fixture)
-                    measured = phase
-                    if phase == "api_reference":
-                        measured = "api"
-                        args = (*args, reference_init) if reference_init else (*args, "", reference_native)
-                    elif phase == "api" and candidate_native:
-                        args = (*args, "", candidate_native)
-                    records = list(measure(script, measured, *args))
-                    assert len(records) == 1 and records[0][:2] == [measured, 40]
-                    records[0][0] = phase
-                    assert path.stat().st_size == size
-                    yield [n, trial + 1, index, *records[0], size]
+                providers = list(POOLS) if paired else ["controlled"]
+                if trial % 2:
+                    providers.reverse()
+                order = 0
+                for provider in providers:
+                    for phase in phases[start:] + phases[:start]:
+                        order += 1
+                        args = (path, key, n, fixture)
+                        measured = phase
+                        if paired:
+                            args = (*args, "", POOLS[provider])
+                        elif phase == "api_reference":
+                            measured = "api"
+                            args = (*args, reference_init) if reference_init else (*args, "", reference_native)
+                        elif phase == "api" and candidate_native:
+                            args = (*args, "", candidate_native)
+                        records = list(measure(script, measured, *args))
+                        assert len(records) == 1 and records[0][:2] == [measured, 40]
+                        records[0][0] = phase
+                        assert path.stat().st_size == size
+                        yield [n, trial + 1, order, provider, *records[0], size]
                 print(n, "trial", trial + 1, flush=True)
 
 
@@ -80,7 +94,7 @@ def decode(trials):
         rows = list(measure("benchmarks/float_decode.lua", order))
         assert tuple(row[0] for row in rows) == (DECODE if order == "forward" else DECODE[::-1])
         for i, row in enumerate(rows, 1):
-            yield [0, trial + 1, i, *row, 0]
+            yield [0, trial + 1, i, "resident", *row, 0]
 
 
 def main():
@@ -102,9 +116,12 @@ def main():
         parser.error("--candidate-native requires --reference-native")
     out = args.output or Path("build/benchmarks/read-profile") / args.mode
     out.mkdir(parents=True, exist_ok=True)
+    paired = args.mode == "getmany" and not any(comparisons)
     modules = [RUNNER, "build/host/pool/lp_native.so", "build/host/lp_native.so",
                "benchmarks/read_profile.py", "benchmarks/" +
                ("getmany_profile.lua" if args.mode == "getmany" else "float_decode.lua")]
+    if paired:
+        modules.append(POOLS["mbedtls"])
     sources = modules + [str(path) for path in sorted(Path("persist").rglob("*.lua"))]
     sources.extend(str(path) for path in
                    (args.reference_init, args.reference_native, args.candidate_native) if path is not None)
@@ -113,7 +130,7 @@ def main():
     if args.reference_init or args.reference_native:
         phases = ("api_reference", "api")
     if args.mode == "getmany":
-        cases = getmany(out, args.trials, phases, args.reference_init, args.reference_native, args.candidate_native)
+        cases = getmany(out, args.trials, phases, args.reference_init, args.reference_native, args.candidate_native, paired)
     else:
         cases = decode(args.trials)
     raw = list(cases)
@@ -122,7 +139,7 @@ def main():
         writer = csv.writer(stream, lineterminator="\n")
         writer.writerow(FIELDS)
         writer.writerows(raw)
-    environment = {"contract": 1, "mode": args.mode, "packed_key_study": args.packed_key_study, "trials": args.trials,
+    environment = {"contract": 2, "mode": args.mode, "packed_key_study": args.packed_key_study, "trials": args.trials,
                    "os": platform.platform(), "revision": subprocess.check_output(
                        ["git", "rev-parse", "HEAD"], text=True).strip(),
                    "sources": hashes, "sha256": digest(out / "trials.csv")}
@@ -134,12 +151,12 @@ def main():
     if args.mode == "getmany":
         environment["fixture_sha256"] = digest(out / "bodies")
     (out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")
-    for population, phase in dict.fromkeys((r[0], r[3]) for r in raw):
-        cohort = [r for r in raw if (r[0], r[3]) == (population, phase)]
+    for population, provider, phase in dict.fromkeys((r[0], r[3], r[4]) for r in raw):
+        cohort = [r for r in raw if (r[0], r[3], r[4]) == (population, provider, phase)]
         stats = [statistics.median(r[FIELDS.index(key)] for r in cohort) for key in
                  ("p50_ns", "p95_ns", "rss_bytes", "lua_bytes", "native_peak_bytes",
                   "page_loads", "cache_hits", "file_bytes")]
-        print(population, phase, *stats)
+        print(population, provider, phase, *stats)
     print("PASS", len(raw), "phase summaries")
 
 

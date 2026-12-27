@@ -9,7 +9,7 @@
 #endif
 #ifdef LP_FRAMES
 #include <lz4.h>
-#ifdef LP_MBED_SIM
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
 #include <mbedtls/gcm.h>
 #endif
 #ifdef LP_HOST_TRANSFORMS
