@@ -45,13 +45,24 @@ The standalone host workflow has been exercised on Apple silicon. It needs Git, 
 | `make sensitive-profile` | Sensitive runtime with incremental and generational GC |
 | `make benchmark-types` | Paired integer and float record CRUD, memory and disk |
 | `make benchmark-read-profile` | Encrypted random-100 attribution and resident numeric decoding |
+| `make benchmark-crypto-mac` | Paired OpenSSL and Mbed TLS LPS3 trials on macOS |
+| `make benchmark-crypto-nuttx` | Same encrypted workload through the NuttX handset callback |
+| `make benchmark-wolfcrypt` | Paired Mbed TLS and software WolfCrypt on NuttX |
 | `make benchmark-compare` | Compare compatible local and published trials before updating |
 | `make report` | Compile the current full run or published evidence into an ignored PDF |
 | `make update-readme` | Publish validated clean full results locally, then run `make report-check` |
 
 See the [qualification runbook](platform/qualification.typ) for simulator dependencies, optional studies and archive paths. Use `make benchmark` as a shortcut for the full run. Reports appear in `build/reports/`. The Markdown tables, Typst, trial CSV and environment record are versioned. Git history preserves previous published baselines. Never replace a full run with quick results. The older [32-page study](benchmarks/results/matched32-v1/report.typ) and [research archive](benchmarks/results/history/) used different contracts.
 
+Standalone host runs are the active benchmark track. Handset-dependent simulator runs and board qualification are deferred to separate work. The [U5 preflight](docs/u5-board-benchmark.typ) is retained with the board study.
+
 ## Latest matched benchmarks
+
+The [NuttX WolfCrypt comparison](docs/wolfcrypt.typ) measured **1.908 ms with Mbed TLS** and **2.233 ms with WolfCrypt 5.5.4** for random batches of 100. Peak heap and final file sizes were close. The report also maps the U5 and N6 hardware AES-GCM paths and records the U5 lab adapter’s cross-build check.
+
+The [crypto provider comparison](docs/crypto-provider.typ) measured random-100 P50 at **0.283 ms with Mac OpenSSL**, **0.883 ms with Mac Mbed TLS**, and **2.035 ms through the NuttX handset callback**. The report includes CRUD, peak memory, live stack watermarks and file size for the same 10,000-row workload.
+
+The [encrypted page-fetch study](docs/page-fetch.typ) measured a **4.4% paired P50 improvement** for random batches of 100 at 100,000 rows on the OpenSSL 3 host. Both arms used the same disk file and had the same median peak RSS at that size.
 
 The [random-100 profile](docs/read-profile.typ) found that one-pass integer key encoding cut encrypted `getMany` P50 by about 4% in paired tests, with unchanged page loads and file size. Resident integer and binary64 full-record decoding both measured about 163 ns per row.
 

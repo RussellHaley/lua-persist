@@ -1,7 +1,10 @@
 -- Random-100 attribution. Seed one inbox, then run one timed phase per process.
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/host/pool/?.so;./build/host/?.so"
-local persist=arg[6] and assert(loadfile(arg[6]))() or require("persist")
+if arg[7] then
+    package.loaded.lp_native=assert(package.loadlib(arg[7],"luaopen_lp_native"))()
+end
+local persist=arg[6] and arg[6]~="" and assert(loadfile(arg[6]))() or require("persist")
 local mode,path,keyfile,count,fixture=arg[1],arg[2],arg[3],tonumber(arg[4]),arg[5]
 local contacts=count//10
 local db=persist.open(path,{provider="tree",layout="binary",compression="lz4",encryption={keyFile=keyfile}})
