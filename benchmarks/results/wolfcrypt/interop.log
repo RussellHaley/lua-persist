@@ -1,0 +1,4 @@
+PASS mbedtls write -> wolfcrypt read and wrong-key rejection
+PASS wolfcrypt rejects a corrupted mbedtls data frame
+PASS wolfcrypt write -> mbedtls read and wrong-key rejection
+PASS mbedtls rejects a corrupted wolfcrypt data frame

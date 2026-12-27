@@ -193,7 +193,7 @@ rc3-phone:
 
 # Standalone host path. Platform reproduction remains opt-in.
 .NOTPARALLEL:
-.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security benchmark-types benchmark-read-profile sensitive-profile report update-readme report-check
+.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security benchmark-types benchmark-read-profile benchmark-crypto-mac benchmark-crypto-nuttx benchmark-wolfcrypt sensitive-profile report update-readme report-check
 doctor:
 	bash platform/host/doctor.sh
 host: doctor
@@ -218,6 +218,13 @@ benchmark-quick benchmark-full: host
 	python3 benchmarks/report.py render build/benchmarks/$(@:benchmark-%=%)
 benchmark-scale: host
 	python3 benchmarks/scale.py
+benchmark-crypto-mac:
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/crypto_provider.py --rows 10000 --trials 7'
+WOLFSSL_SRC ?= build/study/deps/wolfssl-5.5.4
+benchmark-wolfcrypt:
+	$(PYTHON) benchmarks/crypto_nuttx.py --wolfssl "$(WOLFSSL_SRC)" --compare-wolfcrypt --rows 10000 --trials 7 --report build/crypto-nuttx/wolfcrypt-report.json
+benchmark-crypto-nuttx:
+	$(PYTHON) benchmarks/crypto_nuttx.py --rows 10000 --trials 7 --report build/crypto-nuttx/report.json
 benchmark-read-profile: host
 	python3 benchmarks/read_profile.py getmany
 	python3 benchmarks/read_profile.py float

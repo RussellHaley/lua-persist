@@ -41,7 +41,7 @@ def measure(script, *args):
         yield [phase, n, total, p50, p95, p99, worst, rss, lua, *cache]
 
 
-def getmany(out, trials, phases, reference):
+def getmany(out, trials, phases, reference_init, reference_native, candidate_native):
     rng = random.Random(732)
     fixture = out / "bodies"
     fixture.write_bytes(b"".join(
@@ -62,7 +62,10 @@ def getmany(out, trials, phases, reference):
                     args = (path, key, n, fixture)
                     measured = phase
                     if phase == "api_reference":
-                        measured, args = "api", (*args, reference)
+                        measured = "api"
+                        args = (*args, reference_init) if reference_init else (*args, "", reference_native)
+                    elif phase == "api" and candidate_native:
+                        args = (*args, "", candidate_native)
                     records = list(measure(script, measured, *args))
                     assert len(records) == 1 and records[0][:2] == [measured, 40]
                     records[0][0] = phase
@@ -86,23 +89,33 @@ def main():
     parser.add_argument("--trials", type=int, default=7)
     parser.add_argument("--packed-key-study", action="store_true")
     parser.add_argument("--reference-init", type=Path)
+    parser.add_argument("--reference-native", type=Path)
+    parser.add_argument("--candidate-native", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.trials < 1 or (args.mode != "getmany" and (args.packed_key_study or args.reference_init)):
+    comparisons = (args.packed_key_study, args.reference_init, args.reference_native)
+    if args.trials < 1 or (args.mode != "getmany" and any(comparisons)):
         parser.error("use at least one trial; comparison options require getmany")
-    if args.packed_key_study and args.reference_init:
-        parser.error("choose either the packed-key prototype or a reference module")
+    if sum(bool(option) for option in comparisons) > 1:
+        parser.error("choose one comparison")
+    if args.candidate_native and not args.reference_native:
+        parser.error("--candidate-native requires --reference-native")
     out = args.output or Path("build/benchmarks/read-profile") / args.mode
     out.mkdir(parents=True, exist_ok=True)
     modules = [RUNNER, "build/host/pool/lp_native.so", "build/host/lp_native.so",
                "benchmarks/read_profile.py", "benchmarks/" +
                ("getmany_profile.lua" if args.mode == "getmany" else "float_decode.lua")]
     sources = modules + [str(path) for path in sorted(Path("persist").rglob("*.lua"))]
+    sources.extend(str(path) for path in
+                   (args.reference_init, args.reference_native, args.candidate_native) if path is not None)
     hashes = {path: digest(path) for path in sources}
     phases = ("api", "api_packed_key") if args.packed_key_study else PHASES
-    if args.reference_init:
+    if args.reference_init or args.reference_native:
         phases = ("api_reference", "api")
-    cases = getmany(out, args.trials, phases, args.reference_init) if args.mode == "getmany" else decode(args.trials)
+    if args.mode == "getmany":
+        cases = getmany(out, args.trials, phases, args.reference_init, args.reference_native, args.candidate_native)
+    else:
+        cases = decode(args.trials)
     raw = list(cases)
     assert {path: digest(path) for path in sources} == hashes
     with (out / "trials.csv").open("w") as stream:
@@ -115,6 +128,9 @@ def main():
                    "sources": hashes, "sha256": digest(out / "trials.csv")}
     if args.reference_init:
         environment["reference_init_sha256"] = digest(args.reference_init)
+    if args.reference_native:
+        environment["reference_native_sha256"] = digest(args.reference_native)
+        environment["candidate_native_sha256"] = digest(args.candidate_native or "build/host/pool/lp_native.so")
     if args.mode == "getmany":
         environment["fixture_sha256"] = digest(out / "bodies")
     (out / "environment.json").write_text(json.dumps(environment, indent=2) + "\n")

@@ -368,3 +368,7 @@ reopening. Host link validation is required. The SDK returns a candidate
 identity and revision for host-owned activation. Physical identity, writer
 fencing, storage reservation, encryption and pointer durability remain host
 responsibilities. Provider barriers determine crash durability.
+
+== Host encrypted frame implementation selection
+
+The OpenSSL 3 key-file owner resolves its AES-GCM implementation at open and frees the reference at close. Every frame uses a fresh cipher context and the existing authenticated frame protocol. The opaque key-reference callback and the Mbed TLS and STM32 paths have their own implementation lifetimes. The host path requires no file migration. See `page-fetch.typ` for timing and memory evidence.
