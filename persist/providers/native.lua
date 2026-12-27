@@ -15,7 +15,7 @@ function M.open(path,opts)
     end
     local guarded=opts.encryption and opts.encryption.keyRef
     local active
-    local env={compact=native.compact,largeWindows=native.largeWindows}
+    local env={compact=native.compact,compactFloat=native.compactFloat,largeWindows=native.largeWindows}
     if guarded then
         function env:checkKey() h:authorize() end
     end

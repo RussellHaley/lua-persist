@@ -37,3 +37,8 @@ The standalone host path now builds with `make host` and installed Lua and SQLit
 Use encrypted native LPS3 with LZ4, AES-256-GCM and adaptive 32-page retention as the performance control. Change one factor at a time. Rotate fresh trials over identical data. Record configuration, data shape, p50, p95, full sequence time, live and reserved RAM, Lua heap, process RSS, disk length and bytes written. Explain variance and unknowns.
 
 Run relevant provider regressions and recovery tests before adoption. Test cleanup deadlines and residual copies for security changes. Update requirements, architecture, developer guidance and measurements in Typst. Publish capabilities by provider and platform. A successful host test alone cannot qualify a handset build.
+
+
+== Lua value coverage
+
+Classic and binary legacy records support IEEE binary64 floats as values. Compact records support a declared float field. Define and test a migration and compatibility contract before expanding integer values to the native Lua width or introducing float and wider integer keys. Specify Lua numeric equality, ordering across subtypes, signed zero, NaN and uniqueness before enabling numeric index changes. Consider portable typed adapters for selected C scalars and application-defined userdata. Functions, coroutines and process-local pointers require application-level reconstruction using stable descriptors.

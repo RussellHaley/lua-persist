@@ -22,6 +22,9 @@ for provider in tree sqlite; do
     "$tmp/runner" spec/cost/layout.lua "$provider" "$tmp/layout-$provider"
     "$tmp/runner" spec/cost/count.lua "$provider" "$tmp/count-$provider"
     "$tmp/runner" spec/sdk/contract.lua "$provider" "$tmp/sdk-$provider" binary
+    for layout in classic binary; do
+        "$tmp/runner" spec/sdk/floats.lua "$provider" "$tmp/floats-$provider-$layout" "$layout"
+    done
     "$tmp/runner" spec/run.lua "$provider" "$tmp/$provider"
     "$tmp/runner" spec/footprint/check.lua "$provider" "$tmp/features-$provider"
     if [ "$provider" = tree ]; then "$tmp/runner" spec/reclaim/check.lua tree "$tmp/reclaim"; "$tmp/runner" spec/footprint/space.lua tree "$tmp/space"; fi
