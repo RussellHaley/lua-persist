@@ -1,4 +1,4 @@
-"""Generate the development SDK and standalone host CycloneDX inventory."""
+"""Generate the release candidate SDK and standalone host CycloneDX inventory."""
 import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -11,9 +11,9 @@ import subprocess
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = Path("build/lua-persist-0.4.0-dev.cdx.json")
-VERSION = "0.4.0-dev"
-ROCK = Path("lua-persist-scm-1.rockspec")
+VERSION = "0.4.0rc1"
+OUTPUT = Path(f"build/lua-persist-{VERSION}.cdx.json")
+ROCK = Path(f"lua-persist-{VERSION}-1.rockspec")
 BUILD = Path("platform/host/build.sh")
 HOST = Path("build/host")
 # Explicit outputs of one host build. Ignore stale acceleration variants.
@@ -84,9 +84,10 @@ def pinned():
 
 def sdk():
     # Evaluate only the declarative rockspec, with no Lua globals.
-    lines = command("lua", "-E", "-e", """
-        local r = {}
-        assert(loadfile('lua-persist-scm-1.rockspec', 't', r))()
+    lines = command("lua", "-E", "-e", f"""
+        local r = {{}}
+        assert(loadfile('{ROCK}', 't', r))()
+        assert(r.version == '{VERSION}-1' and r.source.tag == 'v{VERSION}')
         assert(#r.dependencies == 1 and r.dependencies[1] == 'lua >= 5.4')
         print(r.package, r.description.license, r.source.url)
         for _, path in pairs(r.build.modules) do print(path) end
@@ -100,7 +101,7 @@ def sdk():
     root["externalReferences"] = [{"type": "vcs", "url": source.removeprefix("git+")}]
     root["components"] = [{"type": "file", "name": file, "bom-ref": "file:" + file,
                            "hashes": digest(Path(file))} for file in [str(ROCK), *files]]
-    root["description"] = "Portable SDK code from the development rockspec. Requires Lua >= 5.4."
+    root["description"] = "Portable SDK code from the release rockspec. Requires Lua >= 5.4."
     return root
 
 
@@ -132,7 +133,7 @@ def host_links(path, inputs):
 
 def inventory():
     portable = sdk()
-    root = {"type": "library", "name": "lua-persist-host-development", "version": VERSION,
+    root = {"type": "library", "name": "lua-persist-host", "version": VERSION,
             "bom-ref": "build", "description": (
                 "SDK code and standalone host build. Optional modules are alternative builds. "
                 "Excludes OS libraries, toolchains, workload programs, documentation and firmware."),

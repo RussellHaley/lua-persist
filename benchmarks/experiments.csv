@@ -50,3 +50,5 @@ Native page reuse and automatic jobs,transactions04,benchmark-transactions-full,
 Native compact update scan,transactions04,benchmark-transactions-full,Use writer-local patch storage and validated same-width leaf reuse,Matched encrypted updates and small-heap runs plus mixed-ID recovery and fallback cases
 Bulk security matrix,security04,security04,Check profile restrictions and encrypted revocation across bulk writes,Disposable host stores with both cryptographic providers plus typed Secret fixture
 Sensitive arena and collector pacing,sensitive04,sensitive-qualify,Keep 16-byte host headers and collect near the arena limit,Two providers and two collectors with combined revocation and sustained encrypted requests
+RC1 single-record notifications,transactions04,benchmark-sdk,Skip reaction list setup for one unwatched change,Encrypted balanced host trials and isolated insert CPU checks
+RC5 and RC1 storage compatibility,requirements,rc5-roundtrip,Test both write directions with shared journal rules,Five durable providers plus encrypted OpenSSL and Mbed TLS with both layouts

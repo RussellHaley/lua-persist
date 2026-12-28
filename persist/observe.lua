@@ -143,6 +143,11 @@ function DB:_initEvents(opts)
     end
     self.rules,self.queue,self.subs,self.errors={},{},{},{}
     self.explicitMaxWrites=limits.maxWrites~=nil
+    self.explicitMaxChanges=limits.maxChanges~=nil
+    -- RC5 allowed larger reaction lists when both write limits were raised.
+    if limits.maxReactionItems==nil and self.explicitMaxWrites and self.explicitMaxChanges then
+        self.maxReactionItems=math.max(256,math.min(self.maxChanges,self.maxWrites))
+    end
     self.watched={}
     self.serial,self.lastObserver=0,0
 end
@@ -234,11 +239,7 @@ function DB:reaction(name,spec)
     end}
 end
 
-function DB:_reserve(changes,parent)
-    local rev=self.revision+1
-    local chain=parent and parent.chain or {root=rev,writes=0,jobs=0}
-    local depth=parent and parent.depth+1 or 1
-    local batch={chain=chain,jobs={},changed={},size=0}
+local function collectChanges(self,changes,batch,rev)
     local streams
     local function emit(name,id,before,after)
         batch.size=batch.size+1
@@ -267,10 +268,7 @@ function DB:_reserve(changes,parent)
             end
         end
     end
-    if self.directChanges then
-        batch.changed[self.directChanges]=true
-        batch.size=self.pendingCount
-    elseif self.changeStore then
+    if self.changeStore then
         self.changeStore.each(self,emit)
         assert(batch.size==self.pendingCount,"PERSIST.CHANGE_COUNT")
     else
@@ -284,6 +282,27 @@ function DB:_reserve(changes,parent)
             local x=changes[k]
             emit(x.name,x.id,x.before,x.after)
         end
+    end
+    return streams
+end
+
+function DB:_reserve(changes,parent)
+    local rev=self.revision+1
+    local chain=parent and parent.chain or {root=rev,writes=0,jobs=0}
+    local depth=parent and parent.depth+1 or 1
+    local batch={chain=chain,jobs={},changed={},size=0}
+    -- A single unwatched record only invalidates subscriptions. Avoid
+    -- allocating a sorted key list and reaction closure on every write.
+    local streams,one
+    if self.pendingCount==1 and not self.changeStore then
+        local _,row=next(changes)
+        if row and not self.watched[row.name] then one=row.name end
+    end
+    if self.directChanges or one then
+        batch.changed[self.directChanges or one]=true
+        batch.size=self.pendingCount
+    else
+        streams=collectChanges(self,changes,batch,rev)
     end
     assert(batch.size<=self.maxChanges,"PERSIST.CHANGE_LIMIT")
     batch.charge=(parent or self.explicitMaxWrites) and batch.size or 0

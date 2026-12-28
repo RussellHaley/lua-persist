@@ -8,6 +8,7 @@ check:
 	luarocks lint lua-persist-0.3.0rc3-1.rockspec
 	luarocks lint lua-persist-0.3.0rc4-1.rockspec
 	luarocks lint lua-persist-0.3.0rc5-1.rockspec
+	luarocks lint lua-persist-0.4.0rc1-1.rockspec
 	luarocks lint lua-persist-scm-1.rockspec
 
 test: check
@@ -222,6 +223,11 @@ sbom: host
 	bash -ec 'source platform/host/env.sh; python3 -B scripts/sbom04.py'
 sbom-check:
 	bash -ec 'source platform/host/env.sh; python3 -B scripts/sbom04.py --check'
+
+# The upgrade check also needs the local v0.3.0rc5 tag and its source.
+.PHONY: rc5-roundtrip
+rc5-roundtrip: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/rc5-roundtrip.py'
 
 verify: regression recovery security04 sbom docs report-check
 	$(MAKE) sbom-check

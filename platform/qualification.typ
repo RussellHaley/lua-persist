@@ -15,6 +15,8 @@ The macOS workflow runs the existing SDK tests, recovery checks and Typst/report
 == Platform release checks
 Run `make qualify` from a clean disposable checkout with the handset source available through PHONE_ROOT (default under the user's home at feature-phone/software). The current scripts expect the project's macOS tools, Homebrew, an Arm bare-metal toolchain, Bash, patches, simulator build prerequisites, Git archives of apps and NuttX, the cached Lua tarball and a built Lua simulator. Configure PYTHON or LP_PYTHON with pexpect, NUTTX_SIM for the binary and LUA_SRC for the sanitizer source tree. Allow at least 10 GiB free and pinned dependency downloads.
 
+Keep the local Git history through `dfad40713219e0483ed21a7c7912c13e0d92c618`. The historical migration and handoff patches apply to that revision. All five handoff digests must match. The migration destination, crash recovery and RAM32 cache tests run the candidate code. For cross-version checks, `make rc5-roundtrip` also needs `v0.3.0rc5`. It tests both directions on shared records, indexes and journal entries. It does not qualify older software to resume new job metadata or streaming rules.
+
 The platform target runs the former verify workflow, 32-bit Lua, compatibility, RC3, cache, storage, sanitizer, fault, migration, revocation, large-volume and bounded simulator checks. The dense test needs at least 6 GiB free on its temporary file system. Watch the first failing command. Keep the failing log and rerun only that stage after fixing the cause. No deployment or handset activation is part of the suite.
 
 #pagebreak()

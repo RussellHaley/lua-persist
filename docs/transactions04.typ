@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Bulk transactions", version:"0.4.0-dev")
+#show: template.with("Bulk transactions", version:"0.4.0rc1")
 = Choosing a commit boundary
 
 Use an ordinary call for all-or-nothing writes. An explicit transaction groups several calls into one commit. The storage provider handles memory pressure without changing the commit boundary. Capacity or I/O failures can still abort a transaction.
@@ -17,7 +17,7 @@ db:transaction(function()
 end)
 ```
 
-The insert callback receives a cleared, borrowed table and a one-based index. Keep callbacks deterministic and avoid nested writes. Updates visit primary keys in ascending order. Pass the collection, equality filters or a prefix or range query. Each update callback receives a detached row. Only fields returned in a patch are applied. Return nil to skip. The result counts changes. Ordering, projection, budgets and pagination are unsupported. Function predicates require atomic execution.
+The insert callback receives a cleared, borrowed table and a one-based index. Keep callbacks deterministic and avoid nested writes. The two-argument `insertMany` retains nested writes for RC5 callers with an explicit `notifications.maxChanges` limit. Large standalone inserts using the default limits can reject nested writes. Updates visit primary keys in ascending order. Pass the collection, equality filters or a prefix or range query. Each update callback receives a detached row. Only fields returned in a patch are applied. Return nil to skip. The result counts changes. Ordering, projection, budgets and pagination are unsupported. Function predicates require atomic execution.
 
 == Updating compact records
 Return just the fields that change. For example, the callback below preserves other fields even if it has used the input row for local work.
@@ -56,7 +56,7 @@ Native tree and mapped files accept `memory={base=65536,max=98304}` in open opti
 
 Classic file, mapped, compressed file and supported encrypted file paths can stage unpublished pages. The constrained encrypted pool requires explicit opt-in such as `dirtyPages=32`. Raw flash needs separate qualification. Spilled data can consume writes even on rollback. Progressive commits add flushes and job metadata.
 
-The default change tracker moves original values into transaction-private storage after 128 distinct changes when needed. Set `notifications.maxChanges` for a hard count limit. Legacy reaction item lists default to 256 entries. Register a durable reaction with `stream=true` and iterate `for change in event:changes() do ... end` inside the callback. Use `event.count` for its size. Bound application allocations as well.
+The default change tracker moves original values into transaction-private storage after 128 distinct changes when needed. Set `notifications.maxChanges` for a hard count limit. Legacy reaction item lists default to 256 entries. If both `maxChanges` and `maxWrites` were explicitly raised above 256, their smaller value becomes the default. Use `maxReactionItems` to set an independent bound. Register a durable reaction with `stream=true` and iterate `for change in event:changes() do ... end` inside the callback. Use `event.count` for its size. Bound application allocations as well.
 
 == Host evidence
 In the earlier spill and checkpoint study, eight alternating pairs on an Apple M4 Max compared the development snapshot before and after tuning. The encrypted test used LZ4, Mbed TLS AES-256-GCM, 32 dirty slots and 10000 short records with one secondary index. Median atomic inserts fell from 132.3 to 19.3 ms and updates from 55.1 to 21.6 ms. With automatic jobs, inserts fell from 93.8 to 39.0 ms and updates from 95.0 to 26.4 ms. Insert traffic counted by the owner fell from 8260.5 to 106 KiB. Results depend on key order, record size and which index pages stay active. These bytes measure calls to storage. Physical wear depends on the device and its controller.
@@ -64,3 +64,8 @@ In the earlier spill and checkpoint study, eight alternating pairs on an Apple M
 A subsequent update study kept the same transaction workload. Ten alternating pairs reduced the median for 10000 encrypted atomic updates from 22.1 to 5.2 ms. Automatic jobs fell from 27.7 to 9.8 ms. The owner submitted 66.5 KiB in the atomic case and 284.5 KiB for automatic jobs in both builds. The C control used prepared SQL arithmetic without a Lua callback. Verify timing, heap pressure and device writes with the intended record shape.
 
 Run `make benchmark-transactions-full TX_ARGS="--include-auto --output build/benchmarks/my-study"` to include adaptive jobs. Use `make benchmark-transactions-large` for 10000, 100000 and 1000000 rows. Its resume option skips completed cases with matching provenance. Use a fresh output directory after changing builds. All update seeds use 25 rows per commit so changing `--chunk` leaves the initial layout comparable. Run `make benchmark-flash`, `make benchmark-footprint` and `make benchmark-recovery` separately. Process exits test reopening and committed prefixes. Physical power interruption remains a device test.
+
+== RC1 single-record checks
+The candidate skips reaction list allocation and key sorting when a single changed record has no watching rule. Subscriptions still receive collection invalidations. In six balanced host rounds at 100,000 messages, median insert time was 212.1 µs with the candidate and 213.3 µs with RC5. The 10,000-message medians were 211.4 µs and 214.3 µs. The host used Mbed TLS, LZ4 and encrypted LPS3. These development checks are separate from the published benchmark series.
+
+An eight-pair repeat on a busy host showed higher latency, including a 14% median paired increase for inserts. A separate 16-pair check copied the same seeded 100,000-message file before each run. Across 300 individual inserts per run, the median paired CPU change was +0.2% and the median paired change in wall-clock p50 was −1.1%. Read p99 varied between runs. Repeat on the intended device before setting latency budgets.
