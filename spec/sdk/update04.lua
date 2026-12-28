@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 local p=require("persist")
@@ -10,7 +14,7 @@ local schema={slot=1,indexes={"group"},fields={
 local db,c
 local function open()
     db=p.open(path,opts)
-    c=db:collection("records",schema)
+    c=declare(db,"records",schema)
 end
 open()
 
@@ -95,7 +99,7 @@ assert(c:get(0).number==hi and c:get(hi).number==0)
 
 -- Multiple same-width edits and one size change share the original offsets.
 -- Two resizes or an indexed field must also preserve all the other fields.
-local m=db:collection("multiple",{slot=2,indexes={"a","b"},fields={
+local m=declare(db,"multiple",{slot=2,indexes={"a","b"},fields={
     {"a","integer"},{"body","bytes"},{"b","integer"},{"n","integer"},
     {"tail","bytes"},{"flag","boolean"},{"extra","bytes","optional"}
 }})

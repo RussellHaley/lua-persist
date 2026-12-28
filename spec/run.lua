@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -18,11 +22,11 @@ local function fails(code,fn)
 end
 local db=open()
 local function messages(d)
-    return d:collection("messages",{indexes={"stamp","read"}})
+    return declare(d,"messages",{indexes={"stamp","read"}})
 end
 local m=messages(db)
-local summary=db:collection("summary")
-local badge=db:collection("badge")
+local summary=declare(db,"summary")
+local badge=declare(db,"badge")
 local function row(id)
     return {id=id,stamp=id,read=false,detail={label="msg"..id}}
 end
@@ -135,7 +139,7 @@ m:update(1,{detail={label="new"}})
 fails("PENDING",function() db:close() end)
 check(db:dispatch()==1 and summary:get(1).count==3 and not badge:get(1))
 check(db:dispatch()==1 and badge:get(1).n==3)
-react("illegal",badge,db:collection("elsewhere"),function(_,tx) tx.messages:delete(2) end)
+react("illegal",badge,declare(db,"elsewhere"),function(_,tx) tx.messages:delete(2) end)
 badge:update(1,{n=4})
 db:dispatch()
 check(db.errors[2].code=="PERSIST.WRITE_SCOPE" and m:get(2))
@@ -143,14 +147,14 @@ check(db:dispatch()==0)
 db:close()
 if backend~="memory" then
     local reopened=open()
-    fails("SCHEMA",function() reopened:collection("messages") end)
+    fails("SCHEMA",function() declare(reopened,"messages") end)
     check(messages(reopened):count()==4)
     reopened:close()
 end
 
 local function limited(limits)
     local d=persist.open(nil,{notifications=limits})
-    local x,y,z=d:collection("x"),d:collection("y"),d:collection("z")
+    local x,y,z=declare(d,"x"),declare(d,"y"),declare(d,"z")
     d:reaction("xy",{watch=x,writes={"y"},run=function(_,tx) tx.y:insert({id=1}) end})
     d:reaction("yz",{watch=y,writes={"z"},run=function(_,tx) tx.z:insert({id=1}) end})
     x:insert({id=1})

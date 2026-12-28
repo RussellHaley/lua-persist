@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p=require("persist")
 local path,key,task=arg[1],arg[2],arg[3]
 local e=key=="opaque" and {keyRef=require("lab").issue(1)} or {keyFile=key}
@@ -5,7 +9,7 @@ local opts={provider="tree",compression="lz4",layout="binary",cachePages=256,enc
 local schema={slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}}
 local function open()
     local d=p.open(path,opts)
-    return d,d:collection("messages",schema)
+    return d,declare(d,"messages",schema)
 end
 local d,c=open()
 c:insertMany(30,function(i,r) r.id=i r.body=("a"):rep(1200) r.stamp=i end)

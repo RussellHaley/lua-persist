@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -11,7 +15,7 @@ for _,kind in ipairs({"legacy","compact","msgpack","cbor"}) do
     local file=path..kind
     local function open()
         local d=p.open(file,{layout="binary",provider=provider})
-        local c=d:collection("messages",cfg(kind))
+        local c=declare(d,"messages",cfg(kind))
         assert(not pcall(d.collection,d,"clash",cfg(kind)))
         return d,c
     end
@@ -68,13 +72,13 @@ for _,kind in ipairs({"legacy","compact","msgpack","cbor"}) do
     end
 end
 local old=p.open(path.."old",{provider=provider})
-local src=old:collection("messages",{indexes={"stamp"}})
+local src=declare(old,"messages",{indexes={"stamp"}})
 for i=1,24 do src:insert({id=i,body="test\0"..i,stamp=-i}) end
 local names={"messages"}
 if provider=="sqlite" then
     -- Two SQLite connections can exceed the process-wide 256 KiB heap.
     local staging=p.open(path.."stage",{provider="tree"})
-    local staged=staging:collection("messages")
+    local staged=declare(staging,"messages")
     assert(require("persist.migrate")(old,staging,names,7).messages==24)
     old:close()
     old,src=staging,staged
@@ -82,7 +86,7 @@ end
 local copy=require("persist.migrate")
 local function destination()
     local d=p.open(path.."new",{provider=provider,layout="binary"})
-    return d,d:collection("messages",cfg("compact"))
+    return d,declare(d,"messages",cfg("compact"))
 end
 local new,c=destination()
 assert(copy(old,new,names,7).messages==24)

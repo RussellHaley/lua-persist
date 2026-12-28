@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Lua API reference", version: "0.4.0")
+#show: template.with("Lua API reference", version: "0.5.0")
 #let methods(..rows) = table(
   columns: (2.45in, 1fr),
   table.header([*Call*], [*Result and behavior*]),
@@ -15,7 +15,8 @@ For Lua 5.4 and 5.5. Load the SDK with `local persist = require("persist")`. In 
 #methods(
   [`persist.open(path, opts)`], [Returns an open database or a restricted owner for the selected security profile. Options are optional.],
   [`persist.tryOpen(path, opts)`], [Returns `true, owner` on success or `false, failure` with a structured error.],
-  [`db:collection(name, opts)`], [Registers the schema and returns a collection. Omit options to retrieve an already registered collection. Use the same declaration when reopening.],
+  [`db:create(name, opts)`], [Creates a collection and commits its schema immediately, even when empty. Omit options for a classic collection without indexes. Existing names raise `PERSIST.COLLECTION_EXISTS`. Use a trusted writable owner outside an active transaction.],
+  [`db:collection(name)`], [Loads an existing collection from the stored schema without writing. A missing name raises `PERSIST.UNKNOWN_COLLECTION` on an ordinary owner. Extra arguments raise `PERSIST.COLLECTION_OPTIONS`. Restricted requests can deny the lookup.],
   [`db:capabilities()`], [Returns provider, layout, security profile, and feature flags. Test required capabilities before using provider-specific methods.],
   [`db:close()`], [Closes the owner and subscriptions. Drain pending volatile reactions first.],
   [`db:syncAndClose()`], [Checked close for an eligible native owner. Returns `true, 0` on success or `false, flags` for failed sync (1), unmap (2), or close (4). A returned result consumes the handle. A raised rejection leaves ownership intact.],
@@ -30,11 +31,11 @@ For Lua 5.4 and 5.5. Load the SDK with `local persist = require("persist")`. In 
   [`sqlite` / `lmdb`], [Native adapters. Use provider-specific sizing and memory settings. `mapBytes` applies to LMDB and eligible custom providers.],
 )
 
-Documented open options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/developer.typ")[developer guide]. For an encrypted native tree use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
+Documented open options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/developer.typ")[developer guide]. For an encrypted native tree use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
 
 == Records and drafts
 
-IDs are strings or signed 32-bit integers. Records are plain tables. Declare secondary indexes with `indexes = {"field"}`. Binary collections may use `slot`, `fields`, `codec`, and covering indexes. Indexed fields require valid scalar values. Register collections before entering a transaction.
+IDs are strings or signed 32-bit integers. Records are plain tables. Declare secondary indexes with `indexes = {"field"}`. Binary collections may use `slot`, `fields`, `codec`, and covering indexes. Indexed fields require valid scalar values. Create collections before entering a transaction. Existing collections can be looked up inside the transaction.
 
 #methods(
   [`c:get(id)`], [Returns a detached record or `nil` if absent.],
@@ -87,7 +88,7 @@ Query methods compose without fetching rows. A terminal method evaluates the que
 
 Bulk writes are atomic by default and join an enclosing transaction. On a supported durable Standard owner, pass `job = true` for an automatic ID or `job = id` for a reserved ID. Progressive jobs own their transaction boundaries and require an independent writer. Optional `chunkSize` sets the work per commit. Optional `onProgress(event)` runs after the commit. Optional `onError(event)` receives execution failures. Argument validation can fail before a callback is installed.
 
-Retry a failed job with the same ID, operation, schema, input version, and deterministic callback. Source version labels can be supplied as `source`. Intervening writes can invalidate the job with `PERSIST.STALE`. Reconcile a failure with an unknown commit outcome before retrying. See #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/transactions04.typ")[Bulk transactions and recovery] for examples, provider limits, and callback rules.
+Retry a failed job with the same ID, operation, schema, input version, and deterministic callback. Source version labels can be supplied as `source`. Intervening writes can invalidate the job with `PERSIST.STALE`. Reconcile a failure with an unknown commit outcome before retrying. See #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/transactions04.typ")[Bulk transactions and recovery] for examples, provider limits, and callback rules.
 
 == Subscriptions and reactions
 
@@ -101,7 +102,7 @@ Retry a failed job with the same ID, operation, schema, input version, and deter
   [`db:dispatch(limit)`], [Processes pending notifications and reactions and returns the number of work items processed. The default limit is 16.],
 )
 
-Ordinary observers may read during dispatch. Reactions may write to their declared destination collections through `tx`. Legacy reaction callbacks receive `event.items`. A durable rule with `stream = true` receives `event.count` and an iterator from `event:changes()` within the reaction callback. See the #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/developer.typ")[developer guide] for event fields and budgets.
+Ordinary observers may read during dispatch. Reactions may write to their declared destination collections through `tx`. Legacy reaction callbacks receive `event.items`. A durable rule with `stream = true` receives `event.count` and an iterator from `event:changes()` within the reaction callback. See the #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/developer.typ")[developer guide] for event fields and budgets.
 
 == Owner operations and restricted profiles
 
@@ -113,6 +114,6 @@ Ordinary observers may read during dispatch. Reactions may write to their declar
   [`db:cacheStats()`], [Returns native cache and storage metrics when supported.],
 )
 
-Restricted requests expose a smaller surface. See #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/private-mode.typ")[Private mode] for authorized projected reads, conditional writes, and retirement. See #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/sensitive-mode.typ")[Sensitive mode] for the native C session and wiping allocator. See #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/secret-mode.typ")[Secret mode] for authorized operations on opaque provider handles. The #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/security04.typ")[security matrix] records profile coverage and hardware qualification boundaries.
+Restricted requests expose a smaller surface. See #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/private-mode.typ")[Private mode] for authorized projected reads, conditional writes, and retirement. See #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/sensitive-mode.typ")[Sensitive mode] for the native C session and wiping allocator. See #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/secret-mode.typ")[Secret mode] for authorized operations on opaque provider handles. The #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/security04.typ")[security matrix] records profile coverage and hardware qualification boundaries.
 
-For legacy API compatibility, migration, and offline index maintenance, see the #link("https://github.com/WinLua/lua-persist/blob/v0.4.0/docs/developer.typ")[developer guide]. Native interfaces are declared in `native/tree.h`, `native/storage.h`, and `native/sensitive.h`. Methods with a leading underscore, object fields used for SDK state, and provider internals are implementation details.
+For legacy API compatibility, migration, and offline index maintenance, see the #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/developer.typ")[developer guide]. Native interfaces are declared in `native/tree.h`, `native/storage.h`, and `native/sensitive.h`. Methods with a leading underscore, object fields used for SDK state, and provider internals are implementation details.

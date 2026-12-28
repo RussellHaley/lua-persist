@@ -9,6 +9,8 @@ The Private interface supports projected point reads, bounded batches and opt-in
 
 == Selection and projection
 
+In 0.5, provision the catalog through a trusted writable owner before opening restricted requests. The request's lookup accepts only the name. The stored schema must match the trusted declaration.
+
 ```lua
 local owner = persist.open(path, {
     provider = "tree",

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 local p=require("persist")
@@ -10,7 +14,7 @@ local schema={slot=1,fields={{"value","integer"},{"label","bytes"}},indexes={"va
 local db,c,events,total
 local function open()
     db=p.open(path,opts)
-    c=db:collection("records",schema)
+    c=declare(db,"records",schema)
     if durable then
         db:reaction("stream",{version=1,stream=true,watch=c,writes={},run=function(event)
             local n,previous=0,0
@@ -86,7 +90,7 @@ if durable then
     -- Larger unobserved job chunks share an absent before-image. Revisit a
     -- previous insert, then force promotion to transaction-private storage.
     do
-        local imports=db:collection("imports",{slot=5,fields={{"value","integer"}}})
+        local imports=declare(db,"imports",{slot=5,fields={{"value","integer"}}})
         local function fill(i,row)
             if i==3 then
                 imports:delete(1)

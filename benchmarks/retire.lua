@@ -13,7 +13,7 @@ local options = {provider="tree", compression="lz4", layout="binary", encryption
 
 local seed = persist.open(path, options)
 assert(seed:cacheStats().cacheLimit == 32)
-local items = seed:collection("items", schema)
+local items = seed:create("items", schema)
 for offset = 0, rows-1, 25 do
     items:insertMany(25, function(i, row)
         row.id = offset + i
@@ -38,13 +38,13 @@ for i = 1, cycles do
     local id = (i * 31) % rows + 1
     local started = clock_ns()
     local got, row = owner:request(1, function(db)
-        return db:collection("items", schema):get(id)
+        return db:collection("items"):get(id)
     end)
     read[i] = clock_ns() - started
     assert(got and row.id == id and row.body == ("message " .. id .. " "):rep(12) and not row.seen)
     started = clock_ns()
     local updated = owner:request(1, function(db)
-        db:collection("items", schema):update(id, {seen=true})
+        db:collection("items"):update(id, {seen=true})
     end)
     update[i] = clock_ns() - started
     assert(updated)
@@ -69,7 +69,7 @@ end
 
 options.policy = nil
 local reopened = persist.open(path, options)
-local final = reopened:collection("items", schema)
+local final = reopened:collection("items")
 assert(final:count() == rows)
 assert(final:where("seen", true):requireIndex():count() == cycles)
 for i = 1, cycles do

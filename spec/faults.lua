@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -31,7 +35,7 @@ local provider={open=function()
     return env
 end}
 local db=p.open(nil,{provider=provider})
-local c=db:collection("contacts",{indexes={"name"}})
+local c=declare(db,"contacts",{indexes={"name"}})
 local seen=0
 c:subscribe(function() seen=seen+1 end)
 c:insert({id=1,name="old"})
@@ -70,7 +74,7 @@ db:close()
 
 -- Coalescing, fairness and sibling fan-out, with no unsafe implicit retries.
 local d=p.open(nil,{notifications={maxJobs=2,maxWindow=2}})
-local a,b,e=d:collection("a"),d:collection("b"),d:collection("e")
+local a,b,e=declare(d,"a"),declare(d,"b"),declare(d,"e")
 local function derive(name,watch,target)
     d:reaction(name,{watch=watch,writes={target.name},run=function(evt)
         target:insert({id=evt.items[1].id})
@@ -115,13 +119,13 @@ local function overwrite(slot)
     assert(f:close())
 end
 local file=p.open(path)
-local r=file:collection("r")
+local r=declare(file,"r")
 r:insert({id=1})
 r:insert({id=2})
 file:close()
 overwrite(".0")
 file=p.open(path)
-assert(file.revision==1 and file:collection("r"):count()==1)
+assert(file.revision==1 and declare(file,"r"):count()==1)
 file:close()
 overwrite(".1")
 fails("CORRUPT",function() p.open(path) end)

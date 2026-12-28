@@ -1,6 +1,6 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.4.0")
-See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.4.0.pdf")[release notes] for upgrade instructions.
+#show: template.with("Developer guide", version: "0.5.0")
+See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.5.0.pdf")[release notes] for upgrade instructions.
 
 = First live query
 
@@ -9,7 +9,7 @@ Run this example from the repository root using Lua 5.4 or 5.5. It uses only the
 ```lua
 local persist = require("persist")
 local db = persist.open()
-local messages = db:collection("messages", {
+local messages = db:create("messages", {
     indexes = {"read", "stamp"}
 })
 local inbox = messages:where("read", false)
@@ -58,9 +58,9 @@ end
 
 The maintainer prefers this draft-and-save syntax for editing an existing record. Change fields through ordinary Lua assignment and save the draft explicitly. `persist.save(person)` returns the new revision. If the saved record changed or was deleted after the draft was opened, it raises `PERSIST.CONFLICT`. Reload the record and reconcile the edits before trying again.
 
-Register a collection before accessing it through `tx`. Use `insert(row)`, `update(id, patch)` and `delete(id)` for writes. An update replaces supplied top-level fields. Use a draft to remove a field by assigning nil. A draft saved inside a transaction becomes clean after publication. Rollback leaves its edits dirty. Its metatable keeps field names available to the application, so save, revert and dirty checks are module functions. `get(id)` returns detached data or nil. `persist.revert(draft)` restores the last saved baseline.
+Provision a collection with `db:create(name, schema)` before entering a transaction. Look up a persisted collection with `db:collection(name)`. Use `insert(row)`, `update(id, patch)` and `delete(id)` for writes. An update replaces supplied top-level fields. Use a draft to remove a field by assigning nil. A draft saved inside a transaction becomes clean after publication. Rollback leaves its edits dirty. Its metatable keeps field names available to the application, so save, revert and dirty checks are module functions. `get(id)` returns detached data or nil. `persist.revert(draft)` restores the last saved baseline.
 
-Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. Register the same indexes on every reopen. Rebuilding indexes requires an explicit migration. Classic records accept plain acyclic tables and scalar values. Table keys are strings or signed 32-bit integers. Functions, threads and userdata cannot be stored directly.
+Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. The stored schema supplies the indexes on reopen. Rebuilding indexes requires an explicit migration. Classic records accept plain acyclic tables and scalar values. Table keys are strings or signed 32-bit integers. Functions, threads and userdata cannot be stored directly.
 
 == Compose a query
 #table(columns:(1.25fr,2fr),
@@ -79,7 +79,7 @@ Query clauses describe a single plan. Execution filters, orders through its sele
 = Observers, streams and reactions
 
 ```lua
-local badge = db:collection("badge")
+local badge = db:create("badge")
 badge:insert({id=1, unread=0})
 
 local stream = messages:stream(function(receive)
@@ -146,12 +146,15 @@ Build the native modules and set `LUA_CPATH='./build/?.so;;'`. Use a new path. O
 
 ```lua
 local persist = require("persist")
-local function setup()
+local function setup(firstOpen)
     local db = persist.open("demo.tree", {
         provider="tree", journal=true
     })
+    if firstOpen then
+        db:create("incoming")
+        db:create("receipts")
+    end
     local src = db:collection("incoming")
-    db:collection("receipts")
     db:reaction("receipt", {
         watch=src, writes={"receipts"}, version=1,
         run=function(event, tx)
@@ -161,17 +164,17 @@ local function setup()
     return db, src
 end
 
-local db, src = setup()
-src:insert({id=1})
+local db, src = setup(true)
+local revision = src:insert({id=1})
 db:close()
 db = setup()
 assert(db:resumeReactions() == 1)
 assert(db:dispatch(1) == 1)
-assert(db:collection("receipts"):get(1))
+assert(db:collection("receipts"):get(revision))
 db:close()
 ```
 
-Journal mode requires persistent storage. The first successful mutation freezes the ordered rules. Re-register the entire manifest every time the store reopens. When `db.blocked` is true at startup, confirm authorization and call `resumeReactions()` before dispatch or writes. A caller must keep the same integer version for identical semantics and increase it when semantics change. A changed manifest requires migration.
+Journal mode requires persistent storage. The first successful row mutation freezes the ordered rules. Catalog provisioning can precede rule registration. Re-register the entire manifest every time the store reopens. When `db.blocked` is true at startup, confirm authorization and call `resumeReactions()` before dispatch or writes. A caller must keep the same integer version for identical semantics and increase it when semantics change. A changed manifest requires migration.
 
 == Failures
 Inspect `db.errors` after dispatch. On a blocked reaction failure, keep the files, diagnose the failure, then reopen and explicitly resume. Never automatically repeat an external action. On `PERSIST.OUTCOME_UNKNOWN` close the handle and verify the committed generation before retrying. In volatile mode drain pending jobs before close. In durable mode close may leave jobs pending.
@@ -204,7 +207,7 @@ local persist = require("persist")
 local db = persist.open("scratch.db", {
     provider="tree", layout="binary"
 })
-local messages = db:collection("messages", {
+local messages = db:create("messages", {
     slot=2, version=1, indexes={"stamp"},
     fields={{"stamp","integer"}, {"body","bytes"},
             {"read","boolean","optional"}}
@@ -213,7 +216,7 @@ messages:insert({id=1, stamp=42, body="hello", read=false})
 assert(messages:where("stamp",42):first().read == false)
 db:close()
 ```
-Use a fresh path for this example. Reuse the exact schema on every open. The ID is implicit. Use signed 32-bit integers, byte strings, booleans and explicitly declared float fields. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+Use a fresh path for this example. Reopen with the same database layout and look up the persisted collection by name. The ID is implicit. Use signed 32-bit integers, byte strings, booleans and explicitly declared float fields. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
 
 === Storing Lua floats
 
@@ -275,7 +278,7 @@ To retest compatibility, run `python3 scripts/seven-replay.py compat` after the 
 = Indexed equality and covering fields
 For a compact native tree, a single equality filter on a secondary index followed by `first()` automatically uses one native call inside the read transaction. A scalar selection also works. Query construction stays in Lua. Existing indexed collections require no schema change to use fusion.
 ```lua
-local contacts = db:collection("contacts", {
+local contacts = db:create("contacts", {
     slot=1, indexes={"phone"},
     fields={{"phone","bytes"}, {"name","bytes"},
             {"blocked","boolean"}, {"notes","bytes","optional"}},
@@ -330,7 +333,7 @@ local db = p.open("activity.db", {
     maxBytes=2*1024*1024, trimBytes=16*1024,
     journal=true, compactJournal=true
 })
-local events = db:collection("events", {
+local events = db:create("events", {
     slot=1, indexes={"stamp"},
     fields={{"stamp","integer"},{"text","bytes"}}
 })
@@ -443,9 +446,9 @@ Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call
 
 #pagebreak()
 = Offline index upgrade and rollback
-Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. An ordinary open with changed indexes must fail. Test on disposable copies first.
+Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Change index declarations through a verified replacement. Collection lookup accepts only a name. Test on disposable copies first.
 
-For a single collection, open a separate empty destination without a journal, observers or rules. Declare source and target with the same name and their respective schemas. Use an immutable, unique, nonsecret source-generation identifier. Persist it with the deployment plan. Keep the source frozen across restarts.
+For a single collection, open a separate empty destination without a journal, observers or rules. Look up the source collection by name. Create the candidate with the same name and the desired schema on the initial setup, then look it up on resume. Use an immutable, unique, nonsecret source-generation identifier. Persist it with the deployment plan. Keep the source frozen across restarts.
 
 ```lua
 local step = require("persist.rebuild")

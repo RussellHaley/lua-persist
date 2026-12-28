@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 collectgarbage("generational")
 local p=require("persist")
@@ -7,7 +11,7 @@ local opts={provider="tree",trimBytes=1,layout="binary",
 if mode=="lz4" then opts.compression="lz4" end
 local schema={slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}}
 local d=p.open(path,opts)
-local c=d:collection("msgs",schema)
+local c=declare(d,"msgs",schema)
 local count=1200
 local bodies={}
 math.randomseed(17)
@@ -60,7 +64,7 @@ usage()
 d:close()
 assert(tree_sample()==0)
 d=p.open(path,opts)
-c=d:collection("msgs",schema)
+c=declare(d,"msgs",schema)
 assert(d.revision==rev)
 local n=0
 for i=1,count do

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -10,10 +14,10 @@ if large then nc,nm,nj=10000,100000,100000 end
 local db,c,m,j,counts
 local function open()
     db=persist.open(path,{provider=engine,journal=true})
-    c=db:collection("contacts",{indexes={"phone"}})
-    m=db:collection("messages",{indexes={"stamp"}})
-    j=db:collection("jobs")
-    counts=db:collection("counts")
+    c=declare(db,"contacts",{indexes={"phone"}})
+    m=declare(db,"messages",{indexes={"stamp"}})
+    j=declare(db,"jobs")
+    counts=declare(db,"counts")
     db:reaction("activity",{version=1,watch=j,writes={"counts"},run=function(event,tx)
         tx.counts:insert({id=event.revision,n=#event.items})
     end})

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/study/?.so;"..root.."build/?.so;"..package.cpath
@@ -21,10 +25,10 @@ local receipt=config(4,{{"n","integer"}})
 local d,m,c,j,r
 local function open()
     d=p.open(path,opts)
-    c=d:collection("contacts",contact)
-    m=d:collection("messages",message)
-    j=d:collection("jobs",job)
-    r=d:collection("receipts",receipt)
+    c=declare(d,"contacts",contact)
+    m=declare(d,"messages",message)
+    j=declare(d,"jobs",job)
+    r=declare(d,"receipts",receipt)
     d:reaction("receipt",{version=1,watch=j,writes={"receipts"},run=function(e,t)
         t.receipts:insert({id=e.revision,n=#e.items})
     end})

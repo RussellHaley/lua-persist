@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 local p=require("persist")
@@ -7,7 +11,7 @@ local opts={provider="tree",largeVolume=true,layout="binary",compression="lz4",
     encryption=key and {keyFile=key} or {keyRef=lab.issue(1)},mergeLeaves=true,trimBytes=512}
 local function open()
     local d=p.open(path,opts)
-    local c=d:collection("data",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
+    local c=declare(d,"data",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
     local lim=d:capabilities().limits
     assert(lim.largeVolume and lim.unitBytes==512 and lim.volumeBytes==3221225472.0)
     assert(d:capabilities().maintenance)
@@ -43,7 +47,7 @@ if phase=="invalid" then
 elseif phase=="damage" then
     local ok,d=p.tryOpen(path,opts)
     if ok then
-        local c=d:collection("data",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
+        local c=declare(d,"data",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
         assert(not pcall(function() verify(c,false) c:update(1,{body="bad"}) end))
         d:close()
     end

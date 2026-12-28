@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath="./build/?.so;"..package.cpath
@@ -10,7 +14,7 @@ if opts.layout=="binary" then
     schema.fields={{"unread","boolean"},{"account","integer"},{"archived","boolean"}}
 end
 local d=p.open(path,opts)
-local c=d:collection("inbox",schema)
+local c=declare(d,"inbox",schema)
 local function fail(code,fn)
     local ok,msg=pcall(fn)
     assert(not ok and tostring(msg):find("PERSIST."..code,1,true),tostring(msg))
@@ -24,7 +28,7 @@ assert(not badge:where("archived",false):explain().countSlot)
 assert(not badge:where("unread",false):explain().countSlot)
 assert(not badge:select("id"):explain().countSlot)
 assert(not badge:take(2):explain().countSlot)
-fail("COUNTS",function() d:collection("bad",{counts={{a=true},{a=true}}}) end)
+fail("COUNTS",function() declare(d,"bad",{counts={{a=true},{a=true}}}) end)
 local function check()
     local a,b,n=0,0,0
     c:each(function(r)
@@ -86,9 +90,9 @@ if mode~="memory" then
     d=p.open(path,opts)
     local defs=schema.counts
     schema.counts=nil
-    fail("SCHEMA",function() d:collection("inbox",schema) end)
+    fail("SCHEMA",function() declare(d,"inbox",schema) end)
     schema.counts=defs
-    c=d:collection("inbox",schema)
+    c=declare(d,"inbox",schema)
     badge,active=queries()
     check()
 end

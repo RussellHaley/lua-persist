@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- One disposable SDK transaction workload per process. Verification is outside the timer.
 package.path="./?.lua;./?/init.lua"
 local provider,path,key,operation,mode,n,chunk=table.unpack(arg,1,7)
@@ -8,7 +12,7 @@ local opts={provider=provider=="lmdb" and "lmdb" or provider=="sqlite" and "sqli
 if module then opts.dirtyPages=32 opts.compression="lz4" opts.encryption={keyFile=key} end
 local persist=require("persist")
 local db=persist.open(path,opts)
-local c=db:collection("items",{slot=1,indexes={"group"},fields={{"group","integer"},{"value","integer"},{"body","bytes"}}})
+local c=declare(db,"items",{slot=1,indexes={"group"},fields={{"group","integer"},{"value","integer"},{"body","bytes"}}})
 local last=clock_ns()
 local function progress(label,done)
     local now=clock_ns()

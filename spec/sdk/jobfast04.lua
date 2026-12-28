@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Use a disposable file path. Script native pressure through the transaction
 -- interface so the controller and durable state can be tested deterministically.
 local p=require("persist")
@@ -5,7 +9,7 @@ local codec=require("persist.codec")
 local path=assert(arg[1],"disposable store path required")
 local function open(suffix,limits)
     local db=p.open(path..suffix,{provider="file",layout="binary",notifications=limits})
-    return db,db:collection("rows",{slot=1,fields={{"value","integer"}}})
+    return db,declare(db,"rows",{slot=1,fields={{"value","integer"}}})
 end
 local function monitor(db,pressure,afterCommit)
     local start=db.env.begin

@@ -256,11 +256,7 @@ function DB:_read(fn,visitor)
     return r
 end
 
-function DB:collection(name,opts)
-    assert(type(name)=="string" and name~="" and not self.closed)
-    if self.collections[name] and not opts then return self.collections[name] end
-    assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
-    opts=opts or {}
+local function configureCollection(db,name,opts)
     local indexes,compounds={},nil
     if opts.indexes then
         local n=0
@@ -272,8 +268,8 @@ function DB:collection(name,opts)
     end
     for _,field in ipairs(opts.indexes or {}) do
         if type(field)=="table" then
-            assert(self.seek,"PERSIST.PLAN")
-            compounds=require("persist.ranges").indexes(opts,self.binary)
+            assert(db.seek,"PERSIST.PLAN")
+            compounds=require("persist.ranges").indexes(opts,db.binary)
             break
         end
         assert(type(field)=="string" and field~="id","PERSIST.INDEX")
@@ -286,28 +282,20 @@ function DB:collection(name,opts)
     end
     local counts
     if opts.counts~=nil then
-        assert(self.provider~="custom","PERSIST.PLAN")
+        assert(db.provider~="custom","PERSIST.PLAN")
         counts=require("persist.counts").configure(opts)
     end
     local cfg
-    if self.binary then
-        cfg=require("persist.packed").configure(self,name,opts,indexes,compounds,counts)
+    if db.binary then
+        cfg=require("persist.packed").configure(db,name,opts,indexes,compounds,counts)
     else
         assert(opts.cover==nil and not (opts.fields or opts.codec or opts.slot),"PERSIST.LAYOUT")
         local tag=codec.key(name)
         local schema=codec.encode((counts or compounds) and {indexes=indexes,compoundV1=compounds,countsV1=counts} or indexes)
-        local existing=self:_read(function(t) return t:get("s"..tag) end)
-        if existing then assert(schema==existing,"PERSIST.SCHEMA") end
         cfg={tag=tag,schema=schema,key=codec.key,encode=codec.encode,decode=codec.decode}
     end
-    local cached=self.collections[name]
-    if cached then
-        assert(cached.schema==cfg.schema and cached.tag==cfg.tag,"PERSIST.SCHEMA")
-        return cached
-    end
-    if cfg.slot then self.slots[cfg.slot]=name end
     local c=setmetatable(cfg,C)
-    c.db,c.name,c.indexes,c.compounds=self,name,indexes,compounds
+    c.db,c.name,c.indexes,c.compounds=db,name,indexes,compounds
     if counts then require("persist.counts").bind(c,counts) end
     c.prefix,c.indexPrefix="r"..c.tag,"x"..c.tag
     if compounds then
@@ -318,16 +306,147 @@ function DB:collection(name,opts)
             else spec.prefix="y"..c.tag..codec.key(spec.name) end
         end
     end
-    if self.policy then self.policy.indexes(c,"declare") end
-    if not self.policy and c.read and not c.cover and not compounds then
+    if db.policy then db.policy.indexes(c,"declare") end
+    if not db.policy and c.read and not c.cover and not compounds then
         local field=next(indexes)
         if not field or not next(indexes,field) then
             c.direct=true
             c.directField=field
         end
     end
-    self.collections[name]=c
     return c
+end
+
+local function catalogTag(db,t,name)
+    if db.binary then
+        local tag=t:get("N"..name)
+        assert(not tag or #tag==2,"PERSIST.SCHEMA")
+        return tag
+    end
+    return codec.key(name)
+end
+
+local function catalogSchema(db,t,name)
+    local tag=catalogTag(db,t,name)
+    if not tag then return end
+    local raw=t:get("s"..tag)
+    local storedName=t:get("n"..tag)
+    if raw or storedName or db.binary then
+        assert(raw and storedName==name,"PERSIST.SCHEMA")
+        return tag,raw
+    end
+end
+
+local function schemaOptions(db,tag,raw)
+    local data=codec.decode(raw)
+    assert(type(data)=="table","PERSIST.SCHEMA")
+    local options,indexes={},data
+    local structured=db.binary or type(data.indexes)=="table"
+    if structured then
+        indexes=data.indexes
+        options.counts=data.countsV1
+    end
+    assert(type(indexes)=="table","PERSIST.SCHEMA")
+    options.indexes={}
+    for field in pairs(indexes) do options.indexes[#options.indexes+1]=field end
+    table.sort(options.indexes)
+    if structured then
+        for _,spec in ipairs(data.compoundV1 or {}) do
+            options.indexes[#options.indexes+1]=spec
+        end
+    end
+    if db.binary then
+        options.slot=string.unpack(">I2",tag)
+        options.codec,options.fields=data.codec,data.fields
+        options.version,options.cover=data.version,data.cover
+        -- Legacy and interchange codecs can have counts without declared fields.
+        if options.codec~="compact" and options.fields and #options.fields==0 then
+            options.fields=nil
+        end
+    end
+    return options
+end
+
+local function bindCollection(db,c)
+    db.collections[c.name]=c
+    if c.slot then db.slots[c.slot]=c.name end
+    return c
+end
+
+local function checkCollectionName(db,name)
+    assert(not db.closed,"PERSIST.BUSY")
+    assert(type(name)=="string" and name~="","PERSIST.COLLECTION")
+end
+
+function DB:collection(name,...)
+    assert(select("#",...)==0,"PERSIST.COLLECTION_OPTIONS")
+    checkCollectionName(self,name)
+    local cached=self.collections[name]
+    if cached then return cached end
+    local c=self:_read(function(t)
+        local tag,raw=catalogSchema(self,t,name)
+        if not tag then return end
+        local collection=configureCollection(self,name,schemaOptions(self,tag,raw))
+        assert(collection.tag==tag and collection.schema==raw,"PERSIST.SCHEMA")
+        return collection
+    end)
+    assert(c,self.policy and "PERSIST.DENIED" or "PERSIST.UNKNOWN_COLLECTION")
+    return bindCollection(self,c)
+end
+
+-- The legacy 0.1 wrapper still declares its own collections. Current
+-- applications create a durable catalog entry through DB:create instead.
+function DB:_declareLegacy(name,opts)
+    checkCollectionName(self,name)
+    if self.collections[name] and not opts then return self.collections[name] end
+    assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
+    local c=configureCollection(self,name,opts or {})
+    self:_read(function(t)
+        local tag,raw=catalogSchema(self,t,name)
+        if tag then
+            assert(tag==c.tag,"PERSIST.SLOT")
+            assert(raw==c.schema,"PERSIST.SCHEMA")
+        end
+        assert(not t:get("s"..c.tag) or raw,"PERSIST.SCHEMA")
+    end)
+    local old=self.collections[name]
+    if old then
+        assert(old.tag==c.tag and old.schema==c.schema,"PERSIST.SCHEMA")
+        return old
+    end
+    return bindCollection(self,c)
+end
+
+function DB:_checkCollectionSchema(c,opts)
+    local expected=configureCollection(self,c.name,opts)
+    assert(expected.tag==c.tag and expected.schema==c.schema,"PERSIST.SCHEMA")
+end
+
+function DB:create(name,opts)
+    checkCollectionName(self,name)
+    assert(not self.policy and not self.privateCollections and not self.sensitiveGC
+        and not self.legacySource,"PERSIST.DENIED")
+    assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
+    assert(not self.collections[name],"PERSIST.COLLECTION_EXISTS")
+    if opts==nil then opts={} end
+    assert(type(opts)=="table" and not getmetatable(opts),"PERSIST.COLLECTION_OPTIONS")
+    local c
+    local own=not self.capture
+    if own then self.capture={phase="begin",certainty="none"} end
+    local ok,err=pcall(self._write,self,function()
+        local t=self.writer
+        assert(not catalogSchema(self,t,name),"PERSIST.COLLECTION_EXISTS")
+        c=configureCollection(self,name,opts)
+        assert(not t:get("s"..c.tag) and not t:get("n"..c.tag),"PERSIST.SLOT")
+        t:put("s"..c.tag,c.schema)
+        t:put("n"..c.tag,name)
+        if c.binary then t:put("N"..name,c.tag) end
+        if c.counts then t:put(c.countKey,string.rep("\0",4*#c.counts)) end
+        self.internalWrite=true
+    end,nil,true)
+    if own then self.capture=nil end
+    if not ok then error(err,0) end
+    return bindCollection(self,c)
 end
 
 local function key(c,id)
@@ -793,7 +912,7 @@ function C:_save(data,rev)
     return self:_stage(data.id,data,"update",rev)
 end
 
-function DB:_write(fn,job)
+function DB:_write(fn,job,catalogOnly)
     assert(not self.legacySource,"PERSIST.DENIED")
     assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
     assert(not self.dispatching or job,"PERSIST.READ_ONLY")
@@ -811,7 +930,7 @@ function DB:_write(fn,job)
     local ok,result,batch=pcall(function()
         local scope=setmetatable({},{__index=function(_,name)
             assert(self.writer==t,"PERSIST.EXPIRED")
-            return assert(self.collections[name],"PERSIST.COLLECTION")
+            return self:collection(name)
         end})
         local value=atomic(fn,scope)
         if self.env.checkKey then self.env:checkKey() end
@@ -820,7 +939,7 @@ function DB:_write(fn,job)
         if capture then capture.phase="prepare" end
         local events=self:_reserve(self.pendingRows,job)
         if self.tallies then require("persist.counts").flush(self) end
-        self:_journalBatch(t,events,job)
+        if not catalogOnly then self:_journalBatch(t,events,job) end
         if self.revision==0 then t:put("format",self.format) end
         t:put("revision",tostring(self.revision+1))
         if self.policy then self.policy.live(self,"commit") end

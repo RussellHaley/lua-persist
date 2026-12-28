@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Numeric CRUD contract 1. Invoked by numeric_crud.py in a fresh host runner.
 -- Arguments: engine subtype path key population. Fractions are exactly representable.
 package.path="./?.lua;./?/init.lua"
@@ -16,7 +20,7 @@ local db,c
 local sqlitePeak,peakPages=0,0
 local function open()
     db=p.open(path,opts)
-    c=db:collection("samples",schema)
+    c=declare(db,"samples",schema)
 end
 local function close()
     if db.env.metrics then

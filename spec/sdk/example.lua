@@ -1,6 +1,6 @@
 local p=require("persist")
 local db=p.open(nil,{scope="demo"})
-local threads=db:collection("threads",{indexes={
+local threads=db:create("threads",{indexes={
     "peer",{name="inbox",fields={"account","archived","activity"}}
 }})
 threads:insertMany(36,function(i,r)

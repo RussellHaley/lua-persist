@@ -65,7 +65,7 @@ local opts={provider="tree",layout="binary",compression="lz4",encryption=encrypt
 
 -- Setup is outside operation timings. Every arm starts from identical records.
 local seed=persist.open(path,opts)
-local rows=seed:collection("items",schema)
+local rows=seed:create("items",schema)
 for group=1,40 do
     rows:insertMany(25,function(i,row)
         local id=(group-1)*25+i
@@ -86,7 +86,7 @@ local db,owner,c
 local function open()
     if mode=="standard" then
         db=persist.open(path,opts)
-        c=db:collection("items",schema)
+        c=db:collection("items")
     else
         local private={provider=opts.provider,layout=opts.layout,compression=opts.compression,
             encryption=opts.encryption,security="private",policy=guard,
@@ -223,7 +223,7 @@ measure("reopen",20,function() close() open() end)
 close()
 
 local verify=persist.open(path,opts)
-local items=verify:collection("items",schema)
+local items=verify:collection("items")
 assert(items:count()==1000 and items:get(1).body==body(1) and not items:get(1001))
 assert(verify:syncAndClose())
 collectgarbage("collect")

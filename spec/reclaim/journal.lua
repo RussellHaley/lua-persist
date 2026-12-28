@@ -1,10 +1,14 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 local p=require("persist")
 local path=arg[1]
 local function open()
     local d=p.open(path,{provider="tree",compression="lz4",mergeLeaves=true,journal=true,compactJournal=true})
-    local c=d:collection("queue")
-    local m=d:collection("messages")
+    local c=declare(d,"queue")
+    local m=declare(d,"messages")
     d:reaction("run",{watch=c,writes={},version=1,run=function(event)
         assert(not pcall(d.compactStep,d))
         assert(#event.items==1 and event.items[1].id==7)

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Classic file transactions must exceed the resident dirty-page budget.
 package.path="./?.lua;./?/init.lua;"..package.path
 local persist=require("persist")
@@ -6,7 +10,7 @@ local opts={provider=provider,layout="classic",notifications={maxChanges=1000}}
 if arg[3] then opts.compression,opts.mergeLeaves,opts.dirtyPages=arg[3],true,16 end
 local function open()
     local db=persist.open(path,opts)
-    return db,db:collection("spill",{indexes={"group"}})
+    return db,declare(db,"spill",{indexes={"group"}})
 end
 local function body(i) return ("%06d"):format(i)..("x"):rep(1300) end
 local db,c=open()

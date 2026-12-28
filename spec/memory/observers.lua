@@ -1,7 +1,11 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local path,n=arg[2],tonumber(arg[3]:match("^%d+"))
 local p=require("persist")
 local db=p.open(path,{provider="tree",compression="lz4",layout="binary"})
-local rows=db:collection("messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
+local rows=declare(db,"messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
 local body=("message "):rep(12)
 for b=1,20 do
     db:transaction(function()

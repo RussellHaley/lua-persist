@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p=require("persist")
 local provider,path=arg[1],arg[2]
 local db=p.open(path,{provider=provider,layout="binary",notifications={residentChanges=1}})
@@ -5,7 +9,7 @@ local indexes={"group"}
 if db:capabilities().compound then
     indexes[2]={name="byLabel",fields={"group","label"},compact=true}
 end
-local c=db:collection("records",{slot=1,indexes=indexes,cover={group={"label","reading"}},
+local c=declare(db,"records",{slot=1,indexes=indexes,cover={group={"label","reading"}},
     counts={{group=0}},fields={{"group","integer"},{"label","bytes"},
         {"reading","float"},{"note","bytes","optional"},{"flag","boolean"}}})
 local first,last,text=-2147483647-1,2147483647,"id\0suffix"
@@ -80,7 +84,7 @@ reject(function()
 end,"PERSIST.ABORTED")
 
 -- A nested legacy value handed to a callback has no alias to stored data.
-local nested=db:collection("nested",{slot=2,codec="legacy"})
+local nested=declare(db,"nested",{slot=2,codec="legacy"})
 nested:insert({id=1,parts={value=7},label="old"})
 local sample
 assert(nested:updateMany(nested,function(r)

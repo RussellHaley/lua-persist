@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -6,7 +10,7 @@ local provider,path=arg[1],arg[2]
 local opts={provider=provider,layout="binary",notifications={maxChanges=256}}
 local schema={slot=1,fields={{"i","integer"},{"b","boolean","optional"}},indexes={"i"}}
 local d=p.open(path,opts)
-local c=d:collection("test",schema)
+local c=declare(d,"test",schema)
 local borrowed
 local function fill(i,r)
     assert(not next(r) and (not borrowed or borrowed==r))
@@ -42,7 +46,7 @@ assert(rev==d.revision)
 d:close()
 if provider~="memory" then
     d=p.open(path,opts)
-    c=d:collection("test",schema)
+    c=declare(d,"test",schema)
     assert(c:count()==2 and c:get(1).b and c:where("i",22):first().id==2)
     d:close()
 end
@@ -56,7 +60,7 @@ assert(not pcall(fmt.decode,raw.."x","Q"))
 if provider~="memory" then
     local function open(compact)
         local db=p.open(path.."-jobs",{provider=provider,journal=true,compactJournal=compact})
-        local rows=db:collection("rows",{indexes={"name"}})
+        local rows=declare(db,"rows",{indexes={"name"}})
         db:reaction("audit",{watch=rows,writes={},version=1,run=function(ev)
             assert(#ev.items==2 and ev.items[1].operation=="insert")
             ev.items[1].id="overwritten"

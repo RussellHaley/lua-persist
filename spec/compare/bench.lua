@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 collectgarbage("generational")
 local path,pattern,fixture,engine,codec,mode,policy,key=table.unpack(arg,1,8)
@@ -27,7 +31,7 @@ local d,c
 local function open(file)
     if raw then sql(5,file) else
         d=require("persist").open(file,opts)
-        c=d:collection("msgs",schema)
+        c=declare(d,"msgs",schema)
     end
 end
 local function close()

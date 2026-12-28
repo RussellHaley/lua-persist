@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- 64 high-entropy templates. Adjacent rows on each 4 KiB leaf use distinct
 -- templates. A unique binary suffix binds every returned value to its key.
 local lab=require("lab")
@@ -16,7 +20,7 @@ local opts={provider="tree",layout="binary",compression="lz4",cachePages=tonumbe
 local t=clock_ns()
 local d=p.open(path,opts)
 local openNs=clock_ns()-t
-local c=d:collection("items",{slot=1,fields={{"body","bytes"}}})
+local c=declare(d,"items",{slot=1,fields={{"body","bytes"}}})
 local function stats(op,ns)
     local m=d:cacheStats()
     local s=d:space()
@@ -36,7 +40,7 @@ if kind=="overwrite" then
     end
     d:close()
     d=p.open(path,opts)
-    c=d:collection("items",{slot=1,fields={{"body","bytes"}}})
+    c=declare(d,"items",{slot=1,fields={{"body","bytes"}}})
     for _,id in ipairs(ids) do assert(c:get(id).body==body(id).."4") end
 elseif kind=="build" or kind=="base" then
     assert((n-prior)%90==0)

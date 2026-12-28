@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Random-100 attribution. Seed one inbox, then run one timed phase per process.
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/host/pool/?.so;./build/host/?.so"
@@ -9,7 +13,7 @@ local mode,path,keyfile,count,fixture=arg[1],arg[2],arg[3],tonumber(arg[4]),arg[
 local contacts=count//10
 local db=persist.open(path,{provider="tree",layout="binary",compression="lz4",encryption={keyFile=keyfile}})
 assert(db:cacheStats().cacheLimit==32)
-local messages=db:collection("messages",{slot=2,indexes={"stamp"},fields={
+local messages=declare(db,"messages",{slot=2,indexes={"stamp"},fields={
     {"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"},
 }})
 local f=assert(io.open(fixture,"rb"))

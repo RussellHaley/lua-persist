@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.cpath="./build/?.so;"..package.cpath
 local p=require("persist")
 local m=require("persist.maintenance")
@@ -8,7 +12,7 @@ local function open(path,layout)
         indexes={"a",{name="ab",fields={"a","b"},compact=true}},
         cover={a={"b","reading"}},counts={{a=0}}} or
         {indexes={"a",{name="ab",fields={"a","b"}}},counts={{a=0}}}
-    return db,db:collection("items",opts),path
+    return db,declare(db,"items",opts),path
 end
 local a,c=open(path,"classic")
 a:transaction(function()

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local p=require("persist")
 local raw=require("persist.providers.lmdb")
@@ -40,7 +44,7 @@ local function open(file)
             schema.indexes={"activity"}
             if cover then schema.cover={activity={"unread","blocked"}} end
         end
-        d:collection(m[1],schema)
+        declare(d,m[1],schema)
     end
     return d,d.collections
 end

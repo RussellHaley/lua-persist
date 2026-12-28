@@ -2,14 +2,14 @@
 
 LuaPersist is an embedded transactional record store for Lua 5.4 and 5.5. It supports indexed queries, change notifications, atomic bulk writes, and resumable jobs. Choose the native engine, SQLite, LMDB, or the portable Lua providers.
 
-[Download v0.4.0](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0) · [API reference (PDF)](https://github.com/WinLua/lua-persist/releases/download/v0.4.0/LuaPersist-0.4.0-API.pdf) · [Developer guide](docs/developer.typ) · [Release notes](docs/release-0.4.0.typ)
+[Install 0.5.0](#install) · [API reference](docs/api-reference.typ) · [Developer guide](docs/developer.typ) · [Migration from 0.4](docs/release-0.5.0.typ)
 
 ## Install
 
 ```sh
-git clone --branch v0.4.0 https://github.com/WinLua/lua-persist.git
+git clone --branch v0.5.0 https://github.com/WinLua/lua-persist.git
 cd lua-persist
-luarocks make lua-persist-0.4.0-1.rockspec
+luarocks make lua-persist-0.5.0-1.rockspec
 ```
 
 LuaRocks installs the Lua modules. For the native adapters, build from the same tag with `make host` and add `./build/host/?.so` to `LUA_CPATH`. See the [host prerequisites](platform/qualification.typ).
@@ -18,7 +18,7 @@ LuaRocks installs the Lua modules. For the native adapters, build from the same 
 
 ```lua
 local db = require("persist").open()
-local messages = db:collection("messages", {indexes = {"stamp"}})
+local messages = db:create("messages", {indexes = {"stamp"}})
 
 db:transaction(function()
     messages:insert({id = 1, stamp = 123, body = "Hello"})
@@ -29,6 +29,8 @@ local latest = messages:orderByDescending("stamp"):first()
 print(latest.body) -- World
 db:close()
 ```
+
+On a later open, use `db:collection("messages")` to look up the persisted schema. Use `db:create` only when provisioning a collection.
 
 ## Performance and memory
 
@@ -170,7 +172,7 @@ Peak allocator components overlap RSS. Disk is final logical size. [Full trial d
 
 ## Upgrading and deployment
 
-Back up the store and drain pending reactions before switching versions. Build native integrations against the 0.4.0 headers. If you adopt 0.4 jobs or streamed reactions, restore the backup for a rollback to 0.3. See the [release notes](docs/release-0.4.0.typ) for compatibility details.
+Existing 0.4 stores keep their data and stored schemas. Replace declarations in reopen paths with `db:collection(name)` and provision new collections with `db:create(name, opts)`. See the [0.5 migration guide](docs/release-0.5.0.typ), including empty legacy declarations and restricted owners.
 
 Private, Sensitive, and Secret have distinct host and storage requirements. See the [security profiles](docs/security04.typ) and [platform qualification guide](platform/qualification.typ) before deploying on a device.
 

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua"
 package.cpath=root.."build/?.so;"..package.cpath
@@ -13,7 +17,7 @@ end
 local d,c
 local function open()
     d=p.open(path,opts)
-    c=d:collection("contacts",config())
+    c=declare(d,"contacts",config())
 end
 open()
 for _,spec in ipairs({{bad={"name"}},{phone={"id"}},{phone={"typo"}},{phone={"name","name"}},{}}) do

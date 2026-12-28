@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/?.so;"..package.cpath
 local p=require("persist")
@@ -7,7 +11,7 @@ for _,n in ipairs({1,25}) do
         local path=arg[1].."-"..n.."-"..i
         local function open(fail)
             local db=p.open(path,{provider="tree",journal=true,compactJournal=i==2})
-            local c=db:collection("jobs")
+            local c=declare(db,"jobs")
             db:reaction("activity",{watch=c,writes={},version=1,run=function(e)
                 assert(#e.items==n and e.items[1].id==1)
                 e.items[1].id=0

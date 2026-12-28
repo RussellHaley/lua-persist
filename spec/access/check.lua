@@ -1,4 +1,7 @@
 local p=require("persist")
+local probe=p.open()
+local strict=probe.create~=nil
+probe:close()
 local path=arg[1]
 local guard={generation="open"}
 function guard:authority() return self.generation end
@@ -48,7 +51,24 @@ for _,layout in ipairs({"binary","classic"}) do
         schema.fields={{"stamp","integer"},{"body","bytes"}}
         schema.cover={stamp={"body"}}
     end
-    local d=p.open(path..tostring(backend)..layout,opts)
+    local filename=path..tostring(backend)..layout
+    local catalog
+    if strict then
+        local plan={}
+        for k,v in pairs(opts) do if k~="policy" then plan[k]=v end end
+        if backend=="memory" or backend==custom then
+            local env=(type(backend)=="table" and backend or require("persist.providers.memory")).open()
+            local factory={open=function() return env end}
+            plan.provider,opts.provider=factory,factory
+            catalog=p.open(nil,plan)
+            catalog:create("items",schema)
+        else
+            catalog=p.open(filename,plan)
+            catalog:create("items",schema)
+            catalog:close()
+        end
+    end
+    local d=p.open(filename,opts)
     assert(not d.env and not d._read and not d.writer)
     local cap=d:capabilities()
     assert(cap.policy.point and not cap.policy.nativeWindow and cap.projection=="portable")
@@ -57,7 +77,9 @@ for _,layout in ipairs({"binary","classic"}) do
         guard.token={}
         local ok,r=d:request(guard.token,function(db)
             assert(not db.env and not db._read)
-            return fn(db:collection("items",schema),db)
+            local c
+            if strict then c=db:collection("items") else c=db:collection("items",schema) end
+            return fn(c,db)
         end)
         if code then
             assert(not ok and r.code==code and not r.stats, tostring(r.code).."/"..r.phase)

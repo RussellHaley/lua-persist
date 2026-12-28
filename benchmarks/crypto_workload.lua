@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Shared synthetic LPS3 workload for the Mac and NuttX provider comparison.
 -- Arguments: provider label, disposable database path, row count, trial.
 -- The NuttX runner provides crypto_keyref, clock_ns and bench_sample.
@@ -13,7 +17,7 @@ local db,c
 local function open()
     db=persist.open(path,opts)
     assert(db:cacheStats().cacheLimit==32)
-    c=db:collection("messages",schema)
+    c=declare(db,"messages",schema)
 end
 local function close()
     assert(db:syncAndClose())
