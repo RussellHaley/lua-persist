@@ -74,6 +74,6 @@ RSS is the process peak. Lua and native peak counters overlap RSS. Disk is the f
 
 == Reproduce
 
-On Apple Silicon with AES and PMULL, run `make host`, then `source platform/host/env.sh` and `python3 benchmarks/mbedtls_arm.py` from the SDK root. Repeat the small full workload with `--size base --output build/benchmarks/mbedtls-arm-repeat`. Keep timing jobs sequential. The recorded source and binary digests refer to the measured snapshots.
+On Apple Silicon with AES and PMULL, run `make host`, then `source platform/host/env.sh` and `python3 benchmarks/mbedtls_arm.py` from the SDK root. Repeat the small full workload with `--size base --output build/benchmarks/mbedtls-arm-repeat`. Keep timing jobs sequential. Both runs used modified working trees. The driver and host build script have since changed. The manifests retain the measured digests, with the driver path made relative to the repository.
 
 The raw measurements and environment files are archived in `benchmarks/results/mbedtls-arm/`. The eight-engine report remains the earlier software-Mbed TLS baseline. This study covers the Mac host key-file build. Handset and U5 use their own qualification tracks.

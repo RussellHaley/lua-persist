@@ -65,7 +65,7 @@
     "platform/host/binding.c": "c683b476b61e8640017a74663baa2b1788bcc41854245d5298abf4df0d1c3b2e",
     "platform/host/build.sh": "3d00beaed7178c04fb25332fda4c4133006bca4afea23b6162ae118a97983dbd",
     "platform/host/env.sh": "063a71d2f27cdef74c6b5de8dc06f3c63c21b89e1684e00dcdc7e0cba8baf56a",
-    "/Users/rhaley/lua-persist/benchmarks/mbedtls_arm.py": "fa04d8d5c7242bad14d31b4c197ab1cefc3d5c614435cf904aa52838a976fd49",
+    "benchmarks/mbedtls_arm.py": "fa04d8d5c7242bad14d31b4c197ab1cefc3d5c614435cf904aa52838a976fd49",
     "benchmarks/getmany_profile.lua": "e854e622875db644b510db1fdaf93acd74757c568ed8ad30926f984838b40e55",
     "benchmarks/read_profile.py": "676545b375e2ef819f221e6a27cf128f39b28f5d9fd92e746c061043622052ff"
   },
