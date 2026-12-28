@@ -51,6 +51,18 @@ local cap=owner:capabilities()
 assert(cap.securityProfile=="secret" and not cap.recordAccess and cap.providerOperations)
 assert(type(cap.securityWarning)=="string")
 assert(not owner.collection and not owner.transaction and not owner.get)
+local bulkMethods={"insertMany","updateMany","stream","newJob","pending","jobStatus","abandon"}
+for _,method in ipairs(bulkMethods) do
+    assert(owner[method]==nil,method.." exposed on Secret owner")
+    rejected(owner,"DENIED","grant",method,s.handle)
+end
+local callbackRan=false
+local function bulkCallback()
+    callbackRan=true
+end
+rejected(owner,"DENIED","grant",bulkCallback,s.handle)
+rejected(owner,"DENIED","grant","verify",s.handle,bulkCallback)
+assert(not callbackRan and s.calls==0)
 opts.secretOperations.otp.digits=8
 opts.secretProvider.invoke=function() error("must use captured method") end
 local ok,value=owner:request("grant","otp",s.handle)

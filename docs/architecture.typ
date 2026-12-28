@@ -372,3 +372,14 @@ responsibilities. Provider barriers determine crash durability.
 == Host encrypted frame implementation selection
 
 The OpenSSL 3 key-file owner resolves its AES-GCM implementation at open and frees the reference at close. Every frame uses a fresh cipher context and the existing authenticated frame protocol. The opaque key-reference callback and the Mbed TLS and STM32 paths have their own implementation lifetimes. The host path requires no file migration. See `page-fetch.typ` for timing and memory evidence.
+
+== 0.4 development
+An atomic bulk call joins the active writer. A progressive job owns successive writers and stores each checkpoint alongside its data. Transaction-private change records and streamed reaction segments serve different lifetimes. See #link("transactions04.pdf")[bulk transactions and recovery].
+
+Framed writes use a bounded array of per-slot recency stamps and a finite bonus for repeated edits. Stamps move with remapped virtual slots and are rescaled at wrap. Before an edit that may allocate pages, the writer reserves space for the current depth, possible splits and a new root. Existing physical child links retain their authenticated nonces. The writer stages a leaf first and may stage a branch only after every child is physical. The old root remains authoritative until publication.
+
+Each dirty page caches one known cell boundary in memory. A split copies the right suffix before shifting bytes on the left. Merges invalidate affected hints. Cache misses fill an unlinked slot and publish it after validation. Reads copy the parent nonce before descending and reacquire any borrowed parent before walking siblings. A host must serialize each owner and prevent same-owner reentry from device, key and allocator callbacks.
+
+A compact native update scan keeps one encoded row and up to 16 field offsets private to the writer. Lua receives a fresh table. The scanner validates the complete original record before exposing it. Numbered slots in the schema map identify non-indexed fields. Patches can change several integers, booleans or byte strings and resize one string. Deferring that resize keeps the other offsets valid. If staging needs the general path after the scratch copy has changed, the writer fetches the original again without repeating the callback. The scan guard clears the buffer on completion and error. Each closure checks the active writer generation.
+
+The tree remembers a staged leaf ID and cell offset after a forward seek. The next same-width overwrite or strict successor can reuse that position only after checking authorization, slot residency and the exact key. Classic files require the most recent dirty slot. A structural edit, spill, ordinary lookup, cache purge or transaction boundary discards the hint. No pointer to a page crosses the callback.

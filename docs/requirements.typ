@@ -191,6 +191,16 @@ and retirement host-owned. Defer online repair and incremental replay.
 
 
 = Security profile admission
+
+== Bulk operations and job ownership
+Bulk operations must respect the request interface of each profile. Standard policy requests retain checked inserts.
+Keep job management and callback updates out of restricted requests. Private and Sensitive grants retain
+their read projections and conditional write limits. Secret requests remain typed provider operations.
+After key revocation, stop callbacks and discard the unfinished transaction. A progressive job may retain
+only previously committed checkpoints. Check durable rows and job state on reopen. Run the encrypted
+Private fixture with both host cryptographic providers. See `docs/security04.typ` and `make security04`.
+
+== Profile selection
 An omitted profile or explicit Standard preserves the existing store behavior. Encryption, authorization and cache configuration still apply independently. Report the active profile in owner capabilities. Reject invalid profile values and recognized profiles whose required controls are unavailable before touching storage. See `spec/sdk/security.lua` for the open-time contract.
 
 == Trusted owner retirement
@@ -210,6 +220,8 @@ Enable ordered reads only on projected fields with an explicit owner allowlist a
 == Sensitive runtime
 Require an independent native-created Lua state using the bounded wiping allocator before admitting Sensitive. The host chooses incremental or generational collection and reports the effective mode. Require an encrypted native store, opaque key reference, trusted schema and grant validation. Admit only trusted program code. Bound request and result types, revalidate before delivery, and retire without requiring further client traffic. Verify erasure of the entire arena after state closure, including bootstrap failures and allocation exhaustion. Report storage and arena outcomes separately.
 
+Keep isolated checks and require a single session to reach delivery revocation after two conditional mutations, both with and without an earlier forced allocation failure. Verify the delivery callback ran, suppress its result, preserve reconciliation, reopen the encrypted records and inspect every byte of the retired arena. Run sustained reads and revision-checked writes under both collectors and both host crypto providers with no unexpected allocator rejection. Report the CPU time, tail latency, largest free block and peak occupied bytes for each budget. See `sensitive04.typ`.
+
 == Secret operations
 Require an explicitly qualified trusted provider and a declared set of operations. Accept only provider-validated opaque handles with no raw secret input or generic data path. Enforce a boolean or declared fixed-width decimal result and reject invalid output. Fence results when authority changes and retire through the host while idle. Fail closed if cleanup fails and allow retirement retry without admitting requests. Qualify physical custody and platform isolation separately.
 
@@ -217,3 +229,10 @@ Require an explicitly qualified trusted provider and a declared set of operation
 == Numeric value compatibility
 
 Classic and binary legacy values must preserve the Lua float subtype. Compact records must support required and optional declared float fields and allow their inclusion in covering projections. Existing integer values, keys and schemas retain their wire representation. A narrower Lua runtime must reject finite values it cannot represent exactly. Verify create, read, update, delete and reopen, and compare the native and portable compact layouts.
+
+== 0.4 development
+An interrupted atomic import must expose no partial rows. An interrupted job must recover the last committed prefix and resume without duplicate inserts. The host regression suite exits during each kind of write and checks both after reopening. See #link("transactions04.pdf")[bulk transactions and recovery].
+
+Explicit chunk sizes must survive optimization. Automatic sizing can change only the next chunk on eligible native writers. A new checkpoint must commit with all its mutations and must roll back with them. An interrupted first update after two growing chunks must resume at the next uncommitted primary key. Verify with both encrypted host modules. Notification tracking must preserve changes under repeated updates, including a return to the original value.
+
+An optimized update must preserve primary order, callback isolation, no-op revisions, change budgets, read-your-writes and atomic rollback. The mixed-ID test must interrupt and resume at both numeric and text checkpoints. Verify non-indexed patches, resizing, missing optional fields, index maintenance and a fallback after partial scratch edits. Exercise the writer seek hint through same-size replacements, leaf boundaries, rollback and reopen.

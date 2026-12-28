@@ -15,14 +15,15 @@ function M.key(v)
     elseif type(v)=="boolean" then return v and "t" or "f" end
     error("PERSIST.KEY")
 end
-function M.id(k)
-    if k:sub(1,1)=="i" and #k==5 then
-        local n=unpack(">i4",string.char(k:byte(2)~128)..k:sub(3))
-        return n
+function M.id(k,offset)
+    offset=offset or 1
+    local tag=k:byte(offset)
+    if tag==105 and #k==offset+4 then
+        return unpack(">i4",k,offset+1) ~ (-2147483647-1)
     end
-    assert(k:sub(1,1)=="s" and k:sub(-2)=="\0\0","PERSIST.KEY")
-    local text=k:sub(2,-3):gsub("\0\255","\0")
-    assert(M.key(text)==k,"PERSIST.KEY")
+    assert(tag==115 and k:sub(-2)=="\0\0","PERSIST.KEY")
+    local text=k:sub(offset+1,-3):gsub("\0\255","\0")
+    assert(M.key(text)==k:sub(offset),"PERSIST.KEY")
     return text
 end
 
@@ -50,7 +51,8 @@ local function compact(fields,version,indexes,env)
             assert(not indexes[name],"PERSIST.FLOAT_INDEX")
             hasFloat=true
         end
-        allowed[name]=true
+        -- The native updater can patch a numbered slot without touching indexes.
+        allowed[name]=indexes[name] and true or i
         if kind=="boolean" then mask=mask | (1<<(i-1)) end
     end
     for field in pairs(indexes) do assert(allowed[field],"PERSIST.INDEX") end

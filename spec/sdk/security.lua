@@ -83,14 +83,53 @@ if arg[2]=="lab" then
     local lab=require("lab")
     local own=configuration(lab.issue(1))
     local path=assert(arg[1])
+    local function noJobs(db)
+        for _,method in ipairs({"newJob","pending","jobStatus","abandon"}) do
+            assert(db[method]==nil,method.." exposed on Private façade")
+        end
+    end
+
+    local function noBulk(db,c)
+        noJobs(db)
+        assert(db.reaction==nil and db.dispatch==nil)
+        for _,method in ipairs({"insertMany","updateMany","stream"}) do
+            assert(c[method]==nil,method.." exposed on Private collection")
+        end
+        local callbacks=0
+        local function fill(_,row)
+            callbacks=callbacks+1
+            row.id,row.visible=99,"unexpected"
+        end
+        local function patch()
+            callbacks=callbacks+1
+            return {visible="unexpected"}
+        end
+        assert(not pcall(function() c:insertMany(1,fill) end))
+        assert(not pcall(function() c:insertMany(1,fill,{job=true,source="private-lab"}) end))
+        assert(not pcall(function() c:updateMany(c,patch) end))
+        assert(not pcall(function() c:updateMany(c,patch,{job=true,source="private-lab"}) end))
+        assert(callbacks==0)
+    end
+
+    local function unchangedJob(db,id)
+        local pending=db:pending()
+        assert(#pending==1 and pending[1].id==id)
+        local status=db:jobStatus(id)
+        assert(status.status=="reserved" and status.completed==0 and status.examined==0)
+    end
+
     -- A trusted seeding owner populates the store. The request façade is read-only.
-    local seed=persist.open(path,{provider="tree",layout="binary",compression="lz4",encryption=own.encryption})
-    local rows=seed:collection("items",own.privateCollections.items.schema)
+    local readOnlyOptions={provider="tree",layout="binary",compression="lz4",encryption=own.encryption}
+    local seed=persist.open(path,readOnlyOptions)
+    local readOnlySchema=configuration(own.encryption.keyRef).privateCollections.items.schema
+    local rows=seed:collection("items",readOnlySchema)
     rows:insert({id=1,visible="first",secret="hidden one"})
     rows:insert({id=2,visible="second",secret="hidden two"})
+    local readOnlyJob=seed:newJob()
     assert(seed:syncAndClose())
 
     local owner=persist.open(path,own)
+    noJobs(owner)
     local capabilities=owner:capabilities()
     assert(capabilities.securityProfile=="private" and capabilities.policy.projection=="allowlisted")
     assert(not capabilities.policy.mutation and not capabilities.policy.subscription)
@@ -101,6 +140,7 @@ if arg[2]=="lab" then
     local ok,result=owner:request("authorized",function(db)
         assert(db.transaction==nil and db.dispatch==nil and db.retire==nil)
         local c=db:collection("items")
+        noBulk(db,c)
         escaped=c
         assert(c.select==nil and c.toTable==nil and c.subscribe==nil and c.insert==nil)
         assert(c.edit==nil and c.preflight==nil and c.delete==nil)
@@ -144,6 +184,14 @@ if arg[2]=="lab" then
     assert(not accepted and err.code=="DENIED")
     assert(owner:retire())
     guard.hideSecond=false
+    seed=persist.open(path,readOnlyOptions)
+    rows=seed:collection("items",readOnlySchema)
+    assert(rows:get(1).visible=="first" and rows:get(1).secret=="hidden one")
+    assert(rows:get(2).visible=="second" and rows:get(2).secret=="hidden two")
+    assert(rows:count()==2)
+    unchangedJob(seed,readOnlyJob)
+    assert(seed:syncAndClose())
+
     local ordered=configuration(lab.issue(1))
     local entry=ordered.privateCollections.items
     entry.schema={slot=1,indexes={"visible"},
@@ -156,8 +204,10 @@ if arg[2]=="lab" then
     rows=seed:collection("items",entry.schema)
     rows:insert({id=1,visible="c",secret="keep"})
     rows:insert({id=2,visible="a",secret="hidden"})
+    local writableJob=seed:newJob()
     assert(seed:syncAndClose())
     owner=persist.open(indexPath,ordered)
+    noJobs(owner)
     local function request(fn)
         return owner:request("authorized",function(db) return fn(db:collection("items")) end)
     end
@@ -165,7 +215,9 @@ if arg[2]=="lab" then
         local allowed,reason=request(fn)
         assert(not allowed and reason.code==code,tostring(reason and reason.code))
     end
-    ok,result=request(function(c)
+    ok,result=owner:request("authorized",function(db)
+        local c=db:collection("items")
+        noBulk(db,c)
         local first=c:ordered("visible",2)
         assert(#first==2 and first[1].visible=="a" and first[2].visible=="c")
         assert(first[1].id==nil and first[1].secret==nil)
@@ -214,6 +266,9 @@ if arg[2]=="lab" then
     seed=persist.open(indexPath,standard)
     rows=seed:collection("items",entry.schema)
     assert(rows:get(1).visible=="committed" and rows:get(1).secret=="keep" and not rows:get(3))
+    assert(rows:get(2).visible=="a" and rows:get(2).secret=="hidden")
+    assert(rows:count()==2)
+    unchangedJob(seed,writableJob)
     assert(seed:syncAndClose())
     print("PASS encrypted Private ordered projection and conditional writes")
 

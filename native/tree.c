@@ -44,7 +44,7 @@ typedef struct {
 } Large;
 _Static_assert(sizeof(Large)<=MAXP,"allocation workspace");
 typedef struct { unsigned char b[PS]; unsigned char nonce[12],units; } Page;
-typedef struct { unsigned id,old; Page p; } Dirty;
+typedef struct { unsigned id,old; Page p; uint16_t hint; } Dirty;
 #include "storage.inc"
 enum { GROUP=16, BUCKETS=256 };
 typedef struct {
@@ -63,6 +63,15 @@ struct Tree {
     struct Frames *frames;
     int sealed;
     unsigned root,work,seq,hint,nd,limit,threshold,trims,trimErrors;
+    unsigned dirtyLimit,spillCount,dirtyBase,spareCount;
+    /* Cell position from the last forward seek on a staged leaf. */
+    unsigned seekPage;
+    uint16_t seekOffset;
+#ifdef LP_FRAMES
+    uint16_t dirtyAge[MAXDIRTY],dirtyClock;
+    unsigned char spillDepth,seekDepth;
+#endif
+    Dirty *spare;
     unsigned idlePos[HEIGHT+1],idleSeq,idleStarted,idleSweep,idleFinish,idleDone,idleHigh;
     unsigned merge,nr,merges,pendingMerges;
     unsigned retired[MAXDIRTY];
@@ -184,6 +193,7 @@ static void clear_workspace(Tree *);
 #endif
 void tree_cache_purge(Tree *t) {
     if (!t) return;
+    t->seekPage=0;
 #ifdef LP_FRAMES
     clear_workspace(t);
 #endif
@@ -226,7 +236,7 @@ static int cached(Tree *t,unsigned id) {
     if (t->ceiling>GROUP) t->misses++;
     return -1;
 }
-static int remember(Tree *t,unsigned id,const Page *p) {
+static unsigned victim_slot(Tree *t) {
     Slot *s;
     unsigned last;
 #ifdef LP_INTERNAL_RAM32
@@ -252,12 +262,7 @@ static int remember(Tree *t,unsigned id,const Page *p) {
         invalidate(t,s->tag-1);
         t->stats.evictions++;
     }
-    s->tag=id+1;
-    s->steps=0;
-    s->page=*p;
-    s->next=t->buckets[id%BUCKETS];
-    t->buckets[id%BUCKETS]=last+1;
-    return (int)last;
+    return last;
 }
 #ifdef LP_FRAMES
 static unsigned large_alloc(Tree *,unsigned);
@@ -275,10 +280,15 @@ const char *tree_cause(Tree *t,const char *fallback) {
     return t && t->cause?t->cause:fallback;
 }
 static int valid(Tree *,const Page *);
-static int load_slot(Tree *t,unsigned id,Page *p) {
+/* Fill an unlinked cache slot directly. Publish only after the page
+ * passes the same checks as on the copying path. On failure its tag is
+ * zero and sealed plaintext is wiped before control returns. */
+static int load_slot(Tree *t,unsigned id) {
     if (id>=t->limit) return -1;
     t->stats.reads++;
-    size_t off=(size_t)id*PS;
+    unsigned last=victim_slot(t);
+    Slot *s=entry(t,last);
+    Page *p=&s->page;
 #ifdef LP_FRAMES
     if (t->frames) {
         if (frame_read(t,id,p) || get32(p->b)!=sum(t,p->b) || (t->wide && valid(t,p))) {
@@ -288,13 +298,19 @@ static int load_slot(Tree *t,unsigned id,Page *p) {
             }
             return -1;
         }
-        return remember(t,id,p);
-    }
+    } else
 #endif
-    if (storage_read(&t->io,p,PS,off)) { t->cause="PERSIST.IO"; return -1; }
-    p->units=1; memset(p->nonce,0,12);
-    if (get32(p->b)!=sum(t,p->b) || (t->wide && valid(t,p))) return -1;
-    return remember(t,id,p);
+    {
+        if (storage_read(&t->io,p,PS,(size_t)id*PS)) { t->cause="PERSIST.IO"; return -1; }
+        p->units=1;
+        memset(p->nonce,0,12);
+        if (get32(p->b)!=sum(t,p->b)) return -1;
+    }
+    s->tag=id+1;
+    s->steps=0;
+    s->next=t->buckets[id%BUCKETS];
+    t->buckets[id%BUCKETS]=last+1;
+    return (int)last;
 }
 static int read_page(Tree *t,unsigned id,Page *p) {
     if (id>=VIRTUAL) {
@@ -307,10 +323,13 @@ static int read_page(Tree *t,unsigned id,Page *p) {
             *p=t->dirty[i]->p;
             return 0;
         }
-        return -1;
+        /* A spilled staging page is stored at its final copy-on-write
+         * address. It remains unpublished until the root is committed. */
+        if (!t->spillCount) return -1;
     }
     int slot=cached(t,id);
-    if (slot<0) return load_slot(t,id,p)<0?-1:0;
+    if (slot<0) slot=load_slot(t,id);
+    if (slot<0) return -1;
     *p=entry(t,slot)->page;
     return 0;
 }
@@ -321,6 +340,41 @@ static int write_page(Tree *t,unsigned id,Page *p) {
     if (storage_write(&t->io,p,PS,(size_t)id*PS)) { t->cause="PERSIST.IO"; return -1; }
     return 0;
 }
+/* Inactive base slots are kept in a free list inside the cleared payload.
+ * Only the configured baseline survives transaction completion. */
+static Dirty *dirty_get(Tree *t) {
+    Dirty *d=t->spare;
+    if (!d) return tree_alloc(t,LP_DIRTY,sizeof *d);
+    memcpy(&t->spare,d->p.b,sizeof t->spare);
+    memset(d,0,sizeof *d);
+    t->spareCount--;
+    return d;
+}
+static void dirty_put(Tree *t,Dirty *d) {
+    if (t->spareCount>=t->dirtyBase) {
+        tree_free(t,LP_DIRTY,d,sizeof *d);
+        return;
+    }
+    if (t->sealed) {
+        volatile unsigned char *p=(volatile unsigned char *)d;
+        for (size_t i=0;i<sizeof *d;i++) p[i]=0;
+    }
+    memcpy(d->p.b,&t->spare,sizeof t->spare);
+    t->spare=d;
+    t->spareCount++;
+}
+int tree_dirty_base(Tree *t,unsigned pages) {
+    if (!t || t->begun || t->nd || t->dirtyBase || pages>MAXDIRTY ||
+        (t->dirtyLimit && pages>t->dirtyLimit)) return -1;
+    t->dirtyBase=pages;
+    while (t->spareCount<pages) {
+        Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
+        if (!d) return -1;
+        dirty_put(t,d);
+    }
+    return 0;
+}
+#include "spill.inc"
 static int barrier(Tree *t) {
     t->stats.syncs++;
     if (!storage_sync(&t->io)) return 0;
@@ -499,6 +553,13 @@ static Tree *open_impl(const char *path,int mapped,const char *method,const char
     size_t bytes;
     if (storage_open(&t->io,path,mapped,device,t->frames!=NULL,wide?LARGE_MAX:MAXP,legacy) || storage_size(&t->io,&bytes) || (legacy && !bytes)) goto fail;
     t->limit=device?(unsigned)(bytes/(t->frames?512:PS)):MAXP;
+#ifndef LP_INTERNAL_RAM32
+    if (!device && !legacy && (!t->frames || (wide && keyfile))) t->dirtyLimit=MAXDIRTY;
+#ifdef LP_FRAMES
+    if (!device && t->frames && !t->sealed && !wide && !legacy &&
+        t->frames->method!=PACK) t->dirtyLimit=MAXDIRTY;
+#endif
+#endif
     t->hint=2;
     if (device && create && !storage_blank(&t->io)) goto fail;
 #ifdef LP_FRAMES
@@ -621,24 +682,48 @@ Tree *tree_open_device(const LPDevice *d,int create,const char *method,const cha
 }
 int tree_begin(Tree *t) {
     if (!t) return -1;
+    t->seekPage=0;
     t->work=t->root;
     if (!tree_authorized(t)) return -1;
     t->cause=NULL;
     if (!online(&t->io)) { t->cause="PERSIST.IO"; return -1; }
     if (t->dead) return -1;
     t->begun=1;
+#ifdef LP_FRAMES
+    t->dirtyClock=0;
+#endif
     return 0;
 }
 void tree_abort(Tree *t) {
     if (!t) return;
+    t->seekPage=0;
     t->begun=0;
     t->nr=t->pendingMerges=0;
-    int had_dirty=t->nd!=0;
+    int had_dirty=t->nd!=0 || t->spillCount;
     while (t->nd) {
         Dirty *d=t->dirty[--t->nd];
-        if (!t->frames) t->state[d->id]=0;
-        tree_free(t,LP_DIRTY,d,sizeof *d);
+        if (!t->frames && d->id) t->state[d->id]=0;
+        dirty_put(t,d);
     }
+    if (!t->frames && had_dirty) {
+        for (unsigned i=2;i<t->limit;i++) {
+            if (t->state[i]==3) t->state[i]=0;
+            else if (t->state[i]==7) t->state[i]=1;
+        }
+        t->spillCount=0;
+    }
+#ifdef LP_FRAMES
+    if (t->wide) {
+        t->spillCount=0;
+        t->large.count=t->large.removedCount=t->large.loaded=0;
+    } else if (t->frames && t->dirtyLimit && had_dirty && !t->dead) {
+        for (unsigned i=2;i<t->limit;i++) {
+            if (t->state[i]&128) t->state[i]&=127;
+            else if ((t->state[i]&3)==3) t->state[i]=0;
+        }
+        t->spillCount=0;
+    }
+#endif
     if (!t->wide && t->frames && !t->dead && had_dirty) {
         for (unsigned i=2;i<MAXP;i++) if ((t->state[i]&3)==3) t->state[i]=0;
     }
@@ -646,6 +731,8 @@ void tree_abort(Tree *t) {
 }
 static int release_tree(Tree *t) {
     tree_abort(t);
+    t->dirtyBase=0;
+    while (t->spare) dirty_put(t,dirty_get(t));
     int failures=storage_close(&t->io);
     tree_cache_purge(t);
     LPAllocator a=t->allocator;
@@ -670,33 +757,59 @@ int tree_sync_close(Tree **owner) {
     return failures|release_tree(t);
 }
 static Dirty *copy_page(Tree *t,unsigned old) {
+#ifdef LP_FRAMES
     if (t->frames) {
-        if (old>=VIRTUAL) return old-VIRTUAL<t->nd?t->dirty[old-VIRTUAL]:NULL;
-        if (t->nd>=MAXDIRTY) { t->cause="PERSIST.DIRTY_LIMIT"; return NULL; }
-        Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
+        if (old>=VIRTUAL) {
+            unsigned slot=old-VIRTUAL;
+            if (slot>=t->nd) return NULL;
+            if (t->dirtyLimit) touch_framed(t,slot,1);
+            return t->dirty[slot];
+        }
+        if (t->nd>=(t->dirtyLimit?t->dirtyLimit:MAXDIRTY)) { t->cause="PERSIST.DIRTY_LIMIT"; return NULL; }
+        Dirty *d=dirty_get(t);
         if (!d) { t->cause="PERSIST.ALLOCATION"; return NULL; }
-        if (old && read_page(t,old,&d->p)) { tree_free(t,LP_DIRTY,d,sizeof *d); return NULL; }
+        if (old && read_page(t,old,&d->p)) { dirty_put(t,d); return NULL; }
         if (!old) put16(d->p.b+4,HEAD);
         d->id=VIRTUAL+t->nd; d->old=old;
+        if (old && !t->wide && t->dirtyLimit && (t->state[old]&3)==3) {
+            unsigned count=t->state[old]>>2;
+            memset(t->state+old,0,count);
+            d->old=0;
+            t->spillCount--;
+        }
+        if (t->dirtyLimit) touch_framed(t,t->nd,0);
         t->dirty[t->nd++]=d;
         if (t->stats.peak<t->nd) t->stats.peak=t->nd;
         return d;
     }
+#endif
     if (old && t->state[old]==3) {
-        for (unsigned i=0;i<t->nd;i++) if (t->dirty[i]->id==old) return t->dirty[i];
+        for (unsigned i=0;i<t->nd;i++) if (t->dirty[i]->id==old)
+            return t->dirtyLimit?touch_dirty(t,i):t->dirty[i];
+        if (t->spillCount && t->nd<t->dirtyLimit) {
+            Dirty *d=dirty_get(t);
+            if (!d) { t->cause="PERSIST.ALLOCATION"; return NULL; }
+            if (read_page(t,old,&d->p)) { dirty_put(t,d); return NULL; }
+            d->id=old;
+            t->spillCount--;
+            t->dirty[t->nd++]=d;
+            if (t->stats.peak<t->nd) t->stats.peak=t->nd;
+            return d;
+        }
         return NULL;
     }
-    if (t->nd>=MAXDIRTY) { t->cause="PERSIST.DIRTY_LIMIT"; return NULL; }
+    if (t->nd>=(t->dirtyLimit?t->dirtyLimit:MAXDIRTY)) { t->cause="PERSIST.DIRTY_LIMIT"; return NULL; }
     for (unsigned i=2;i<t->limit;i++) {
         unsigned id=t->hint++;
         if (t->hint>=t->limit) t->hint=2;
         if (t->state[id]) continue;
-        Dirty *d=tree_alloc(t,LP_DIRTY,sizeof *d);
+        Dirty *d=dirty_get(t);
         if (!d) { t->cause="PERSIST.ALLOCATION"; return NULL; }
-        if (old && read_page(t,old,&d->p)) { tree_free(t,LP_DIRTY,d,sizeof *d); return NULL; }
+        if (old && read_page(t,old,&d->p)) { dirty_put(t,d); return NULL; }
         if (!old) put16(d->p.b+4,HEAD);
         d->id=id; d->old=old;
         t->state[id]=3;
+        if (old && t->dirtyLimit) t->state[old]=7;
         t->dirty[t->nd++]=d;
         if (t->stats.peak<t->nd) t->stats.peak=t->nd;
         return d;
@@ -707,59 +820,90 @@ static Dirty *copy_page(Tree *t,unsigned old) {
 static int compare(const unsigned char *x,const Item *r) {
     return cmp(x+4,get16(x),r->key,r->n);
 }
-static int locate(const Page *p,const Item *r) {
-    int pos=HEAD;
-    for (int i=HEAD;i<end(p);i+=size(p->b+i)) {
+/* A dirty page remembers one known cell boundary, never a borrowed pointer.
+ * Appends and forward update scans usually stay next to that cell. */
+static int start_cell(const Page *p,const Dirty *d,const Item *r) {
+    return d && d->hint && d->hint<end(p) && compare(p->b+d->hint,r)<=0 ? d->hint:HEAD;
+}
+static int locate(const Page *p,const Dirty *d,const Item *r) {
+    int pos=start_cell(p,d,r);
+    for (int i=pos+size(p->b+pos);i<end(p);i+=size(p->b+i)) {
         if (compare(p->b+i,r)>0) break;
         pos=i;
     }
     return pos;
 }
 typedef struct { unsigned left,right; int n; unsigned char key[256]; } Split;
-static int replace(Tree *t,Dirty *d,int pos,int skip,const Item *v,Split *out) {
-    unsigned char buf[PS+2000];
+/* Branch links carry at most a 12-byte nonce alongside the child id.
+ * Pass spans so recursive edits never allocate a full Item for a link. */
+typedef struct { const unsigned char *key,*value; int n,m; } Cell;
+static void put_cell(unsigned char *p,const Cell *v) {
+    put16(p,v->n); put16(p+2,v->m);
+    memcpy(p+4,v->key,v->n);
+    memcpy(p+4+v->n,v->value,v->m);
+}
+/* Width at a cell boundary in the logical page after the edit. */
+static int edited_width(const unsigned char *p,int at,int pos,int skip,int add) {
+    if (at==pos) return add;
+    return size(p+(at<pos?at:at-add+skip));
+}
+static int replace(Tree *t,Dirty *d,int pos,int skip,const Cell *v,Split *out) {
     unsigned char *p=d->p.b;
-    int total=end(&d->p)-skip;
-    memcpy(buf,p,pos);
-    int add=0;
-    if (v) {
-        put16(buf+pos,v->n); put16(buf+pos+2,v->m);
-        memcpy(buf+pos+4,v->key,v->n);
-        memcpy(buf+pos+4+v->n,v->value,v->m);
-        add=4+v->n+v->m;
-    }
-    memcpy(buf+pos+add,p+pos+skip,total-pos);
-    total+=add;
+    int used=end(&d->p),add=v?4+v->n+v->m:0,total=used-skip+add;
     out->left=d->id; out->right=0;
     if (total>PS) {
-        int split=HEAD;
-        /* Leave less slack behind a growing run of ordered keys. */
-        int target=pos>PS*3/4?PS*7/8:total/2;
-        while (split+size(buf+split)<=target) split+=size(buf+split);
-        /* Ordered inserts may precede a small schema/revision suffix.
-         * Leave the populated prefix intact, including large records. */
-        if (t->wide && !branch(&d->p) && !skip && pos>=PS*2/3) split=pos;
-        if (total-split>PS-HEAD) split+=size(buf+split);
-        if (split>PS || split<=HEAD || total-split>PS-HEAD) return -1;
+        /* Find the original split boundary without materializing a 6 KiB
+         * combined page. Populate the new sibling before moving the left
+         * tail, since both sides may still need bytes from the old page. */
+        int cut=HEAD;
+        if (t->wide && !branch(&d->p) && !skip && pos>=PS*2/3) cut=pos;
+        else {
+            int target=pos>PS*3/4?PS*7/8:total/2;
+            while (cut<target) {
+                int width=edited_width(p,cut,pos,skip,add);
+                if (cut+width>target) break;
+                cut+=width;
+            }
+        }
+        if (total-cut>PS-HEAD) cut+=edited_width(p,cut,pos,skip,add);
+        if (cut>PS || cut<=HEAD || total-cut>PS-HEAD) return -1;
         Dirty *right=copy_page(t,0);
         if (!right) return -1;
         right->p.b[6]=branch(&d->p);
-        memcpy(right->p.b+HEAD,buf+split,total-split);
-        put16(right->p.b+4,HEAD+total-split);
-        out->right=right->id; out->n=get16(buf+split);
-        memcpy(out->key,buf+split+4,out->n);
-        total=split;
+        unsigned char *q=right->p.b+HEAD;
+        if (cut<=pos) {
+            memcpy(q,p+cut,pos-cut);
+            put_cell(q+pos-cut,v);
+            memcpy(q+pos-cut+add,p+pos+skip,used-pos-skip);
+        } else {
+            memcpy(q,p+(cut-add+skip),total-cut);
+            memmove(p+pos+add,p+pos+skip,cut-pos-add);
+            put_cell(p+pos,v);
+        }
+        put16(right->p.b+4,HEAD+total-cut);
+        out->right=right->id; out->n=get16(q);
+        memcpy(out->key,q+4,out->n);
+        total=cut;
+    } else {
+        if (add!=skip) memmove(p+pos+add,p+pos+skip,used-pos-skip);
+        if (v) put_cell(p+pos,v);
     }
-    memcpy(p,buf,total);
-    memset(p+total,0,PS-total);
+    if (total<used) memset(p+total,0,used-total);
     put16(p+4,total);
+    d->hint=pos<total?pos:HEAD;
     return 0;
+}
+static int insert_link(Tree *t,Dirty *d,int pos,const unsigned char *key,int n,unsigned id,Split *out) {
+    unsigned char value[16]={0};
+    put32(value,id);
+    Cell link={key,value,n,t->sealed?16:4};
+    return replace(t,d,pos,0,&link,out);
 }
 /* Retire a clean sibling only after the next root is durable. A staged
  * sibling keeps its dirty slot so framed virtual IDs never shift. */
 static Dirty *staged(Tree *t,unsigned id) {
     if (id>=VIRTUAL) return id-VIRTUAL<t->nd?t->dirty[id-VIRTUAL]:NULL;
-    if (!t->frames && t->state[id]==3)
+    if (!t->frames && id<t->limit && t->state[id]==3)
         for (unsigned i=0;i<t->nd;i++) if (t->dirty[i]->id==id) return t->dirty[i];
     return NULL;
 }
@@ -768,6 +912,13 @@ static void retire(Tree *t,unsigned id,unsigned units) {
     if (d) {
         if (!t->frames) t->state[id]=0;
         d->id=0;
+    } else if (t->frames && !t->wide && t->dirtyLimit && (t->state[id]&3)==3) {
+        unsigned count=t->state[id]>>2;
+        memset(t->state+id,0,count);
+        t->spillCount--;
+    } else if (!t->frames && t->state[id]==3) {
+        t->state[id]=0;
+        t->spillCount--;
     } else t->retired[t->nr++]=t->wide?(id<<4)|units:id;
 }
 static void rotate_retired(Tree *t) {
@@ -793,6 +944,7 @@ static int join_leaf(Tree *t,Page *parent,int pos,int other,Dirty *leaf,const Pa
         memcpy(p->b+HEAD,sibling->b+HEAD,n);
         int tmp=pos; pos=other; other=tmp;
     }
+    leaf->hint=0;
     put16(p->b+4,used+n);
     unsigned char *left=parent->b+pos;
     put32(left+4+get16(left),leaf->id);
@@ -831,31 +983,40 @@ static void collapse(Tree *t) {
     if (staged(t,id)) {
         retire(t,root->id,0);
         t->work=id;
+#ifdef LP_FRAMES
+        if (t->spillDepth) t->spillDepth--;
+#endif
     }
 }
 void tree_merge(Tree *t,int enabled) { if (t) t->merge=enabled!=0; }
 static int edit(Tree *t,unsigned id,const Item *r,int remove,int depth,Split *out,const unsigned char *expected) {
     if (depth>HEIGHT) return -1;
     Dirty *d=copy_page(t,id);
-    if (!d || valid(t,&d->p) || mismatch(t,&d->p,id,expected)) return -1;
+    if (!d || (!d->hint && valid(t,&d->p)) || mismatch(t,&d->p,id,expected)) return -1;
     Page *p=&d->p;
     if (branch(p)) {
-        int pos=locate(p,r);
+        int pos=locate(p,d,r);
+        d->hint=pos;
         unsigned char *x=p->b+pos;
         Split sub;
         if (edit(t,child(x),r,remove,depth+1,&sub,link_nonce(t,x))) return -1;
         put32(x+4+get16(x),sub.left);
-        if (remove && t->merge && merge_delete(t,p,pos,sub.left)<0) return -1;
+        if (remove && t->merge) {
+            d->hint=0;
+            if (merge_delete(t,p,pos,sub.left)<0) return -1;
+        }
         if (!sub.right) { out->left=d->id; out->right=0; return 0; }
-        Item entry={.n=sub.n,.m=t->sealed?16:4};
-        memcpy(entry.key,sub.key,sub.n);
-        put32(entry.value,sub.right);
-        return replace(t,d,pos+size(x),0,&entry,out);
+        return insert_link(t,d,pos+size(x),sub.key,sub.n,sub.right,out);
     }
-    int pos=HEAD;
+#ifdef LP_FRAMES
+    t->spillDepth=depth;
+#endif
+    int pos=start_cell(p,d,r);
     while (pos<end(p) && compare(p->b+pos,r)<0) pos+=size(p->b+pos);
     int n=pos<end(p) && !compare(p->b+pos,r)?size(p->b+pos):0;
-    return replace(t,d,pos,n,remove?NULL:r,out);
+    if (remove) return replace(t,d,pos,n,NULL,out);
+    Cell cell={r->key,r->value,r->n,r->m};
+    return replace(t,d,pos,n,&cell,out);
 }
 /* Only inspect fields that are inputs to this operation. A deletion
  * supplies a key alone, and continued scans supply no Item fields. */
@@ -864,11 +1025,40 @@ static int input_key(Tree *t,const Item *r) {
     if ((unsigned)r->n>sizeof r->key) { t->cause="PERSIST.KEY_LIMIT"; return -1; }
     return 0;
 }
+/* Every structural change or spill clears this hint first. A virtual ID
+ * names its staged slot. For classic files, use only the most recent page. */
+static Dirty *sought_leaf(Tree *t,const Item *r) {
+    unsigned id=t->seekPage;
+    if (!id || !t->nd) return NULL;
+    unsigned slot=id>=VIRTUAL?id-VIRTUAL:t->nd-1;
+    if (slot>=t->nd) return NULL;
+    Dirty *d=t->dirty[slot];
+    int pos=t->seekOffset;
+    if (d->id!=id || branch(&d->p) || pos<HEAD || pos>=end(&d->p) ||
+        compare(d->p.b+pos,r)) return NULL;
+    return d;
+}
 int tree_change(Tree *t,const Item *r,int remove) {
     if (input_key(t,r) || (unsigned)remove>1) return -1;
     if (!remove && (unsigned)r->m>sizeof r->value) { t->cause="PERSIST.VALUE_LIMIT"; return -1; }
     if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
     if (!tree_authorized(t)) return -1;
+    if (!remove && t->seekPage) {
+        Dirty *d=sought_leaf(t,r);
+        if (d && get16(d->p.b+t->seekOffset+2)==(unsigned)r->m) {
+            /* Only the staged leaf changes. No page
+             * allocation, link change or spill is needed for this write. */
+            memcpy(d->p.b+t->seekOffset+4+r->n,r->value,r->m);
+            d->hint=t->seekOffset;
+#ifdef LP_FRAMES
+            t->spillDepth=t->seekDepth;
+            if (t->frames && t->dirtyLimit) touch_framed(t,d->id-VIRTUAL,1);
+#endif
+            return 0;
+        }
+    }
+    t->seekPage=0;
+    if (spill_pages(t,remove)) return -1;
     Split split;
     if (edit(t,t->work,r,remove,0,&split,root_nonce(t))) return -1;
     t->work=split.left;
@@ -877,60 +1067,92 @@ int tree_change(Tree *t,const Item *r,int remove) {
         Dirty *d=copy_page(t,0);
         if (!d) return -1;
         d->p.b[6]=1;
-        Item entry={.m=t->sealed?16:4};
-        put32(entry.value,split.left);
         Split unused;
-        if (replace(t,d,HEAD,0,&entry,&unused)) return -1;
-        entry.n=split.n;
-        memcpy(entry.key,split.key,split.n);
-        put32(entry.value,split.right);
-        if (replace(t,d,end(&d->p),0,&entry,&unused)) return -1;
+        if (insert_link(t,d,HEAD,split.key,0,split.left,&unused) ||
+            insert_link(t,d,end(&d->p),split.key,split.n,split.right,&unused)) return -1;
         /* Root separator is the first lower bound of the new sibling. */
         t->work=d->id;
+#ifdef LP_FRAMES
+        t->spillDepth++;
+#endif
     }
     return 0;
 }
 #include "read.inc"
 #include "cursor.inc"
+static int found_item(Item *r,const unsigned char *found) {
+    r->n=get16(found); r->m=get16(found+2);
+    memcpy(r->key,found+4,r->n);
+    memcpy(r->value,found+4+r->n,r->m);
+    return 1;
+}
 /* Find the nearest eligible pair. Direction zero requests an exact key. */
 static int seek(Tree *t,unsigned id,Item *r,int dir,int strict,int depth,const unsigned char *expected) {
-    Page p;
-    /* Pages are checked on open and generated in-process. Cache hits do
-     * not need another walk of every entry. */
-    if (depth>HEIGHT || read_page(t,id,&p) || mismatch(t,&p,id,expected)) return -1;
-    if (branch(&p)) {
-        int i=locate(&p,r);
-        while (i>=HEAD && i<end(&p)) {
-            int result=seek(t,child(p.b+i),r,dir,strict,depth+1,link_nonce(t,p.b+i));
+    if (depth>HEIGHT || (id>=VIRTUAL && !t->frames)) return -1;
+    Dirty *d=staged(t,id);
+    int slot=d?-1:borrow(t,id);
+    if (!d && slot<0) return -1;
+    const Page *p=d?&d->p:&entry(t,slot)->page;
+    if (mismatch(t,p,id,expected)) return -1;
+    if (branch(p)) {
+        int i=d?locate(p,d,r):branch_pos(t,slot,r);
+        while (i>=HEAD && i<end(p)) {
+            /* Descending can evict a cached parent. Pass a private nonce
+             * and reacquire that parent before following a sibling. */
+            unsigned char nonce[12];
+            if (t->wide) memcpy(nonce,link_nonce(t,p->b+i),12);
+            int result=seek(t,child(p->b+i),r,dir,strict,depth+1,nonce);
             if (result || !dir) return result;
-            if (dir>0) i+=size(p.b+i);
+            if (!d) {
+                slot=borrow(t,id);
+                if (slot<0) return -1;
+                p=&entry(t,slot)->page;
+                if (mismatch(t,p,id,expected)) return -1;
+            }
+            if (dir>0) i+=size(p->b+i);
             else {
                 int prev=HEAD;
                 if (i==HEAD) break;
-                while (prev+size(p.b+prev)<i) prev+=size(p.b+prev);
+                while (prev+size(p->b+prev)<i) prev+=size(p->b+prev);
                 i=prev;
             }
         }
         return 0;
     }
     const unsigned char *found=NULL;
-    for (int i=HEAD;i<end(&p);i+=size(p.b+i)) {
-        int diff=compare(p.b+i,r);
+    int first=dir<0?HEAD:(d?start_cell(p,d,r):lower_start(t,slot,r));
+    for (int i=first;i<end(p);i+=size(p->b+i)) {
+        int diff=compare(p->b+i,r);
         if ((!diff&&!strict) || (dir>0&&diff>0) || (dir<0&&diff<0)) {
-            found=p.b+i;
+            found=p->b+i;
             if (dir>=0) break;
         }
         if (diff>0) break;
     }
     if (!found) return 0;
-    r->n=get16(found); r->m=get16(found+2);
-    memcpy(r->key,found+4,r->n);
-    memcpy(r->value,found+4+r->n,r->m);
-    return 1;
+    if (dir>0 && d && t->begun) {
+        t->seekPage=id;
+        t->seekOffset=found-p->b;
+#ifdef LP_FRAMES
+        t->seekDepth=depth;
+#endif
+    }
+    return found_item(r,found);
 }
 int tree_find(Tree *t,Item *r,int dir,int strict) {
     if (input_key(t,r) || dir < -1 || dir>1 || (unsigned)strict>1 || (!dir && strict)) return -1;
     if (!tree_authorized(t)) return -1;
+    if (dir>0 && strict && t->seekPage) {
+        Dirty *d=sought_leaf(t,r);
+        if (d) {
+            int next=t->seekOffset+size(d->p.b+t->seekOffset);
+            if (next<end(&d->p)) {
+                t->seekOffset=next;
+                return found_item(r,d->p.b+next);
+            }
+        }
+    }
+    t->seekPage=0;
     if(!dir && t->root && t->root==t->work && !t->nd) return point(t,r);
     return t->work?seek(t,t->work,r,dir,strict,0,root_nonce(t)):0;
 }
@@ -955,13 +1177,11 @@ static int publish_node(Tree *t,unsigned virtual_id,unsigned char *ref,int depth
 }
 static int publish_large(Tree *t) {
     unsigned seq=t->seq+1;
-    Large *v=&t->large;
-    v->count=v->removedCount=v->loaded=0;
+    if (prepare_large_spill(t,1)) return -1;
     unsigned char marker[32]={0},*next=directory(t,seq);
-    memcpy(next,current_dir(t),PS);
     put32(next,seq);
     put32(marker,seq);
-    if (publish_node(t,t->work,next+4,0) || stage_maps(t,next) ||
+    if (publish_node(t,t->work,next+4,0) || stage_maps(t,next,1) ||
         meta_io(t,DIR_BASE+(seq%3)*META_UNITS,next,PS,1,marker+4) || barrier(t)) return -1;
 #ifdef LP_CRASH_TEST
     if (getenv("LP_STOP_PAGES")) _exit(81);
@@ -971,10 +1191,11 @@ static int publish_large(Tree *t) {
     if (getenv("LP_STOP_ROOT")) _exit(82);
 #endif
     t->seq=seq;
+    t->spillCount=0;
     t->root=t->work=get32(next+4);
     t->merges+=t->pendingMerges;
     t->pendingMerges=t->nr=0;
-    while (t->nd) tree_free(t,LP_DIRTY,t->dirty[--t->nd],sizeof(Dirty));
+    while (t->nd) dirty_put(t,t->dirty[--t->nd]);
     return 0;
 }
 static int publish_frames(Tree *t) {
@@ -994,9 +1215,11 @@ static int publish_frames(Tree *t) {
     t->seq++;
     for (unsigned i=2;i<MAXP;i++) {
         unsigned role=t->state[i]&3;
-        if (role==2) t->state[i]=0;
+        if (t->dirtyLimit && (t->state[i]&128)) t->state[i]=(t->state[i]&127)+1;
+        else if (role==2) t->state[i]=0;
         if (role==3) t->state[i]-=2;
     }
+    t->spillCount=0;
     rotate_retired(t);
     while (t->nd) {
         Dirty *d=t->dirty[--t->nd];
@@ -1004,7 +1227,7 @@ static int publish_frames(Tree *t) {
             unsigned len=t->state[d->old]>>2;
             for (unsigned i=d->old;i<d->old+len;i++) t->state[i]++;
         }
-        tree_free(t,LP_DIRTY,d,sizeof *d);
+        dirty_put(t,d);
     }
     return 0;
 }
@@ -1021,7 +1244,7 @@ TreeLimits tree_limits(Tree *t) {
     if (!t) return (TreeLimits){0};
     unsigned unit=unit_bytes(t);
     TreeLimits limits={sizeof(((Item *)0)->key),sizeof(((Item *)0)->value),
-        MAXDIRTY,unit,(t->wide?LARGE_MAX:MAXP)*unit,t->limit*unit,t->frames!=NULL,fixed(&t->io),t->wide};
+        t->dirtyLimit?t->dirtyLimit:MAXDIRTY,unit,(t->wide?LARGE_MAX:MAXP)*unit,t->limit*unit,t->frames!=NULL,fixed(&t->io),t->wide};
     return limits;
 }
 int tree_limit(Tree *t,unsigned bytes,unsigned threshold) {
@@ -1094,7 +1317,7 @@ static int commit_tree(Tree *t) {
     if (!t) return -1;
     if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
     if (!tree_authorized(t)) return -1;
-    if (!t->nd) return 0;
+    if (!t->nd && !t->spillCount) return 0;
     if (t->dead || t->seq==UINT32_MAX) return -1;
 #ifdef LP_FRAMES
     if (t->frames) {
@@ -1124,13 +1347,18 @@ static int commit_tree(Tree *t) {
 #endif
     t->root=t->work;
     t->seq++;
-    for (unsigned i=2;i<MAXP;i++) if (t->state[i]==2) t->state[i]=0;
+    for (unsigned i=2;i<MAXP;i++) {
+        if (t->state[i]==2) t->state[i]=0;
+        else if (t->state[i]==7) t->state[i]=2;
+        else if (t->state[i]==3) t->state[i]=1;
+    }
     while (t->nd) {
         Dirty *d=t->dirty[--t->nd];
         if (d->id) t->state[d->id]=1;
         if (d->old) t->state[d->old]=2;
-        tree_free(t,LP_DIRTY,d,sizeof *d);
+        dirty_put(t,d);
     }
+    t->spillCount=0;
     rotate_retired(t);
     t->hint=2;
     trim_tail(t);
@@ -1138,6 +1366,7 @@ static int commit_tree(Tree *t) {
     return 0;
 }
 int tree_commit(Tree *t) {
+    if (t) t->seekPage=0;
     int rc=commit_tree(t);
     if (!rc) t->begun=0;
     return rc;
@@ -1287,6 +1516,7 @@ static int high_previous(Tree *t) {
 }
 int tree_compact(Tree *t,unsigned budget) {
     if (!t) return -1;
+    t->seekPage=0;
     if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
     if (!tree_authorized(t)) return -1;
     if (t->dead || !online(&t->io) || t->nd || !budget || budget>32) return -1;
@@ -1344,4 +1574,11 @@ fail:
     t->idleStarted=0;
     tree_abort(t);
     return rc;
+}
+
+/* One sample per job checkpoint. No polling or allocations per record. */
+unsigned tree_pressure(const Tree *t,unsigned *dirty,int *spilled) {
+    *dirty=t->nd;
+    *spilled=t->spillCount!=0;
+    return t->dirtyLimit;
 }

@@ -1,9 +1,4 @@
 local path, key, native, authorize, phase = ...
-local loaded = {lp_native=native}
-function require(name)
-    if not loaded[name] then loaded[name]=assert(modules[name],name)() end
-    return loaded[name]
-end
 local persist=require("persist")
 local schema={slot=1,fields={{"visible","bytes"},{"hidden","bytes"}}}
 local opts={
@@ -21,19 +16,25 @@ if phase=="seed" then
 end
 if phase=="verify_committed" then
     local db=persist.open(path,opts)
-    assert(db:collection("items",schema):get(1).visible=="sensitive-probe-54321")
+    local row=db:collection("items",schema):get(1)
+    assert(row.visible=="sensitive-probe-54321" and row.hidden=="excluded")
     assert(db:syncAndClose())
     return
 end
 if phase=="verify_original" then
     local db=persist.open(path,opts)
-    assert(db:collection("items",schema):get(1).visible=="sensitive-probe-12345")
+    local row=db:collection("items",schema):get(1)
+    assert(row.visible=="sensitive-probe-12345" and row.hidden=="excluded")
     assert(db:syncAndClose())
     return
 end
 assert(not io and not os and not debug and not package and not load and not dofile)
 assert(not loadfile and not collectgarbage and not print and not warn)
 assert(not rawget(_G,"outside_session"))
+assert(require("persist")==persist and require("lp_native")==native)
+for _,name in ipairs({"persist.jobs","persist.bulk","persist.stream","persist.legacy","persist\0suffix","io","debug"}) do
+    assert(not pcall(require,name))
+end
 opts.security="sensitive"
 opts.privateCollections={items={schema=schema,fields={"visible"},writes={update={"visible"}}}}
 opts.policy={
@@ -54,7 +55,7 @@ if phase=="oom" then
     assert(#string.rep("allocate",1024*1024)>0)
 end
 return owner, function(db,operation,arg)
-    assert(operation==8 or operation==9 or operation==10 or operation==11)
+    assert(operation>=8 and operation<=12)
     assert(arg==1)
     local collection=db:collection("items")
     local row,revision=collection:getWithRevision(arg)
@@ -63,9 +64,27 @@ return owner, function(db,operation,arg)
     if operation==10 then
         assert(#string.rep("allocate",1024*1024)>0)
     end
-    if operation==11 then
+    if operation==12 then
+        for _,method in ipairs({"newJob","pending","jobStatus","abandon","transaction"}) do
+            assert(db[method]==nil,method)
+        end
+        for _,method in ipairs({"insertMany","updateMany","where"}) do
+            assert(collection[method]==nil,method)
+        end
+        local batch=collection:getMany({arg})
+        assert(#batch==1 and batch[1].value.visible==row.visible and batch[1].value.hidden==nil)
+        local allowed,reason=pcall(collection.getMany,collection,{arg},{})
+        assert(not allowed and reason:find("PERSIST.DENIED",1,true))
+        allowed,reason=pcall(collection.updateIf,collection,arg,{hidden="overwritten"},revision)
+        assert(not allowed and reason:find("PERSIST.DENIED",1,true))
+    end
+    if operation==11 or operation==12 then
         local replacement=row.visible=="sensitive-probe-12345" and "sensitive-probe-54321" or "sensitive-probe-12345"
         assert(collection:updateIf(arg,{visible=replacement},revision))
+        if operation==12 then
+            local updated=collection:get(arg)
+            assert(updated.visible==replacement and updated.hidden==nil)
+        end
         return replacement
     end
     return row.visible
