@@ -10,9 +10,12 @@ names=['base','wide','delta','metadata','idle','final']
 def build(name):
     step=out/name
     step.mkdir(exist_ok=True)
-    for folder in ['native','persist']:
-        shutil.copytree(folder,step/folder,dirs_exist_ok=True)
-    if name!='final':
+    if name=='final':
+        for folder in ['native','persist']:
+            shutil.copytree(folder,step/folder,dirs_exist_ok=True)
+    else:
+        from history import stage_reference
+        stage_reference(step)
         subprocess.run(['patch','-E','-f','-s','-F','0','-p0','-i',Path('spec/unify',name+'.patch').resolve()],cwd=step,check=True)
     scale.build(name,step)
 if sys.argv[1]=='build':

@@ -1,10 +1,10 @@
 #import "../docs/style.typ": *
-#show: template.with("Matched benchmark contract",version:"v2")
+#show: template.with("Matched benchmark contract",version:"v3")
 = Reproducing the comparison
-#note[Run `make doctor` then `make verify` and `make benchmark-full` in a clean checkout. Use an idle, powered host. Preserve the Git revision and the environment record. A complete run has 98 fresh processes and 2,940 operation summaries.]
+#note[Run `make doctor` then `make verify` and `make benchmark-full` in a clean checkout. Use an idle, powered host. Preserve the Git revision and the environment record. A complete v3 run has 128 fresh processes and 3,840 operation summaries.]
 
 == Data and scheduling
-The quick check uses 100 contacts, 1,000 messages and 100 jobs. Full base uses 1,000, 10,000 and 1,000. Large uses 10,000, 100,000 and 100,000. Each round rotates the starting engine by one position. Every engine takes every position once at each full size. All trials have independent files. Disposable key material is outside the repository evidence.
+The quick check uses 100 contacts, 1,000 messages and 100 jobs. Full base uses 1,000, 10,000 and 1,000. Large uses 10,000, 100,000 and 100,000. Each round rotates the starting engine by one position. Every engine takes every position once at each full size. All trials have independent files. Disposable key material is outside the repository evidence. Quick and scale use one round.
 
 The common 64 message bodies are 96 bytes each. Every fourth body uses a deterministic hexadecimal prefix. The others repeat padded text. This favors compression. Seed contacts, messages and jobs in separate transactions of 25. Process each job batch. Close, reopen and confirm the queue state. Timings include correctness checks for reads. Setup and reopens are outside the operation timings.
 
@@ -24,15 +24,17 @@ The original dispersed edit changes 100 flags. Enqueue 50 individual jobs, reope
 [100],[3],[25],[100 permuted IDs],
 [100 serial],[3],[1],[Same permutation],
 [1,000],[1],[25],[1,000 consecutive IDs])
-The permutation is `(37 * j + 17) % 100` for zero-based j. These are new cohorts. Only the read window selects the latest records from the original inbox. After each create, edit and delete phase reopen and verify every affected ID and total count. The SQL paths use prepared statements, 4 KiB pages, FULL synchronization, DELETE journals, a 64 KiB cache target and a 256 KiB heap limit. The host uses the installed SQLite default VFS. LMDB uses a private 256 MiB map. Only the encrypted row uses LZ4 with AES-256-GCM and the simulated 384 KiB internal pool. Plain and LZ4 native paths retain general defaults.
+The permutation is `(37 * j + 17) % 100` for zero-based j. These are new cohorts. Only the read window selects the latest records from the original inbox. After each create, edit and delete phase reopen and verify every affected ID and total count. The SQL paths use prepared statements, 4 KiB pages, FULL synchronization, DELETE journals, a 64 KiB cache target and a 256 KiB heap limit. The host uses the installed SQLite default VFS. LMDB uses a private 256 MiB map. Both encrypted rows use LZ4 with AES-256-GCM and the simulated 384 KiB internal pool. Mbed TLS is the default encrypted provider and comparison baseline. OpenSSL is shown alongside it. Both host providers use OpenSSL for random nonce generation. Plain and LZ4 native paths retain general defaults.
+
+The environment record captures exact source hashes, pinned LMDB, LZ4 and Mbed TLS revisions, installed library versions and hashes of the built host modules. The module hashes identify the binaries used for that run and are not required on a machine validating published results. Host measurements do not qualify handset hardware or U5 acceleration.
 
 == Statistics and limits
 Each TIME row contains group count, total nanoseconds, nearest-rank p50, p95 and p99 and worst. Report medians across trials and the absolute worst sample. Throughput divides sample count by median elapsed seconds. Sparse phases have insufficient tail samples. Resource columns repeat process peaks taken before final base verification, with logical file length after close. Native writes are cumulative engine counters. Other paths have no equivalent write meter here. Zero in non-applicable component columns means unavailable. The tests do not separate GC pauses, physical writes or write amplification.
 
-Only publish a validated clean full run with `make update-readme`. Compare against the previous published run first with `make benchmark-compare`. A new method needs a new version and baseline. Never combine the ten-phase historical study, the eleven-phase matched32 archive and these thirty phases into a single time series.
+Only publish a validated clean full run with `make update-readme`. Compare against the previous published run first with `make benchmark-compare`. A new method needs a new version and baseline. The explicit `publish-new-series` command accepts only the v2 to v3 transition after the prior results have been archived at `benchmarks/results/matched-v2`. Ordinary publication rejects changes to the contract or comparison environment. The v2 archive remains independently validatable. Never combine the ten-phase historical study, the eleven-phase matched32 archive and the thirty-phase contracts into a single time series.
 #pagebreak()
 = Separate SDK lifecycle measurements
-The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes with the bounded pool. It writes `build/benchmarks/sdk/lifecycle.csv`. Each trial processes 1,000 initial rows and measures operations separately from the provider comparison.
+The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes per provider with the bounded pool and alternates provider order. It writes `build/benchmarks/sdk/lifecycle.csv`. Each trial processes 1,000 initial rows and measures operations separately from the provider comparison.
 
 #table(columns:(1fr,2.4fr),
 [*Phase*],[*Meaning*],
@@ -47,4 +49,13 @@ The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes with 
 
 Heap columns show live Lua bytes before, after and following one forced full collection per phase. Forced collection time is recorded outside timed operations and differs from automatic pauses. Native peak and cumulative issued bytes are per owner and reset at reopen. The policy owner does not expose internal counters. Negative sentinels mark unavailable counters. RSS and process Lua peak repeat across a trial. Lifecycle observations use no SQL equivalent and remain outside the main comparison.
 
-The million-row check separately runs the encrypted thirty-phase workload once. It uses 1,000 contacts and 1,000 jobs. The compact plaintext configurations have lower size ceilings. See `build/benchmarks/scale/million.log` for timing and resource fields. Treat one trial as a capacity check.
+The million-row check separately runs the encrypted thirty-phase workload once per provider. It uses 1,000 contacts and 1,000 jobs. The compact plaintext configurations have lower size ceilings. See `build/benchmarks/scale/million-mbedtls.log` and `million-openssl.log` for timing and resource fields. Treat each trial as a capacity check.
+
+
+== Separate numeric field measurements
+
+Run `make benchmark-types` for the paired integer and float workload. The integer and float cases exercise the same SDK operations and retain the same integer IDs and sort keys. The changed payload field uses either a signed 32-bit integer or a Lua float. This suite measures the cost of that choice in managed records. The matched contract continues to measure the existing inbox workload. See `docs/benchmark-refresh.typ` for the type workload, results and evidence paths.
+
+== Random batch read profiling
+
+Run `make benchmark-read-profile` to profile the encrypted 32-page inbox and the resident compact decoder. This diagnostic builds a separate inbox-only fixture and retains the matched random-100 ID schedule. Both crypto providers read the same seeded file. Compare key construction, raw lookups, resident decoding and the public SDK call as separate measurements. See `docs/read-profile.typ` for methods, paired results and fixture caveats.

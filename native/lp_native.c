@@ -226,6 +226,178 @@ static int store_compact(lua_State *L,const unsigned char *raw,size_t n) {
     }
     return 0;
 }
+/* Each scan owns one copy of the current encoded row. No cache pointer
+ * survives a Lua callback. A writer generation fences escaped closures. */
+typedef struct {
+    Item row;
+    unsigned generation, revision;
+    uint16_t offset[16];
+    unsigned char last[8];
+    int ready;
+} EditScan;
+#define EDIT_SCAN "lp.edit.scan"
+static int edit_close(lua_State *L) {
+    EditScan *scan=luaL_checkudata(L,1,EDIT_SCAN);
+    volatile unsigned char *p=(volatile unsigned char *)scan;
+    for(size_t i=0;i<sizeof *scan;i++) p[i]=0;
+    scan->ready=-1;
+    return 0;
+}
+static Store *edit_owner(lua_State *L,EditScan *scan) {
+    Store *s=lua_touserdata(L,lua_upvalueindex(4));
+    if (scan->ready<0 || s->active!=2 || !s->tree || s->generation!=scan->generation)
+        luaL_error(L,"PERSIST.EXPIRED");
+    return s;
+}
+static int edit_next(lua_State *L) {
+    EditScan *scan=lua_touserdata(L,lua_upvalueindex(5));
+    Store *s=edit_owner(L,scan);
+    Item *r=&scan->row;
+    if (lua_toboolean(L,1)) {
+        lua_pushlstring(L,(const char *)scan->last,8);
+        return 1;
+    }
+    scan->ready=0;
+    int rc=tree_find(s->tree,r,1,r->n!=3);
+    if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
+    if(!rc || r->n<3 || memcmp(r->key,lua_tostring(L,lua_upvalueindex(6)),3)) return 0;
+    /* Text keys follow integers. Let the ordinary scanner handle the tail. */
+    if(r->n!=8 || r->key[3]!='i') {
+        lua_pushboolean(L,0);
+        return 1;
+    }
+    memcpy(scan->last,r->key,8);
+    lua_settop(L,1);
+    lua_pushinteger(L,(int32_t)(load_be(r->key+4,4)^0x80000000u));
+    decode_fields(L,r->value,r->m,scan->offset);
+    lua_pop(L,1); /* revision */
+    scan->ready=1;
+    return 1;
+}
+/* Changes stay private until every field has passed validation. Defer
+ * one resizing byte string until the end so other offsets remain valid.
+ * If a patch needs general staging, discard the scratch edits. */
+static int edit_patch(lua_State *L) {
+    EditScan *scan=lua_touserdata(L,lua_upvalueindex(5));
+    Store *s=edit_owner(L,scan);
+    Item *r=&scan->row;
+    if (!scan->ready) return luaL_error(L,"PERSIST.EXPIRED");
+    scan->ready=0;
+    lua_settop(L,3);
+    if (!lua_istable(L,1)) return luaL_error(L,"PERSIST.PATCH");
+    int dirty=0;
+    if(lua_getmetatable(L,1)) goto fallback;
+    size_t count, length=0;
+    const unsigned char *types=(const unsigned char *)lua_tolstring(L,lua_upvalueindex(1),&count);
+    const char *replacement=NULL;
+    unsigned char *resize=NULL;
+    lua_pushnil(L);
+    while(lua_next(L,1)) {
+        /* The schema numbers only non-indexed fields. */
+        lua_pushvalue(L,-2);
+        lua_rawget(L,lua_upvalueindex(6));
+        lua_Integer slot=lua_tointeger(L,-1);
+        lua_pop(L,1);
+        if (slot<1 || (size_t)slot>count) goto fallback;
+        size_t i=(size_t)slot-1;
+        if(!scan->offset[i]) goto fallback;
+        unsigned char *p=r->value+scan->offset[i];
+        int kind=types[i]&127;
+        if (kind=='i' && lua_isinteger(L,-1)) {
+            lua_Integer x=lua_tointeger(L,-1);
+            if (x<INT32_MIN || x>INT32_MAX) goto fallback;
+            if (load_be(p,4)!=(uint32_t)x) {
+                store_be(p,(uint32_t)x,4);
+                dirty=1;
+            }
+        } else if(kind=='b' && lua_isboolean(L,-1)) {
+            unsigned bits=load_be(r->value+7,2);
+            if (((bits>>i)&1)!=(unsigned)lua_toboolean(L,-1)) {
+                store_be(r->value+7,bits^(1u<<i),2);
+                dirty=1;
+            }
+        } else if(kind=='s' && lua_type(L,-1)==LUA_TSTRING) {
+            size_t n;
+            const char *v=lua_tolstring(L,-1,&n);
+            if(n!=load_be(p,2)) {
+                if(resize || n>sizeof r->value-(r->m-load_be(p,2))) goto fallback;
+                resize=p;
+                replacement=v;
+                length=n;
+            } else if(memcmp(p+2,v,n)) {
+                memcpy(p+2,v,n);
+                dirty=1;
+            }
+        } else goto fallback;
+        lua_pop(L,1);
+    }
+    if(!dirty && !resize) {
+        lua_pushboolean(L,0);
+        return 1;
+    }
+    if(!lua_toboolean(L,2)) return luaL_error(L,"PERSIST.CHANGE_LIMIT");
+    if(resize) {
+        int old=(int)load_be(resize,2);
+        unsigned char *tail=resize+2+old;
+        memmove(resize+2+length,tail,(size_t)(r->value+r->m-tail));
+        store_be(resize,(uint32_t)length,2);
+        memcpy(resize+2,replacement,length);
+        r->m+=(int)length-old;
+    }
+    store_be(r->value+1,scan->revision,4);
+    if(lua_istable(L,3)) {
+        lua_pushliteral(L,"index");
+        lua_setfield(L,3,"phase");
+    }
+    if(tree_change(s->tree,r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
+    lua_pushboolean(L,1);
+    return 1;
+fallback:
+    lua_pushnil(L);
+    lua_pushlstring(L,(const char *)r->key,r->n);
+    if (dirty) return 2; /* the caller must read the original again */
+    lua_pushlstring(L,(const char *)r->value,r->m);
+    return 3;
+}
+static int edit_scan(lua_State *L) {
+    Store *s=handle(L);
+    if (s->active!=2 || !s->tree) return luaL_error(L,"PERSIST.READ_ONLY");
+    if(lua_tocfunction(L,2)!=compact_decode) return 0;
+    size_t n;
+    const char *prefix=luaL_checklstring(L,3,&n);
+    luaL_argcheck(L,n==3 && prefix[0]=='r',3,"PERSIST.KEY");
+    const char *key=lua_isnil(L,4)?prefix:luaL_checklstring(L,4,&n);
+    if(n!=3 && (n!=8 || key[3]!='i')) return 0;
+    luaL_argcheck(L,!memcmp(prefix,key,3),4,"PERSIST.KEY");
+    int rev=integer32(L,5);
+    luaL_argcheck(L,rev>0,5,"PERSIST.INTEGER");
+    lua_settop(L,5);
+    EditScan *scan=lua_newuserdatauv(L,sizeof *scan,0);
+    if(luaL_newmetatable(L,EDIT_SCAN)) {
+        lua_pushcfunction(L,edit_close);
+        lua_setfield(L,-2,"__close");
+    }
+    lua_setmetatable(L,-2);
+    memset(scan->last,0,sizeof scan->last);
+    scan->generation=s->generation;
+    scan->revision=rev;
+    scan->ready=0;
+    scan->row.n=(int)n;
+    memcpy(scan->row.key,key,n);
+    /* Both closures share the validated compact schema and this writer.
+     * The last upvalue is the prefix for reads or the slot map for edits. */
+    for(int f=0;f<2;f++) {
+        for(int i=1;i<=3;i++)
+            if(!lua_getupvalue(L,2,i)) return luaL_error(L,"PERSIST.FIELDS");
+        lua_pushvalue(L,1);
+        lua_pushvalue(L,6);
+        if(!f) lua_pushvalue(L,3);
+        else if(!lua_getupvalue(L,2,4)) return luaL_error(L,"PERSIST.FIELDS");
+        lua_pushcclosure(L,f?edit_patch:edit_next,6);
+    }
+    lua_pushvalue(L,6);
+    return 3;
+}
 static int put(lua_State *L) {
     Store *s=handle(L);
     if (s->active!=2) return luaL_error(L,"PERSIST.READ_ONLY");
@@ -338,6 +510,28 @@ static int space(lua_State *L) {
 #undef FIELD
     return 1;
 }
+static int pressure(lua_State *L) {
+    Store *s=handle(L);
+    if (!s->tree || s->active!=2) return luaL_error(L,"PERSIST.EXPIRED");
+    unsigned dirty;
+    int spilled;
+    unsigned limit=tree_pressure(s->tree,&dirty,&spilled);
+    if (!limit) return 0;
+    lua_pushinteger(L,dirty);
+    lua_pushinteger(L,limit);
+    lua_pushboolean(L,spilled);
+    return 3;
+}
+static int dirty_limit(lua_State *L) {
+    Store *s=handle(L);
+    lua_Integer pages=luaL_checkinteger(L,2);
+    lua_Integer base=luaL_optinteger(L,3,0);
+    if (!s->tree || pages<0 || pages>128 || base<0 || base>128 ||
+        tree_dirty_limit(s->tree,(unsigned)pages))
+        return luaL_error(L,"PERSIST.DIRTY_LIMIT");
+    if (base && tree_dirty_base(s->tree,(unsigned)base)) return luaL_error(L,"PERSIST.ALLOCATION");
+    return 0;
+}
 static int cache_limit(lua_State *L) {
     Store *s=handle(L);
     if (!s->tree || s->active) return luaL_error(L,"PERSIST.BUSY");
@@ -391,7 +585,7 @@ static int sensitive_gc(lua_State *L) {
 #endif
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
-        {"window",window},{"cursor",cursor},{"seek",seek},{"compactStep",compact_step},{"limits",limits},{"space",space},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+        {"window",window},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"compactStep",compact_step},{"limits",limits},{"space",space},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
     luaL_newmetatable(L,HANDLE);
     luaL_setfuncs(L,methods,0);
     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
@@ -407,6 +601,12 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushboolean(L,1); lua_setfield(L,-2,"largeWindows");
     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
+    lua_pushboolean(L,1); lua_setfield(L,-2,"compactFloat");
+#ifdef LP_HOST_MBED
+    lua_pushliteral(L,"mbedtls"); lua_setfield(L,-2,"hostKeyFileCrypto");
+#elif defined(LP_HOST_TRANSFORMS)
+    lua_pushliteral(L,"openssl"); lua_setfield(L,-2,"hostKeyFileCrypto");
+#endif
     lua_pushcfunction(L,open_db); lua_setfield(L,-2,"open");
     lua_pushcfunction(L,now); lua_setfield(L,-2,"clock");
 #ifdef LP_SENSITIVE

@@ -15,14 +15,15 @@ function M.key(v)
     elseif type(v)=="boolean" then return v and "t" or "f" end
     error("PERSIST.KEY")
 end
-function M.id(k)
-    if k:sub(1,1)=="i" and #k==5 then
-        local n=unpack(">i4",string.char(k:byte(2)~128)..k:sub(3))
-        return n
+function M.id(k,offset)
+    offset=offset or 1
+    local tag=k:byte(offset)
+    if tag==105 and #k==offset+4 then
+        return unpack(">i4",k,offset+1) ~ (-2147483647-1)
     end
-    assert(k:sub(1,1)=="s" and k:sub(-2)=="\0\0","PERSIST.KEY")
-    local text=k:sub(2,-3):gsub("\0\255","\0")
-    assert(M.key(text)==k,"PERSIST.KEY")
+    assert(tag==115 and k:sub(-2)=="\0\0","PERSIST.KEY")
+    local text=k:sub(offset+1,-3):gsub("\0\255","\0")
+    assert(M.key(text)==k:sub(offset),"PERSIST.KEY")
     return text
 end
 
@@ -35,29 +36,34 @@ local function array(t)
     end
     assert(n==#t,"PERSIST.FIELDS")
 end
-local function compact(fields,version,indexes,factory)
+local function compact(fields,version,indexes,env)
     array(fields)
     assert(#fields>=1 and #fields<=16,"PERSIST.FIELDS")
     local allowed={id=true}
-    local mask=0
+    local mask,hasFloat=0,false
     for i,def in ipairs(fields) do
         array(def)
         local name,kind=def[1],def[2]
         assert(type(name)=="string" and name~="" and not allowed[name] and (def[3]==nil or def[3]=="optional") and #def<=3 and
-            (kind=="integer" or kind=="bytes" or kind=="boolean"),"PERSIST.FIELD")
+            (kind=="integer" or kind=="bytes" or kind=="boolean" or kind=="float"),"PERSIST.FIELD")
         assert(not indexes[name] or not def[3],"PERSIST.OPTIONAL_INDEX")
-        allowed[name]=true
+        if kind=="float" then
+            assert(not indexes[name],"PERSIST.FLOAT_INDEX")
+            hasFloat=true
+        end
+        -- The native updater can patch a numbered slot without touching indexes.
+        allowed[name]=indexes[name] and true or i
         if kind=="boolean" then mask=mask | (1<<(i-1)) end
     end
     for field in pairs(indexes) do assert(allowed[field],"PERSIST.INDEX") end
-    if factory then
+    if env.compact and (not hasFloat or env.compactFloat) then
         local names,types={},{}
         for i,f in ipairs(fields) do
             names[i]=f[1]
-            local code=({boolean=98,integer=105,bytes=115})[f[2]]
+            local code=({boolean=98,integer=105,bytes=115,float=100})[f[2]]
             types[i]=string.char(code+(f[3] and 128 or 0))
         end
-        local write,read=factory(table.concat(types),names,version,allowed)
+        local write,read=env.compact(table.concat(types),names,version,allowed)
         return write,function(raw,id)
             local data,rev=read(raw,id)
             return {data=data,rev=rev}
@@ -79,6 +85,7 @@ local function compact(fields,version,indexes,factory)
                     assert(type(v)=="boolean","PERSIST.BOOLEAN")
                     if v then bits=bits | bit end
                 elseif def[2]=="integer" then parts[#parts+1]=pack(">i4",int(v))
+                elseif def[2]=="float" then parts[#parts+1]=codec.encodeFloat(v)
                 else
                     assert(type(v)=="string" and #v<=65535,"PERSIST.BYTES")
                     parts[#parts+1]=pack(">s2",v)
@@ -97,6 +104,7 @@ local function compact(fields,version,indexes,factory)
             local bit=1<<(i-1)
             if present & bit==0 then assert(def[3]=="optional","PERSIST.REQUIRED")
             elseif def[2]=="boolean" then data[def[1]]=bits & bit~=0
+            elseif def[2]=="float" then data[def[1]],pos=codec.decodeFloat(raw,pos)
             else data[def[1]],pos=unpack(def[2]=="integer" and ">i4" or ">s2",raw,pos) end
         end
         assert(pos==#raw+1,"PERSIST.FORMAT")
@@ -107,7 +115,7 @@ end
 
 -- A covered value contains a length-prefixed primary ID and a compact
 -- snapshot of requested fields. It has no independent record revision.
-local function covers(spec,fields,indexes,tags,version,factory)
+local function covers(spec,fields,indexes,tags,version,env)
     assert(type(spec)=="table" and next(spec),"PERSIST.COVER")
     local byName,byTag={},{}
     for index,extra in pairs(spec) do
@@ -123,7 +131,7 @@ local function covers(spec,fields,indexes,tags,version,factory)
             if names[f[1]] then defs[#defs+1]=f end
         end
         assert(#defs==#extra+1,"PERSIST.COVER_FIELD")
-        local encode,decode,read=compact(defs,version,{},factory)
+        local encode,decode,read=compact(defs,version,{},env)
         local full=#defs==#fields
         local function value(row,key)
             local projected=row
@@ -135,7 +143,7 @@ local function covers(spec,fields,indexes,tags,version,factory)
         end
         local function changed(a,b)
             for _,f in ipairs(defs) do
-                if a[f[1]]~=b[f[1]] then return true end
+                if not codec.sameScalar(a[f[1]],b[f[1]]) then return true end
             end
             return false
         end
@@ -155,7 +163,16 @@ function M.configure(db,name,opts,indexes,compounds,counts)
     assert(math.type(version)=="integer" and version>=1 and version<=255,"PERSIST.VERSION")
     local kind=opts.codec or "compact"
     local encode,decode,read
-    if kind=="compact" then encode,decode,read=compact(fields,version,indexes,db.env.compact)
+    if kind=="compact" then
+        local keyFields=indexes
+        if compounds then
+            keyFields={}
+            for field in pairs(indexes) do keyFields[field]=true end
+            for _,spec in ipairs(compounds) do
+                for _,field in ipairs(spec.fields) do keyFields[field]=true end
+            end
+        end
+        encode,decode,read=compact(fields,version,keyFields,db.env)
     elseif kind=="legacy" then encode,decode=codec.encode,codec.decode
     else encode,decode=require("persist.interchange").new(kind) end
     local sorted,tags={},{}
@@ -167,7 +184,7 @@ function M.configure(db,name,opts,indexes,compounds,counts)
     if opts.cover~=nil then
         assert(kind=="compact","PERSIST.COVER_CODEC")
         spec=codec.copy(opts.cover)
-        cover,coverTags=covers(spec,fields,indexes,tags,version,db.env.compact)
+        cover,coverTags=covers(spec,fields,indexes,tags,version,db.env)
     end
     local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec,compoundV1=compounds,countsV1=counts})
     assert(not db.slots[slot] or db.slots[slot]==name,"PERSIST.SLOT")

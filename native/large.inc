@@ -70,6 +70,13 @@ static int load_union(Tree *t,unsigned r) {
         if (read_map(t,r,b,v->other)) return -1;
         for (unsigned i=0;i<PS;i++) v->map[i]|=v->other[i];
     }
+    if (t->spillCount) {
+        unsigned char *d=descriptor(directory(t,t->seq+1),r);
+        if (d[0] && d[0]!=a[0]) {
+            if (read_map(t,r,d,v->other)) return -1;
+            for (unsigned i=0;i<PS;i++) v->map[i]|=v->other[i];
+        }
+    }
     for (unsigned j=0;j<v->count;j++) {
         unsigned id=v->added[j]>>4;
         if (id/REGION!=r) continue;
@@ -142,35 +149,42 @@ static void map_summary(const unsigned char *map,unsigned first,unsigned *high,u
     *high=last;
     *best=longest;
 }
-static int stage_maps(Tree *t,unsigned char *next) {
+static int stage_maps(Tree *t,unsigned char *next,int final) {
     Large *v=&t->large;
     unsigned char changed[REGIONS]={0};
-    unsigned live=get32(current_dir(t)+20),retired=0;
+    unsigned live=get32(next+20),retired=0,previous=get32(next+24);
     for (unsigned i=0;i<v->count;i++) {
         changed[(v->added[i]>>4)/REGION]=1;
         live+=v->added[i]&15;
     }
-    for (unsigned i=0;i<t->nd;i++) {
+    if (final) for (unsigned i=0;i<t->nd;i++) {
         Dirty *d=t->dirty[i];
         if (d->old) v->removed[v->removedCount++]=(d->old<<4)|d->p.units;
     }
-    for (unsigned i=0;i<t->nr;i++) v->removed[v->removedCount++]=t->retired[i];
+    if (final) for (unsigned i=0;i<t->nr;i++) v->removed[v->removedCount++]=t->retired[i];
     for (unsigned i=0;i<v->removedCount;i++) {
         changed[(v->removed[i]>>4)/REGION]=1;
         retired+=v->removed[i]&15;
     }
     if (retired>live) return corrupt(t);
     put32(next+20,live-retired);
-    put32(next+24,retired);
+
     for (unsigned r=0;r<REGIONS;r++) if (changed[r]) {
         unsigned char *d=descriptor(next,r),*old=descriptor(prior_dir(t),r);
         if (read_map(t,r,d,v->map)) return -1;
         for (unsigned i=0;i<v->count;i++)
             if ((v->added[i]>>4)/REGION==r && toggle(t,v->added[i],1)) return -1;
-        for (unsigned i=0;i<v->removedCount;i++)
-            if ((v->removed[i]>>4)/REGION==r && toggle(t,v->removed[i],0)) return -1;
+        unsigned char *committed=descriptor(current_dir(t),r);
+        if (t->spillCount && read_map(t,r,committed,v->other)) return -1;
+        for (unsigned i=0;i<v->removedCount;i++) {
+            unsigned entry=v->removed[i],start=entry>>4;
+            if (start/REGION!=r) continue;
+            if (toggle(t,entry,0)) return -1;
+            /* Replaced unpublished pages were never in the old root. */
+            if (!t->spillCount || used(v->other,start%REGION)) previous+=entry&15;
+        }
         unsigned slot=1;
-        while (slot==d[0] || slot==old[0]) slot++;
+        while (slot==committed[0] || slot==old[0]) slot++;
         unsigned high,best;
         map_summary(v->map,first_data(r)%REGION,&high,&best);
         memset(d,0,20);
@@ -180,6 +194,22 @@ static int stage_maps(Tree *t,unsigned char *next) {
             put16(d+4,best);
             if (meta_io(t,map_base(r)+(slot-1)*META_UNITS,v->map,PS,1,d+8)) return -1;
         }
+    }
+    put32(next+24,previous);
+    v->loaded=v->count=v->removedCount=0;
+    return 0;
+}
+/* Reuse the third directory slot and its authenticated map slots while
+ * staging. Neither published generation may be overwritten. */
+static int prepare_large_spill(Tree *t,int final) {
+    Large *v=&t->large;
+    unsigned char *next=directory(t,t->seq+1);
+    if (!t->spillCount) {
+        memcpy(next,current_dir(t),PS);
+        put32(next+24,0);
+        v->loaded=v->count=v->removedCount=0;
+    } else if (final || v->count>=MAXDIRTY || v->removedCount>=MAXDIRTY) {
+        if (stage_maps(t,next,0)) return -1;
     }
     return 0;
 }

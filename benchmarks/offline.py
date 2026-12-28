@@ -12,6 +12,7 @@ import time
 p = argparse.ArgumentParser()
 p.add_argument("--rows", type=int, choices=(10000, 100000), required=True)
 p.add_argument("--output", type=Path, required=True)
+p.add_argument("--crypto", choices=("mbedtls", "openssl"), default="mbedtls")
 args = p.parse_args()
 args.output.parent.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="lp-offline-") as tmp:
@@ -26,7 +27,8 @@ with tempfile.TemporaryDirectory(prefix="lp-offline-") as tmp:
         (rng.randbytes(96).hex()[:96] if i % 4 == 0 else
          ("Meet at station %d, bring the keys. " % i).ljust(96, " ")).encode()
         for i in range(64)))
-    env = dict(os.environ, LUA_CPATH="./build/host/pool/?.so;;")
+    pool = "pool-mbedtls" if args.crypto == "mbedtls" else "pool"
+    env = dict(os.environ, LUA_CPATH=f"./build/host/{pool}/?.so;;", LP_BENCH_CRYPTO=args.crypto)
     def command(mode):
         return ["lua", "benchmarks/offline.lua", mode, str(root / "db"),
                 str(key), str(args.rows), str(fixture)]
@@ -46,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix="lp-offline-") as tmp:
         raise SystemExit(f"maintenance failed: {child.returncode}")
     final = sum(f.stat().st_size for f in root.iterdir()
                 if f.name.startswith("db") and f.is_file())
-    result = dict(rows=args.rows, revision=subprocess.check_output(
+    result = dict(rows=args.rows, provider=args.crypto, revision=subprocess.check_output(
         ["git", "rev-parse", "HEAD"], text=True).strip(),
         configuration="encrypted LPS3 AES-256-GCM LZ4 RAM32, 20 rows, journal-free",
         downtime_seconds=elapsed, initial_bytes=initial, final_bytes=final,

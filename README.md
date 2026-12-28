@@ -1,8 +1,8 @@
 # LuaPersist
 
-LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The SDK includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
+**0.4 RC1** freezes the public Lua API for integration testing. Pin `v0.4.0rc1` and build the native modules from the same revision. See [bulk transactions and recovery](docs/transactions04.typ) and the [security profile matrix](docs/security04.typ).
 
-**[LuaPersist 0.4.0 RC1](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0rc1)** freezes the public Lua API for integration testing. It adds atomic bulk writes, resumable jobs, and streamed reactions.
+LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The SDK includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
 
 [Developer guide](docs/developer.typ) · [Architecture](docs/architecture.typ) · [Roadmap](docs/roadmap.typ) · [Security review](docs/memory-security-review.typ) · [Experiments](benchmarks/experiments.csv)
 
@@ -24,9 +24,7 @@ assert(messages:get(1)==nil)
 db:close()
 ```
 
-### Install 0.4.0 RC1
-
-Clone the tagged source or download the source archive from the [RC1 release](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0rc1). From the tagged checkout, install the Lua modules with LuaRocks.
+Clone the tag and install the Lua modules from the checkout.
 
 ```sh
 git clone --branch v0.4.0rc1 https://github.com/WinLua/lua-persist.git
@@ -34,30 +32,49 @@ cd lua-persist
 luarocks make lua-persist-0.4.0rc1-1.rockspec
 ```
 
-Build and link native adapters from the same tag. With the [host prerequisites](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/platform/qualification.typ) installed, run `make host` and add `./build/host/?.so` to `LUA_CPATH`. If you are upgrading from RC5, back up the store and rebuild native callers against the RC1 headers. See the [RC1 upgrade notes](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/README.md#upgrading-from-v030rc5).
+The [RC1 release](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0rc1) also includes a source archive, a CycloneDX SBOM, and checksums.
 
-RC1 has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
+The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
+
+### Upgrading from v0.3.0rc5
+
+- Back up the store and drain pending work before switching versions. Run `make rc5-roundtrip` with the RC5 tag available to check both directions on shared features. Restore the backup to roll back after adopting 0.4 jobs or streamed reactions. RC5 cannot manage those features.
+- Rebuild C integrations using the current headers, especially the Sensitive session descriptor and usage report. The Lua API freeze does not promise a stable C structure layout.
+- Ordinary writes remain atomic. To keep both RC5 change limits, pass `notifications={maxChanges=256,maxWrites=256}`. The default now allows larger transactions. Use a bounded reaction list or a durable stream for large changes.
+- Handset deployments still require separate qualification of memory placement, storage barriers and key custody.
+
+The SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
 
 ## Verify and measure
 
-The standalone host workflow has been exercised on Apple silicon. It needs Git, Make, Bash, a C compiler, matching Lua interpreter, compiler and development headers, LuaRocks, Python 3.9+, pkg-config, SQLite with hard heap limits, OpenSSL, Zstandard and Typst. The first build fetches pinned LMDB and LZ4 sources under ignored `build/`. Select a Lua installation via `PATH` and `PKG_CONFIG_PATH`. The installed SQLite default VFS differs from the historic handset build.
+The standalone host workflow has been exercised on Apple silicon. It needs Git, Make, Bash, a C compiler, matching Lua interpreter, compiler and development headers, LuaRocks, Python 3.9+, pkg-config, SQLite with hard heap limits, OpenSSL, Zstandard and Typst. The first build fetches pinned LMDB, LZ4 and Mbed TLS sources under ignored `build/`. Select a Lua installation via `PATH` and `PKG_CONFIG_PATH`. The installed SQLite default VFS differs from the historic handset build.
 
 | Command | Scope |
 |---|---|
 | `make doctor` | Inspect host dependencies |
 | `make test` | Portable memory and file tests, syntax and packaging |
 | `make verify` | Six host providers, crash and pool recovery, documentation and report checks |
+| `make rc5-roundtrip` | Cross-version data and legacy reaction checks using the local RC5 tag |
 | `make verify-clean` | Clone local HEAD into a temporary checkout and run host checks, quick CRUD and lifecycle tests |
 | `make qualify` | Additional platform qualification with the separate handset checkout, NuttX simulator, Arm GCC and sanitizer tools |
-| `make benchmark-quick` | Seven engines, 1,000 messages, one smoke round |
-| `make benchmark-full` | Seven engines, 10,000 and 100,000 messages, seven rotations, report |
-| `make benchmark-sdk` | Seven encrypted lifecycle runs including cold and warm cache, observers, policy and compaction |
-| `make benchmark-scale` | One million messages on encrypted native storage |
+| `make benchmark-quick` | Eight engines, 1,000 messages, one smoke round |
+| `make benchmark-full` | Eight engines, 10,000 and 100,000 messages, eight rotations, report |
+| `make benchmark-sdk` | Seven paired encrypted lifecycle trials including cold and warm cache, observers, policy and compaction |
+| `make benchmark-scale` | One million messages on encrypted native storage per provider |
+| `make benchmark-security` | Paired Standard and Private measurements plus an inert Secret control |
+| `make sensitive-profile` | Paired Sensitive runtime with incremental and generational GC |
+| `make benchmark-types` | Paired integer and float record CRUD, memory and disk |
+| `make benchmark-read-profile` | Encrypted random-100 attribution and resident numeric decoding |
+| `make benchmark-crypto-mac` | Paired OpenSSL and Mbed TLS LPS3 trials on macOS |
+| `make benchmark-crypto-nuttx` | Same encrypted workload through the NuttX handset callback |
+| `make benchmark-wolfcrypt` | Paired Mbed TLS and software WolfCrypt on NuttX |
 | `make benchmark-compare` | Compare compatible local and published trials before updating |
 | `make report` | Compile the current full run or published evidence into an ignored PDF |
 | `make update-readme` | Publish validated clean full results locally, then run `make report-check` |
 
 See the [qualification runbook](platform/qualification.typ) for simulator dependencies, optional studies and archive paths. Use `make benchmark` as a shortcut for the full run. Reports appear in `build/reports/`. The Markdown tables, Typst, trial CSV and environment record are versioned. Git history preserves previous published baselines. Never replace a full run with quick results. The older [32-page study](benchmarks/results/matched32-v1/report.typ) and [research archive](benchmarks/results/history/) used different contracts.
+
+Standalone host runs use Mbed TLS as the encrypted baseline and show OpenSSL alongside it. Both arms use AES-256-GCM and LZ4. Handset-dependent simulator runs and board qualification are deferred to separate work. The [U5 preflight](docs/u5-board-benchmark.typ) is retained with the board study.
 
 ## 0.4 RC1 performance and memory
 
@@ -76,15 +93,31 @@ Read-tail latency varied across host runs. The 832 KiB covers those two reservat
 
 ## Historical matched benchmark baseline
 
-These tables were measured on the earlier revision listed below. The RC1 measurements above used separate workloads.
+These tables cover an earlier revision and a separate workload. The [prior v2 baseline](https://github.com/WinLua/lua-persist/blob/0276a6a02d3567a72721a4b355e1ac6249f8b033/README.md#historical-matched-benchmark-baseline) remains available.
+
+On Apple Silicon Macs with AES and PMULL, the standalone Mbed TLS key-file build now uses ARM acceleration. At 100,000 rows, paired Random 100 P50 fell from **812 to 283 µs**. OpenSSL measured **274 µs**. Peak RSS stayed around **7.35 MiB** and the file around **6.48 MiB**. The eight-engine table below records the earlier software-Mbed TLS baseline. [ARM page-fetch and full CRUD results](docs/mbedtls-arm-page-fetch.typ)
+
+
+The paired host report covers million-row capacity, SDK lifecycle, numeric CRUD, random-read attribution, Mac crypto, security modes, retirement and offline rebuilds. The matched tables use the clean SDK snapshot recorded in the run metadata. [Paired host report](docs/paired-host-benchmarks.typ) · [Archived OpenSSL-only host report](docs/standalone-host-benchmarks.typ) · [Matched contract v2](benchmarks/reports/matched-v2.typ)
+
+
+The [NuttX WolfCrypt comparison](docs/wolfcrypt.typ) measured **1.908 ms with Mbed TLS** and **2.233 ms with WolfCrypt 5.5.4** for random batches of 100. Peak heap and final file sizes were close. The report also maps the U5 and N6 hardware AES-GCM paths and records the U5 lab adapter’s cross-build check.
+
+The [crypto provider comparison](docs/crypto-provider.typ) measured random-100 P50 at **0.283 ms with Mac OpenSSL**, **0.883 ms with Mac Mbed TLS**, and **2.035 ms through the NuttX handset callback**. The report includes CRUD, peak memory, live stack watermarks and file size for the same 10,000-row workload.
+
+The [encrypted page-fetch study](docs/page-fetch.typ) measured a **4.4% paired P50 improvement** for random batches of 100 at 100,000 rows on the OpenSSL 3 host. Both arms used the same disk file and had the same median peak RSS at that size.
+
+The [random-100 profile](docs/read-profile.typ) found that one-pass integer key encoding cut encrypted `getMany` P50 by about 4% in paired tests, with unchanged page loads and file size. Resident integer and binary64 full-record decoding both measured about 163 ns per row.
+
+In the paired encrypted-native test on 10,000 records, floats added 6.8% to single-get latency and 12.6% to batch-100 latency. The seeded store used 2 KiB more disk with nearly identical Lua allocator peaks. See the [benchmark refresh](docs/benchmark-refresh.typ) for the full integer and float results and the lifecycle, scale, security and rebuild runs.
 
 The [random-100 study](benchmarks/random100.typ) retained the original cache policy after branch preference slowed the 10k workload.
 
 <!-- benchmark:start -->
 
-Contract v2 · 2026-12-26 · Apple M4 Max · 23d21e7186
+Contract v3 · 2026-12-27 · Apple M4 Max · ae23c1c1de
 
-Times are medians of trial medians per whole group. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Only LP LZ4 + AES is encrypted. Repeated message bodies favor compression.
+Times are per whole group. Each percentile is the median of that percentile across trials. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Mbed TLS and OpenSSL both use AES-256-GCM with LZ4. Mbed TLS is the ratio baseline. Repeated message bodies favor compression.
 
 ### 100,000 messages
 
@@ -92,85 +125,105 @@ Times are medians of trial medians per whole group. Single uses dispersed keys. 
 
 | Path | Single | Random | Last 20 | Phone | 20 IDs |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 3.58 | 3.25 | 9.54 | 5.46 | 7.62 |
-| C SQLite | 5.46 | 5.25 | 8.33 | 5.00 | 6.50 |
-| Lua SQLite | 5.96 | 5.71 | 14.92 | 5.58 | 7.46 |
-| LP SQLite | 7.46 | 7.46 | 44.25 | 11.75 | 41.33 |
-| LP LMDB | 3.96 | 3.33 | 38.75 | 7.00 | 37.50 |
-| LP Native | 3.04 | 2.83 | 9.58 | 3.96 | 7.54 |
-| LP LZ4 | 4.17 | 3.88 | 9.54 | 5.88 | 7.50 |
+| LP LZ4 + Mbed TLS | 8.08 | 7.83 | 9.77 | 7.04 | 7.60 |
+| LP LZ4 + OpenSSL | 3.31 | 3.10 | 9.73 | 6.10 | 7.60 |
+| C SQLite | 4.71 | 4.50 | 7.54 | 5.02 | 5.42 |
+| Lua SQLite | 6.06 | 5.92 | 14.94 | 5.31 | 6.79 |
+| LP SQLite | 7.75 | 6.71 | 44.67 | 10.67 | 40.27 |
+| LP LMDB | 3.83 | 3.04 | 37.94 | 6.65 | 37.23 |
+| LP Native | 3.12 | 2.83 | 9.56 | 3.96 | 7.52 |
+| LP LZ4 | 4.08 | 3.77 | 9.54 | 5.73 | 7.46 |
 
 #### Read groups, µs
 
 | Path | 100 gets | 100 batch | 1k gets | 1k batch |
 |---|---:|---:|---:|---:|
-| LP LZ4 + AES | 372.92 | 352.58 | 1,253.92 | 1,096.46 |
-| C SQLite | 526.38 | 104.58 | 4,543.71 | 401.04 |
-| Lua SQLite | 567.75 | 146.54 | 4,829.29 | 771.33 |
-| LP SQLite | 724.62 | 236.92 | 6,068.46 | 1,312.08 |
-| LP LMDB | 314.83 | 165.12 | 3,049.04 | 1,511.58 |
-| LP Native | 271.42 | 253.42 | 1,241.12 | 1,114.83 |
-| LP LZ4 | 349.00 | 334.42 | 1,255.62 | 1,091.25 |
+| LP LZ4 + Mbed TLS | 799.44 | 777.06 | 1,438.52 | 1,133.69 |
+| LP LZ4 + OpenSSL | 308.65 | 274.42 | 1,265.02 | 953.81 |
+| C SQLite | 490.60 | 108.17 | 3,704.23 | 406.77 |
+| Lua SQLite | 543.54 | 153.17 | 4,330.81 | 786.62 |
+| LP SQLite | 640.44 | 232.88 | 5,432.27 | 1,210.10 |
+| LP LMDB | 270.77 | 152.31 | 2,343.21 | 1,396.25 |
+| LP Native | 283.77 | 247.42 | 1,245.90 | 915.83 |
+| LP LZ4 | 349.94 | 317.52 | 1,242.46 | 958.38 |
 
 #### Create, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 196.83 | 324.58 | 1,831.54 | 20,525.75 | 12,526.25 |
-| C SQLite | 234.33 | 265.96 | 1,188.96 | 23,980.33 | 11,942.83 |
-| Lua SQLite | 208.54 | 231.33 | 1,250.21 | 22,868.88 | 11,653.88 |
-| LP SQLite | 282.88 | 564.75 | 2,323.33 | 26,974.00 | 20,612.08 |
-| LP LMDB | 188.54 | 329.29 | 1,456.12 | 18,907.88 | 12,643.33 |
-| LP Native | 149.46 | 251.42 | 1,278.88 | 15,096.58 | 10,579.00 |
-| LP LZ4 | 211.83 | 339.71 | 1,653.33 | 19,661.25 | 13,948.04 |
+| LP LZ4 + Mbed TLS | 284.12 | 450.02 | 1,933.38 | 28,436.60 | 16,692.83 |
+| LP LZ4 + OpenSSL | 200.94 | 343.56 | 1,695.62 | 19,992.50 | 13,380.98 |
+| C SQLite | 241.42 | 264.31 | 1,277.81 | 23,805.60 | 12,291.19 |
+| Lua SQLite | 234.10 | 258.50 | 1,351.29 | 23,779.15 | 12,917.88 |
+| LP SQLite | 285.56 | 567.71 | 2,313.44 | 28,345.17 | 22,320.50 |
+| LP LMDB | 193.15 | 290.79 | 1,245.77 | 17,807.65 | 11,934.29 |
+| LP Native | 150.04 | 246.33 | 1,372.50 | 14,479.04 | 10,694.00 |
+| LP LZ4 | 217.12 | 348.71 | 1,560.54 | 20,223.27 | 14,665.40 |
 
 #### Update, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 185.21 | 334.21 | 1,706.67 | 18,137.88 | 14,060.92 |
-| C SQLite | 196.71 | 221.62 | 994.62 | 20,846.54 | 8,964.17 |
-| Lua SQLite | 185.83 | 199.00 | 984.46 | 19,054.17 | 8,605.88 |
-| LP SQLite | 240.79 | 455.04 | 1,834.42 | 24,616.08 | 17,590.83 |
-| LP LMDB | 157.50 | 403.33 | 1,451.00 | 16,375.46 | 13,669.62 |
-| LP Native | 137.33 | 304.96 | 1,400.38 | 13,720.04 | 13,009.71 |
-| LP LZ4 | 170.54 | 355.88 | 1,769.29 | 16,384.46 | 14,786.75 |
+| LP LZ4 + Mbed TLS | 236.27 | 441.12 | 2,185.56 | 24,297.44 | 17,247.17 |
+| LP LZ4 + OpenSSL | 179.96 | 343.46 | 1,687.60 | 18,312.48 | 13,865.73 |
+| C SQLite | 211.77 | 234.33 | 1,083.96 | 21,962.38 | 9,792.48 |
+| Lua SQLite | 222.48 | 209.31 | 1,136.40 | 21,152.21 | 9,639.87 |
+| LP SQLite | 267.06 | 430.29 | 2,051.40 | 25,550.50 | 18,391.40 |
+| LP LMDB | 152.31 | 346.65 | 1,520.83 | 14,556.44 | 13,608.94 |
+| LP Native | 138.71 | 328.10 | 1,515.33 | 13,440.69 | 13,137.69 |
+| LP LZ4 | 177.60 | 403.96 | 1,937.96 | 16,899.44 | 15,205.46 |
 
 #### Delete, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 214.92 | 330.42 | 1,604.00 | 20,314.96 | 12,381.62 |
-| C SQLite | 241.79 | 261.21 | 1,132.00 | 23,722.33 | 11,663.00 |
-| Lua SQLite | 209.71 | 258.25 | 1,117.42 | 22,874.54 | 11,211.71 |
-| LP SQLite | 263.96 | 416.08 | 2,157.62 | 26,866.67 | 16,907.67 |
-| LP LMDB | 213.04 | 271.54 | 1,362.62 | 18,952.58 | 11,419.92 |
-| LP Native | 157.04 | 287.04 | 1,320.38 | 17,649.21 | 11,298.21 |
-| LP LZ4 | 200.71 | 296.00 | 1,613.79 | 20,098.75 | 12,593.79 |
+| LP LZ4 + Mbed TLS | 293.21 | 421.46 | 2,015.73 | 28,154.23 | 15,136.44 |
+| LP LZ4 + OpenSSL | 222.04 | 347.46 | 1,536.00 | 20,005.17 | 12,356.71 |
+| C SQLite | 220.98 | 280.15 | 1,274.31 | 24,033.52 | 12,455.58 |
+| Lua SQLite | 220.44 | 281.02 | 1,400.08 | 23,095.12 | 11,959.06 |
+| LP SQLite | 283.65 | 440.60 | 2,370.75 | 28,219.02 | 18,188.40 |
+| LP LMDB | 222.15 | 299.04 | 1,161.04 | 18,882.67 | 10,743.02 |
+| LP Native | 154.00 | 295.87 | 1,327.92 | 17,303.63 | 11,767.19 |
+| LP LZ4 | 208.98 | 325.40 | 1,637.33 | 20,921.46 | 13,396.75 |
 
 #### Random single reads, µs
 
 | Path | P50 | P95 | P99 | Worst |
 |---|---:|---:|---:|---:|
-| LP LZ4 + AES | 3.25 | 6.50 | 8.00 | 66.29 |
-| C SQLite | 5.25 | 7.58 | 10.54 | 94.92 |
-| Lua SQLite | 5.71 | 8.75 | 11.88 | 112.29 |
-| LP SQLite | 7.46 | 9.29 | 13.04 | 49.83 |
-| LP LMDB | 3.33 | 4.62 | 10.42 | 72.92 |
-| LP Native | 2.83 | 3.46 | 5.96 | 43.12 |
-| LP LZ4 | 3.88 | 4.54 | 6.25 | 60.21 |
+| LP LZ4 + Mbed TLS | 7.83 | 10.08 | 21.50 | 79.08 |
+| LP LZ4 + OpenSSL | 3.10 | 4.15 | 7.90 | 59.17 |
+| C SQLite | 4.50 | 6.50 | 8.88 | 63.71 |
+| Lua SQLite | 5.92 | 9.31 | 12.94 | 78.29 |
+| LP SQLite | 6.71 | 9.02 | 13.21 | 76.88 |
+| LP LMDB | 3.04 | 4.19 | 10.06 | 47.29 |
+| LP Native | 2.83 | 3.67 | 6.27 | 50.88 |
+| LP LZ4 | 3.77 | 4.92 | 7.42 | 82.50 |
+
+#### Random batches of 100, µs
+
+| Path | P50 | P95 | P99 | Worst |
+|---|---:|---:|---:|---:|
+| LP LZ4 + Mbed TLS | 777.06 | 878.35 | 1,121.04 | 1,194.42 |
+| LP LZ4 + OpenSSL | 274.42 | 357.15 | 606.17 | 691.83 |
+| C SQLite | 108.17 | 124.48 | 132.19 | 217.58 |
+| Lua SQLite | 153.17 | 172.12 | 184.62 | 219.54 |
+| LP SQLite | 232.88 | 314.17 | 536.73 | 2,111.46 |
+| LP LMDB | 152.31 | 235.06 | 579.25 | 612.88 |
+| LP Native | 247.42 | 335.40 | 593.75 | 1,805.04 |
+| LP LZ4 | 317.52 | 401.46 | 722.98 | 7,761.67 |
 
 #### Resources per process
 
 | Path | RSS MiB | Lua KiB | SQL KiB | Tree KiB | Disk MiB |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + AES | 7.23 | 1,001.25 | – | 239.05 | 6.48 |
-| C SQLite | 3.38 | – | 186.61 | – | 14.75 |
-| Lua SQLite | 4.81 | 177.02 | 186.61 | – | 14.75 |
-| LP SQLite | 6.48 | 1,058.41 | 159.45 | – | 21.64 |
-| LP LMDB | 36.69 | 1,013.29 | – | – | 33.64 |
-| LP Native | 5.11 | 1,013.77 | – | 158.11 | 21.45 |
-| LP LZ4 | 5.20 | 1,016.54 | – | 174.76 | 7.70 |
+| LP LZ4 + Mbed TLS | 7.30 | 1,085.56 | – | 239.66 | 6.48 |
+| LP LZ4 + OpenSSL | 7.33 | 1,082.14 | – | 239.05 | 6.48 |
+| C SQLite | 3.38 | – | 186.86 | – | 14.75 |
+| Lua SQLite | 4.86 | 178.43 | 186.86 | – | 14.75 |
+| LP SQLite | 6.55 | 1,079.21 | 159.70 | – | 21.64 |
+| LP LMDB | 36.73 | 1,049.87 | – | – | 33.64 |
+| LP Native | 5.30 | 1,074.91 | – | 158.11 | 21.45 |
+| LP LZ4 | 5.36 | 1,053.52 | – | 174.77 | 7.70 |
 
 Peak allocator components overlap RSS. Disk is final logical size. [Full trial data](benchmarks/results/latest/trials.csv) · [Method](benchmarks/specification.typ) · [Typst](benchmarks/reports/latest.typ)
 

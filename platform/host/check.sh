@@ -2,22 +2,67 @@
 # Old fixtures put ./build/*.so first. Isolate so historical phone modules cannot shadow host binaries.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-work=$(mktemp -d build/host/check.XXXXXX)
+work=$(mktemp -d "$PWD/build/host/check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/build"
 cp -R scripts spec persist "$work/"
 cp build/host/regression/*.so build/crash-runner "$work/build/"
-cp -R build/host/pool "$work/build/"
+cp build/host/lp_native.so "$work/build/frames.so"
+cp -R build/host/pool build/host/pool-mbedtls "$work/build/"
+if [[ $1 == recovery ]]; then
+    source platform/host/env.sh
+    checkflags=(-O2)
+    if [[ ${LP_STORAGE_SANITIZE:-0} == 1 ]]; then
+        checkflags=(-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    fi
+    "${CC:-cc}" "${checkflags[@]}" -Inative \
+        -DLP_HOST_TRANSFORMS -DLP_FRAMES -DLZ4_MEMORY_USAGE=12 -Ibuild/study/deps/lz4/lib \
+        $(pkg-config --cflags openssl libzstd) native/tree.c spec/sdk/storage04.c \
+        build/host/lz4.o $(pkg-config --libs openssl libzstd) -o "$work/build/storage04"
+fi
 cd "$work"
 case "$1" in
     regression)
         sh scripts/test.sh memory file tree mapped sqlite lmdb
-        lua spec/sdk/example.lua ;;
+        lua spec/sdk/example.lua
+        lua spec/sdk/compat04.lua
+        export LUA_CPATH='./build/?.so;;'
+        for provider in memory file tree mapped sqlite lmdb; do
+            lua spec/sdk/hotpath04.lua "$provider" "build/hotpath-$provider"
+            lua spec/sdk/bulk04.lua "$provider" "build/bulk-$provider"
+            lua spec/sdk/update04.lua "$provider" "build/update-$provider"
+        done
+        for provider in tree mapped; do
+            lua spec/sdk/spill.lua "$provider" "build/spill-$provider"
+        done
+        LUA_CPATH="./build/frames.so" lua spec/sdk/spill.lua tree build/spill-lz4 lz4
+        for phase in atomic job; do
+            status=0
+            lua spec/sdk/interrupt04.lua "$phase" build/interrupt || status=$?
+            test "$status" -eq 81
+        done
+        lua spec/sdk/interrupt04.lua recover build/interrupt
+        lua spec/sdk/jobfast04.lua build/adaptive-jobs
+        lua spec/sdk/jobs.lua build/bulk-jobs ;;
     recovery)
         python3 scripts/crash.py
         umask 077
         head -c32 /dev/urandom > build/key
         LUA_CPATH='./build/pool/?.so' lua spec/ram32/check.lua build/db build/key
-        LUA_CPATH='./build/pool/?.so' lua spec/sdk/retire.lua build/retired-db build/key ;;
+        LUA_CPATH='./build/pool/?.so' lua spec/sdk/retire.lua build/retired-db build/key
+        for mod in pool pool-mbedtls; do
+            status=0
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key exit || status=$?
+            test "$status" -eq 82
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key recover
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/spill04-encrypted.lua "build/spill-$mod" build/key
+        done
+        for mode in classic encrypted; do
+            UBSAN_OPTIONS=halt_on_error=1 build/storage04 "build/storage-$mode" "$mode" build/key
+        done
+        head -c32 /dev/urandom > build/wrong-key
+        LUA_CPATH='./build/pool/?.so' lua spec/sdk/frame-keyfile.lua build/tampered-db build/key build/wrong-key
+        LUA_CPATH='./build/pool-mbedtls/?.so' lua spec/ram32/check.lua build/db-mbedtls build/key
+        LUA_CPATH='./build/pool-mbedtls/?.so' lua spec/sdk/frame-keyfile.lua build/tampered-db-mbedtls build/key build/wrong-key ;;
     *) exit 2 ;;
 esac

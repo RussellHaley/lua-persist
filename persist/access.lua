@@ -213,6 +213,8 @@ local function service(db,b)
     return wrap(db,"db")
 end
 local function retirementStatus(db,ok,checked,code,flags,reconcile)
+    reconcile=reconcile==true or db.reconcileRequired==true or db.blocked==true
+    if reconcile then ok=false end
     local status={closed=db.closed==true,checked=checked,code=code,flags=flags,reconcile=reconcile}
     if status.closed then
         -- Store a separate result so an owner cannot modify the outcome of a retry.
@@ -225,11 +227,11 @@ local function retireIdle(db)
         return retirementStatus(db,true,false,false,0,false)
     end
     local code=false
-    local reconcile=db.blocked==true
+    local reconcile=db.reconcileRequired==true or db.blocked==true
     if (db.provider=="tree" or db.provider=="mapped") and db.env.syncAndClose then
         local accepted,ok,flags=pcall(db.syncAndClose,db)
         if accepted then
-            return retirementStatus(db,ok,true,not ok and "IO" or false,flags,not ok)
+            return retirementStatus(db,ok,true,not ok and "IO" or false,flags,reconcile or not ok)
         end
         code=failure.describe(ok,{phase="retire",certainty="none"}).code or "IO"
         if code~="DENIED" and code~="RECOVERY_REQUIRED" then
@@ -251,7 +253,7 @@ end
 local function retire(db)
     db.retiring=true
     if db.retirementRunning or db.binding or db.capture or db.writer or db.reading or db.dispatching then
-        return false,{closed=false,checked=false,code="BUSY",flags=0,reconcile=false}
+        return retirementStatus(db,false,false,"BUSY",0,false)
     end
     local previous=db.retirement
     if previous then
@@ -309,6 +311,9 @@ function M.connection(db)
         b.token=nil
         db:_shutdown()
         if db.retiring then
+            if certainty=="unknown" or certainty=="committed" then
+                db.reconcileRequired=true
+            end
             retire(db)
             if ok then
                 return false,failure.describe("PERSIST.DENIED",{phase="delivery",certainty=certainty})

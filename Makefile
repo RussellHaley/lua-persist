@@ -7,6 +7,8 @@ check:
 	luarocks lint lua-persist-0.3.0rc2-1.rockspec
 	luarocks lint lua-persist-0.3.0rc3-1.rockspec
 	luarocks lint lua-persist-0.3.0rc4-1.rockspec
+	luarocks lint lua-persist-0.3.0rc5-1.rockspec
+	luarocks lint lua-persist-0.4.0rc1-1.rockspec
 	luarocks lint lua-persist-scm-1.rockspec
 
 test: check
@@ -193,7 +195,7 @@ rc3-phone:
 
 # Standalone host path. Platform reproduction remains opt-in.
 .NOTPARALLEL:
-.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare report update-readme report-check
+.PHONY: doctor host regression recovery verify-platform qualify benchmark-legacy benchmark-quick benchmark-full benchmark-scale benchmark-compare benchmark-security benchmark-types benchmark-read-profile benchmark-crypto-mac benchmark-crypto-nuttx benchmark-wolfcrypt sensitive-profile report update-readme update-readme-new-series report-check
 doctor:
 	bash platform/host/doctor.sh
 host: doctor
@@ -203,11 +205,32 @@ regression: host check
 recovery: host
 	bash platform/host/check.sh recovery
 
-.PHONY: sensitive-check
+.PHONY: sensitive-check sensitive-profile sensitive-qualify
 sensitive-check: host
-	bash -ec 'source platform/host/env.sh; python3 scripts/sensitive-runtime.py check'
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sensitive-runtime.py check'
+sensitive-qualify: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sensitive-runtime.py qualify'
+sensitive-profile: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sensitive-runtime.py profile'
 
-verify: regression recovery sensitive-check docs report-check
+.PHONY: security04 security04-lab
+security04-lab: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/security04.py'
+security04: security04-lab sensitive-check
+
+.PHONY: sbom sbom-check
+sbom: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sbom04.py'
+sbom-check:
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sbom04.py --check'
+
+# The upgrade check also needs the local v0.3.0rc5 tag and its source.
+.PHONY: rc5-roundtrip
+rc5-roundtrip: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/rc5-roundtrip.py'
+
+verify: regression recovery security04 sbom docs report-check
+	$(MAKE) sbom-check
 qualify:
 	bash platform/nuttx/qualify.sh
 benchmark: benchmark-full
@@ -216,12 +239,28 @@ benchmark-quick benchmark-full: host
 	python3 benchmarks/report.py render build/benchmarks/$(@:benchmark-%=%)
 benchmark-scale: host
 	python3 benchmarks/scale.py
+benchmark-crypto-mac:
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/crypto_provider.py --rows 10000 --trials 7'
+WOLFSSL_SRC ?= build/study/deps/wolfssl-5.5.4
+benchmark-wolfcrypt:
+	$(PYTHON) benchmarks/crypto_nuttx.py --wolfssl "$(WOLFSSL_SRC)" --compare-wolfcrypt --rows 10000 --trials 7 --report build/crypto-nuttx/wolfcrypt-report.json
+benchmark-crypto-nuttx:
+	$(PYTHON) benchmarks/crypto_nuttx.py --rows 10000 --trials 7 --report build/crypto-nuttx/report.json
+benchmark-read-profile: host
+	python3 benchmarks/read_profile.py getmany
+	python3 benchmarks/read_profile.py float
+benchmark-types: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/numeric_crud.py'
+benchmark-security: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/security.py'
 benchmark-compare:
 	python3 benchmarks/report.py compare build/benchmarks/full
 report:
 	python3 benchmarks/report.py render $(if $(wildcard build/benchmarks/full/environment.json),build/benchmarks/full,benchmarks/results/latest)
 update-readme:
 	python3 benchmarks/report.py publish build/benchmarks/full
+update-readme-new-series:
+	python3 benchmarks/report.py publish-new-series build/benchmarks/full
 report-check:
 	python3 benchmarks/report.py check benchmarks/results/latest
 	python3 benchmarks/test_report.py
@@ -243,3 +282,17 @@ benchmark-sdk: host
 .PHONY: verify-clean
 verify-clean:
 	python3 scripts/verify-clean.py
+
+# Keep bulk trials independent of the matched v3 comparison.
+.PHONY: benchmark-transactions benchmark-transactions-full benchmark-transactions-large benchmark-flash benchmark-footprint benchmark-recovery
+benchmark-transactions: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/transactions.py --suite smoke $(TX_ARGS)'
+benchmark-transactions-full: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/transactions.py --suite full $(TX_ARGS)'
+benchmark-transactions-large: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/transactions.py --suite extended --resume $(TX_ARGS)'
+benchmark-flash:
+	python3 benchmarks/flash04.py --sectors
+benchmark-footprint: host
+	python3 benchmarks/footprint04.py
+benchmark-recovery: recovery

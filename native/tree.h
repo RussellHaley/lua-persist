@@ -76,6 +76,11 @@ typedef struct {
     unsigned metadataBytes,fixedMedia,merges,trims,trimErrors,unitBytes;
 } Space;
 int tree_limit(Tree *,unsigned,unsigned);
+/* File owners, between transactions. 0 disables spilling; otherwise
+ * accepts 16..the build's maximum dirty-page count. */
+int tree_dirty_limit(Tree *,unsigned pages);
+int tree_dirty_base(Tree *,unsigned pages);
+unsigned tree_pressure(const Tree *,unsigned *dirty,int *spilled);
 typedef struct {
     unsigned keyBytes,valueBytes,dirtyPages,unitBytes,volumeBytes,limitBytes;
     int framed,fixedMedia,largeVolume;

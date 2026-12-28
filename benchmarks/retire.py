@@ -18,7 +18,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "build/host/runner"
-MODULE = ROOT / "build/host/pool/lp_native.so"
+MODULES = {"mbedtls": ROOT / "build/host/pool-mbedtls/lp_native.so",
+           "openssl": ROOT / "build/host/pool/lp_native.so"}
 WORKLOAD = ROOT / "benchmarks/retire.lua"
 RESULTS = ROOT / "build/benchmarks/retire"
 PHASES = ("read", "update", "cleanup")
@@ -39,14 +40,14 @@ def source_manifest(root):
             for path in sorted((root / "persist").rglob("*.lua"))}
 
 
-def trial(mode, source, scratch):
+def trial(mode, source, scratch, provider):
     with tempfile.TemporaryDirectory(dir=scratch) as work:
         key = Path(work) / "key"
         db = Path(work) / "db"
         with os.fdopen(os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as out:
             out.write(os.urandom(32))
         lines = sp.check_output([RUNNER, WORKLOAD, mode, source, db, key],
-                                cwd=ROOT, text=True, timeout=120).splitlines()
+                                cwd=ROOT, text=True, timeout=120, env=dict(os.environ, LP_BENCH_CRYPTO=provider)).splitlines()
         if len(lines) != 6 or lines[-1] != "PASS":
             raise ValueError(f"{mode}: invalid output {lines}")
         mem, rss, lua, sql, dirty = lines[3].split(",")
@@ -78,7 +79,7 @@ def main():
         sp.run(["git", "archive", "-o", archive, baseline, "persist"], cwd=ROOT, check=True)
         sp.run(["tar", "-xf", archive, "-C", base], check=True)
         shutil.copytree(ROOT / "persist", head / "persist")
-        controls = [RUNNER, MODULE, WORKLOAD, Path(__file__).resolve()]
+        controls = [RUNNER, *MODULES.values(), WORKLOAD, Path(__file__).resolve()]
         hashes = {str(path.relative_to(ROOT)): digest(path) for path in controls}
         env = {
             "baseline": baseline,
@@ -98,11 +99,14 @@ def main():
         }
         results = []
         for index in range(TRIALS):
-            order = ARMS if index % 2 == 0 else ARMS[::-1]
-            for position, arm in enumerate(order, start=1):
-                source = base if arm == "baseline" else head
-                results.extend((index + 1, position, arm, *row) for row in trial(arm, source, scratch))
-                print(f"PASS pair {index + 1} arm {arm}", flush=True)
+            providers = ("mbedtls", "openssl") if index % 2 == 0 else ("openssl", "mbedtls")
+            for provider in providers:
+                order = ARMS if index % 2 == 0 else ARMS[::-1]
+                for position, arm in enumerate(order, start=1):
+                    source = base if arm == "baseline" else head
+                    results.extend((index + 1, position, arm, *row, provider)
+                                   for row in trial(arm, source, scratch, provider))
+                    print(f"PASS pair {index + 1} {provider} arm {arm}", flush=True)
         if hashes != {str(path.relative_to(ROOT)): digest(path) for path in controls}:
             raise RuntimeError("benchmark artifacts changed during the run")
         if env["candidate_sources"] != source_manifest(ROOT):
@@ -111,7 +115,7 @@ def main():
             writer = csv.writer(out, lineterminator="\n")
             writer.writerow(("pair", "order", "arm", "phase", "n", "total_ns", "p50_ns", "p95_ns",
                              "p99_ns", "max_ns", "rss_bytes", "lua_peak_bytes", "native_peak_bytes",
-                             "dirty_peak_pages", "final_file_bytes"))
+                             "dirty_peak_pages", "final_file_bytes", "provider"))
             writer.writerows(results)
         (RESULTS / "environment.json").write_text(json.dumps(env, indent=2) + "\n")
 

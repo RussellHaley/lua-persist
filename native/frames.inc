@@ -14,13 +14,19 @@ extern int lp_stm32_frame(unsigned char *,unsigned char *,const unsigned char *,
 #if defined(__ARM_FEATURE_SIMD32)
 #include <arm_acle.h>
 #endif
+#if defined(LP_HOST_TRANSFORMS) && !defined(LP_HOST_MBED) && defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR>=3 && !defined(LIBRESSL_VERSION_NUMBER)
+#define LP_FETCHED_GCM 1
+#endif
 typedef struct Frames {
     unsigned method;
     int sealed;
     LPKeyRef ref;
     unsigned char wire[BUFFER],plain[PS],scratch[PS],key[32];
     void *lz;
-#ifdef LP_MBED_SIM
+#ifdef LP_FETCHED_GCM
+    EVP_CIPHER *cipher;
+#endif
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
     mbedtls_gcm_context gcm;
 #endif
 #ifdef LP_HOST_TRANSFORMS
@@ -35,11 +41,14 @@ static void wipe(void *ptr,size_t n) {
 }
 static void frames_free(Tree *t,Frames *f) {
     if (!f) return;
+#ifdef LP_FETCHED_GCM
+    EVP_CIPHER_free(f->cipher);
+#endif
     if (f->lz) { wipe(f->lz,LZ4_sizeofState()); tree_free(t,LP_TRANSFORM,f->lz,LZ4_sizeofState()); }
 #ifdef LP_HOST_TRANSFORMS
     ZSTD_freeCCtx(f->zc); ZSTD_freeDCtx(f->zd);
 #endif
-#ifdef LP_MBED_SIM
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
     mbedtls_gcm_free(&f->gcm);
 #endif
     wipe(f,sizeof *f); tree_free(t,LP_TRANSFORM,f,sizeof *f);
@@ -47,7 +56,7 @@ static void frames_free(Tree *t,Frames *f) {
 static Frames *frames_open(Tree *t,const char *method,const char *keyfile,const LPKeyRef *ref) {
     Frames *f=tree_alloc(t,LP_TRANSFORM,sizeof *f);
     if (!f) return NULL;
-#ifdef LP_MBED_SIM
+#if defined(LP_MBED_SIM) || defined(LP_HOST_MBED)
     mbedtls_gcm_init(&f->gcm);
 #endif
     if (!method || !strcmp(method,"pack")) f->method=PACK;
@@ -79,6 +88,14 @@ static Frames *frames_open(Tree *t,const char *method,const char *keyfile,const 
             st.st_uid==geteuid() && !(st.st_mode&077) && read(fd,f->key,32)==32;
         close(fd);
         if (!ok) goto fail;
+#ifdef LP_FETCHED_GCM
+        /* This provider descriptor has no per-frame key or nonce state. */
+        f->cipher=EVP_CIPHER_fetch(NULL,"AES-256-GCM",NULL);
+        if (!f->cipher) goto fail;
+#endif
+#ifdef LP_HOST_MBED
+        if (mbedtls_gcm_setkey(&f->gcm,MBEDTLS_CIPHER_ID_AES,f->key,256)) goto fail;
+#endif
         f->sealed=1;
 #elif defined(LP_MBED_SIM) && defined(CONFIG_ARCH_SIM) && defined(CONFIG_HOST_MACOS)
         /* Disposable isolated hostfs mount only, provisioned by the harness. */
@@ -117,14 +134,28 @@ static int protect(Frames *f,int enc,int length) {
         if (rc) wipe(f->plain,sizeof f->plain);
         return rc;
     }
-#ifdef LP_HOST_TRANSFORMS
+#if defined(LP_HOST_MBED)
+    unsigned char *h=f->wire,*tag=h+32,*text=h+HDR;
+    if (enc) {
+        if (RAND_bytes(h+16,12)!=1) return -1;
+        return mbedtls_gcm_crypt_and_tag(&f->gcm,MBEDTLS_GCM_ENCRYPT,length,
+            h+16,12,h,32,f->plain,text,16,tag);
+    }
+    int rc=mbedtls_gcm_auth_decrypt(&f->gcm,length,h+16,12,h,32,tag,16,text,f->plain);
+    return rc==MBEDTLS_ERR_GCM_AUTH_FAILED?1:rc;
+#elif defined(LP_HOST_TRANSFORMS)
     unsigned char *h=f->wire,*tag=h+32,*text=h+HDR;
     unsigned char *in=enc?f->plain:text,*out=enc?text:f->plain;
     EVP_CIPHER_CTX *ctx=EVP_CIPHER_CTX_new();
     if (!ctx) return -1;
+#ifdef LP_FETCHED_GCM
+    const EVP_CIPHER *cipher=f->cipher;
+#else
+    const EVP_CIPHER *cipher=EVP_aes_256_gcm();
+#endif
     int n=0,tail=0;
     int ok=(!enc || RAND_bytes(h+16,12)==1) &&
-        EVP_CipherInit_ex(ctx,EVP_aes_256_gcm(),NULL,f->key,h+16,enc)==1 &&
+        EVP_CipherInit_ex(ctx,cipher,NULL,f->key,h+16,enc)==1 &&
         EVP_CipherUpdate(ctx,NULL,&n,h,32)==1 &&
         EVP_CipherUpdate(ctx,out,&n,in,length)==1 && n==length &&
         (enc || EVP_CIPHER_CTX_ctrl(ctx,EVP_CTRL_GCM_SET_TAG,16,tag)==1);

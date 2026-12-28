@@ -1,3 +1,6 @@
+local crypto=os.getenv("LP_BENCH_CRYPTO") or "mbedtls"
+assert(crypto=="mbedtls" or crypto=="openssl")
+package.cpath=(crypto=="mbedtls" and "./build/host/pool-mbedtls/?.so;" or "./build/host/pool/?.so;")..package.cpath
 -- Matched host lifecycle workload. The key and store are private trial files.
 local mode, sdk, path, key = table.unpack(arg, 1, 4)
 package.path = sdk .. "/?.lua;" .. sdk .. "/?/init.lua"

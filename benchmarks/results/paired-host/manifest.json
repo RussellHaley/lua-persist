@@ -1,0 +1,31 @@
+{
+  "revision": "ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4",
+  "scale_and_security_revision": "4d252f5149ebf8a3fea5840856a4b31698b9e342",
+  "cpu": "Apple M4 Max",
+  "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "python": "3.15.3",
+  "artifact_sha256": {
+    "lifecycle.csv": "752a1a0d80936e9679cff6ae30a42bd605ae94011f616cd48ad4aabefd925843",
+    "mac-crypto-environment.json": "c315ad590cb36e3fc1e1ca4c79768e8024f2ff6540bb97daba1232a88000cad6",
+    "mac-crypto-times.csv": "a76b9157f1ad0b140baba23fa65ce53523e87e2b6d8a41ec8bf7e73481135511",
+    "mac-crypto-trials.json": "413568b2783e8121bff7a04c4beb15242fa615b47c1ad2c91141133335068a91",
+    "million-mbedtls.log": "35088c888d29584b3ef0b9dbd774e228c0e8e27ad9b92053b78207b6580e376b",
+    "million-openssl.log": "471ef4c24028f4569afa911102507d13a7236d66b27b29708abc511f6487c8da",
+    "numeric-crud.csv": "e7ab6d71c0cff8bc9acae30523aea26595983149aa934a1ed6e45aa15a23feab",
+    "numeric-environment.json": "b07f161904d97bb55336a4d5ed9c5950c8f5362c5c2857faf5641ce2ea5eec92",
+    "offline-10000-mbedtls.json": "201515cff40c6474f95101077162e432492cd11aeb1d05a67b5cd6a0429a294c",
+    "offline-10000-openssl.json": "e4d431f7a9a9104f5171777ab2cb304f06c126f5ec8d4d14e4677ae0008119b5",
+    "offline-100000-mbedtls.json": "a5240eef48d86d43b59baff3c6f40e6b75d7e1ae389278d4d5a1bee919b4e0f8",
+    "offline-100000-openssl.json": "7419d2577f60584063932dc70f77e9ef5ff1a43be2285230856688b60d9dc8b2",
+    "random-read-environment.json": "5124da7dd5859cc02181e709c3594d280c54e902f4b002acae659dd76c264cfe",
+    "random-read.csv": "5c94d4e2b720c6029882e06590ebe4a0df8be922f2fd111549404e9b80117b80",
+    "resident-decode-environment.json": "9f5c766f8eb46513537901899c6dacdc69734b3f50cbd6f9c36441dd906f40a3",
+    "resident-decode.csv": "aa3540039f7b409d297c6ecf281b8b263e6e0c0e63beec59b83d1aca8b304d78",
+    "retirement-environment.json": "eca3650dded49eaec6ffa9f5873b822f9cc6a0617eb1c11537f0ffa56a23bfd7",
+    "retirement.csv": "da10f01231f40b85d8b3c1b0edba5b48ee209b897d0cabb834384e901f55668f",
+    "security-environment.json": "33b196e60ed68a0d46fd361884d5d4630968c306c6f118a104fb55a83d0fae58",
+    "security.csv": "e0ea86eec94effe51266f09756733f2abfd12c2e68d1478e664a7fd7b78396d5",
+    "sensitive-environment.json": "520b4d12490696ead538034daca03edc0e6d9c11e207264dd49ecffa5f630e75",
+    "sensitive.csv": "250fc2e8235797dcdf7c74f52072a4a61959ebc79a903e39421891da871d6e1a"
+  }
+}

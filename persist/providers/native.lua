@@ -9,13 +9,17 @@ function M.open(path,opts)
         assert(not opts.cachePages or opts.cachePages<=native.internalCacheLimit,"PERSIST.CACHE_LIMIT")
     end
     local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource)
+    if opts.dirtyPages~=nil then
+        local ok,err=pcall(h.dirtyLimit,h,opts.dirtyPages,opts.memory and (opts.memory.base or 0)//4096 or 0)
+        if not ok then h:close() error(err,0) end
+    end
     if opts.cachePages then
         if not h.cacheLimit then h:close() error("PERSIST.CACHE_PROVIDER") end
         h:cacheLimit(opts.cachePages)
     end
     local guarded=opts.encryption and opts.encryption.keyRef
     local active
-    local env={compact=native.compact,largeWindows=native.largeWindows}
+    local env={compact=native.compact,compactFloat=native.compactFloat,largeWindows=native.largeWindows}
     if guarded then
         function env:checkKey() h:authorize() end
     end
@@ -55,6 +59,18 @@ function M.open(path,opts)
         function methods:stage(encode,row,k,tag,value)
             assert(active==self and write)
             encode(row,h,k,tag,value)
+        end
+    end
+    if opts.provider~="sqlite" and h.updates then
+        function methods:updates(...)
+            assert(active==self and write,"PERSIST.EXPIRED")
+            return h:updates(...)
+        end
+    end
+    if opts.provider~="sqlite" and h.pressure then
+        function methods:pressure()
+            assert(active==self and write,"PERSIST.EXPIRED")
+            return h:pressure()
         end
     end
     function methods:seek(k,reverse,strict)
