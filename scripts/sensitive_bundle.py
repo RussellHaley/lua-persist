@@ -5,6 +5,7 @@
 MODULES = (
     ("persist", "persist/init.lua"),
     ("persist.access", "persist/access.lua"),
+    ("persist.catalog", "persist/catalog.lua"),
     ("persist.changes", "persist/changes.lua"),
     ("persist.codec", "persist/codec.lua"),
     ("persist.counts", "persist/counts.lua"),

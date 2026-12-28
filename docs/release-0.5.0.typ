@@ -26,3 +26,5 @@ Provision the catalog with a trusted owner using the same provider, layout, and 
 == Verification
 
 Run `make rc5-roundtrip` with local tags `v0.3.0rc5` and `v0.4.0` to verify both write directions on shared data and legacy reaction journals. Run `make verify-clean` for provider, security, crash recovery, and benchmark smoke checks. Back up production data before upgrading. Pending 0.4 jobs and streamed reactions remain subject to the 0.4 recovery rules.
+
+The encrypted Sensitive host fixture passed the combined checks at 384 KiB of Lua arena with both providers and collectors. The 372 and 376 KiB runs encountered allocation rejections. The RAM32 reservation is separate. The standard suite exercises 448 KiB and 1 MiB.

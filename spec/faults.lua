@@ -96,6 +96,8 @@ d:close()
 
 local kv=p.open_or_new()
 local items=kv:open_or_new_db("names")
+local created=kv.revision
+assert(kv:collection("names"):count()==0)
 items:add_items({a=false,b={name="B"}})
 local tr=items:as_tracker(items:get_all())
 tr.a=true
@@ -105,9 +107,9 @@ tr.c=1
 tr.c=nil
 tr:commit()
 assert(items:get_value("b").name=="B2" and items:get_value("a")==false)
-assert(items:count()==2 and kv.revision==2)
+assert(items:count()==2 and kv.revision==created+2)
 tr:commit()
-assert(kv.revision==2)
+assert(kv.revision==created+2)
 local names,n=kv:list_dbs()
 assert(n==1 and names[1]=="names")
 kv:close()

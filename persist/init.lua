@@ -337,36 +337,6 @@ local function catalogSchema(db,t,name)
     end
 end
 
-local function schemaOptions(db,tag,raw)
-    local data=codec.decode(raw)
-    assert(type(data)=="table","PERSIST.SCHEMA")
-    local options,indexes={},data
-    local structured=db.binary or type(data.indexes)=="table"
-    if structured then
-        indexes=data.indexes
-        options.counts=data.countsV1
-    end
-    assert(type(indexes)=="table","PERSIST.SCHEMA")
-    options.indexes={}
-    for field in pairs(indexes) do options.indexes[#options.indexes+1]=field end
-    table.sort(options.indexes)
-    if structured then
-        for _,spec in ipairs(data.compoundV1 or {}) do
-            options.indexes[#options.indexes+1]=spec
-        end
-    end
-    if db.binary then
-        options.slot=string.unpack(">I2",tag)
-        options.codec,options.fields=data.codec,data.fields
-        options.version,options.cover=data.version,data.cover
-        -- Legacy and interchange codecs can have counts without declared fields.
-        if options.codec~="compact" and options.fields and #options.fields==0 then
-            options.fields=nil
-        end
-    end
-    return options
-end
-
 local function bindCollection(db,c)
     db.collections[c.name]=c
     if c.slot then db.slots[c.slot]=c.name end
@@ -383,19 +353,11 @@ function DB:collection(name,...)
     checkCollectionName(self,name)
     local cached=self.collections[name]
     if cached then return cached end
-    local c=self:_read(function(t)
-        local tag,raw=catalogSchema(self,t,name)
-        if not tag then return end
-        local collection=configureCollection(self,name,schemaOptions(self,tag,raw))
-        assert(collection.tag==tag and collection.schema==raw,"PERSIST.SCHEMA")
-        return collection
-    end)
-    assert(c,self.policy and "PERSIST.DENIED" or "PERSIST.UNKNOWN_COLLECTION")
-    return bindCollection(self,c)
+    return require("persist.catalog").lookup(self,name,catalogSchema,configureCollection,bindCollection)
 end
 
--- The legacy 0.1 wrapper still declares its own collections. Current
--- applications create a durable catalog entry through DB:create instead.
+-- Archived workloads keep first-write catalog timing. This internal helper
+-- is never exposed by a restricted owner.
 function DB:_declareLegacy(name,opts)
     checkCollectionName(self,name)
     if self.collections[name] and not opts then return self.collections[name] end
@@ -417,36 +379,26 @@ function DB:_declareLegacy(name,opts)
     return bindCollection(self,c)
 end
 
-function DB:_checkCollectionSchema(c,opts)
-    local expected=configureCollection(self,c.name,opts)
-    assert(expected.tag==c.tag and expected.schema==c.schema,"PERSIST.SCHEMA")
+function DB:_privateCollection(name)
+    local config=assert(self.privateCollections and self.privateCollections[name],"PERSIST.DENIED")
+    local cached=self.collections[name]
+    if cached then return cached end
+    -- The trusted declaration is copied at open. Verify the persisted bytes
+    -- once, then reuse the compiled handle. Grants are checked on every use.
+    local c=configureCollection(self,name,config.schema)
+    self:_read(function(t)
+        local tag,raw=catalogSchema(self,t,name)
+        assert(tag,"PERSIST.DENIED")
+        assert(tag==c.tag and raw==c.schema,"PERSIST.SCHEMA")
+    end)
+    return bindCollection(self,c)
 end
 
 function DB:create(name,opts)
     checkCollectionName(self,name)
     assert(not self.policy and not self.privateCollections and not self.sensitiveGC
         and not self.legacySource,"PERSIST.DENIED")
-    assert(not self.writer and not self.dispatching and not self.reading,"PERSIST.BUSY")
-    assert(not self.collections[name],"PERSIST.COLLECTION_EXISTS")
-    if opts==nil then opts={} end
-    assert(type(opts)=="table" and not getmetatable(opts),"PERSIST.COLLECTION_OPTIONS")
-    local c
-    local own=not self.capture
-    if own then self.capture={phase="begin",certainty="none"} end
-    local ok,err=pcall(self._write,self,function()
-        local t=self.writer
-        assert(not catalogSchema(self,t,name),"PERSIST.COLLECTION_EXISTS")
-        c=configureCollection(self,name,opts)
-        assert(not t:get("s"..c.tag) and not t:get("n"..c.tag),"PERSIST.SLOT")
-        t:put("s"..c.tag,c.schema)
-        t:put("n"..c.tag,name)
-        if c.binary then t:put("N"..name,c.tag) end
-        if c.counts then t:put(c.countKey,string.rep("\0",4*#c.counts)) end
-        self.internalWrite=true
-    end,nil,true)
-    if own then self.capture=nil end
-    if not ok then error(err,0) end
-    return bindCollection(self,c)
+    return require("persist.catalog").create(self,name,opts,catalogSchema,configureCollection,bindCollection)
 end
 
 local function key(c,id)
