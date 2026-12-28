@@ -1,6 +1,8 @@
 # LuaPersist
 
-LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The 0.3 RC4 release candidate includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
+LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The SDK includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
+
+**[LuaPersist 0.4.0 RC1](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0rc1)** freezes the public Lua API for integration testing. It adds atomic bulk writes, resumable jobs, and streamed reactions.
 
 [Developer guide](docs/developer.typ) · [Architecture](docs/architecture.typ) · [Roadmap](docs/roadmap.typ) · [Security review](docs/memory-security-review.typ) · [Experiments](benchmarks/experiments.csv)
 
@@ -22,9 +24,19 @@ assert(messages:get(1)==nil)
 db:close()
 ```
 
-For installation from a local checkout use `luarocks make lua-persist-0.3.0rc4-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
+### Install 0.4.0 RC1
 
-The development SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
+Clone the tagged source or download the source archive from the [RC1 release](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0rc1). From the tagged checkout, install the Lua modules with LuaRocks.
+
+```sh
+git clone --branch v0.4.0rc1 https://github.com/WinLua/lua-persist.git
+cd lua-persist
+luarocks make lua-persist-0.4.0rc1-1.rockspec
+```
+
+Build and link native adapters from the same tag. With the [host prerequisites](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/platform/qualification.typ) installed, run `make host` and add `./build/host/?.so` to `LUA_CPATH`. If you are upgrading from RC5, back up the store and rebuild native callers against the RC1 headers. See the [RC1 upgrade notes](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/README.md#upgrading-from-v030rc5).
+
+RC1 has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
 
 ## Verify and measure
 
@@ -47,7 +59,24 @@ The standalone host workflow has been exercised on Apple silicon. It needs Git, 
 
 See the [qualification runbook](platform/qualification.typ) for simulator dependencies, optional studies and archive paths. Use `make benchmark` as a shortcut for the full run. Reports appear in `build/reports/`. The Markdown tables, Typst, trial CSV and environment record are versioned. Git history preserves previous published baselines. Never replace a full run with quick results. The older [32-page study](benchmarks/results/matched32-v1/report.typ) and [research archive](benchmarks/results/history/) used different contracts.
 
-## Latest matched benchmarks
+## 0.4 RC1 performance and memory
+
+The table summarizes Apple Silicon host measurements from the 0.4 development and qualification runs.
+
+| Workload | Measured result |
+|---|---:|
+| 10,000 encrypted atomic updates with LZ4 and Mbed TLS | Median fell from 22.1 ms to 5.2 ms across two 0.4 builds |
+| Single inserts into a 100,000-message encrypted store versus RC5 | +0.2% CPU time and −1.1% elapsed p50 in a 16-pair check |
+| Sensitive Lua arena | 372 KiB passed the tested workload with both crypto providers and collectors |
+| Suggested starting point for Sensitive board tests | 448 KiB Lua arena + 384 KiB fixed RAM32 pool = 832 KiB in reservations |
+
+Read-tail latency varied across host runs. The 832 KiB covers those two reservations. Budget separately for the host, worker stacks, crypto provider and output copies. Measure RAM and latency on the intended board.
+
+[Bulk and single-record measurements](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/docs/transactions04.typ) · [Sensitive memory measurements](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/docs/sensitive04.typ)
+
+## Historical matched benchmark baseline
+
+These tables were measured on the earlier revision listed below. The RC1 measurements above used separate workloads.
 
 The [random-100 study](benchmarks/random100.typ) retained the original cache policy after branch preference slowed the 10k workload.
 
@@ -149,7 +178,7 @@ Peak allocator components overlap RSS. Disk is final logical size. [Full trial d
 
 ## Deployment boundaries
 
-Native persistence assumes one serialized owner. Verify capabilities and commit outcomes before retrying. The encrypted native path protects storage and clears selected native buffers. Returned Lua values can survive database shutdown. The proposed security profiles are design work. Device isolation, storage barriers and physical power-loss behavior require board qualification.
+Native persistence assumes one serialized owner. Verify capabilities and commit outcomes before retrying. The encrypted native path protects storage and clears selected native buffers. Returned Lua values can survive database shutdown. Device isolation, storage barriers and physical power-loss behavior require board qualification.
 
 Start with the [development skill](.agents/skills/luapersist-development/SKILL.md) and [requirements](docs/requirements.typ). The legacy 0.1 API is retained for compatibility. Use the current guide for new code.
 
