@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Bulk transactions", version:"0.4.0rc1")
+#show: template.with("Bulk transactions", version:"0.4.0")
 = Choosing a commit boundary
 
 Use an ordinary call for all-or-nothing writes. An explicit transaction groups several calls into one commit. The storage provider handles memory pressure without changing the commit boundary. Capacity or I/O failures can still abort a transaction.

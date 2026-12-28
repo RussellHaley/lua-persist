@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Sensitive memory", version:"0.4.0rc1")
+#show: template.with("Sensitive memory", version:"0.4.0")
 #let tag(t) = text(fill:accent, weight:"bold")[#t]
 = Sizing a Sensitive session
 

@@ -1,6 +1,6 @@
 package = "lua-persist"
 version = "scm-1"
-source = { url = "git+https://github.com/RussellHaley/lua-persist" }
+source = { url = "git+https://github.com/WinLua/lua-persist" }
 description = {
     summary = "Transactional ordered collections and observable queries for Lua",
     license = "BSD-3-Clause"
