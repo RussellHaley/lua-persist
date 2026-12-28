@@ -76,7 +76,7 @@ def main():
         for i in range(64)))
     orders = list(itertools.permutations(MODULES))
     sources = source_hashes()
-    sources.update({p: digest(p) for p in (__file__, PROFILE, "benchmarks/read_profile.py")})
+    sources.update({p: digest(p) for p in ("benchmarks/mbedtls_arm.py", PROFILE, "benchmarks/read_profile.py")})
     modules = {p: digest(p) for p in (*MODULES.values(), RUNNER)}
     check(modules[MODULES["arm"]] != modules[MODULES["software"]], "identical Mbed TLS modules")
     check("_mbedtls_aesce_gcm_mult" in command("nm", MODULES["arm"]), "missing ARM GCM implementation")
