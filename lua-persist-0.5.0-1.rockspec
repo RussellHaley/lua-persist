@@ -10,6 +10,7 @@ build = {
     type = "builtin",
     modules = {
         ["persist"] = "persist/init.lua",
+        ["persist.catalog"] = "persist/catalog.lua",
         ["persist.bulk"] = "persist/bulk.lua",
         ["persist.stream"] = "persist/stream.lua",
         ["persist.jobs"] = "persist/jobs.lua",

@@ -89,7 +89,12 @@ function K:commit(tracker) return tracker:commit() end
 return function(P,DB)
     P.open_or_new=P.open
     function DB:open_or_new_db(name)
-        return setmetatable({c=self:_declareLegacy(name)},K)
+        local ok,c=pcall(self.collection,self,name)
+        if not ok then
+            if type(c)~="string" or not c:match("PERSIST%.UNKNOWN_COLLECTION$") then error(c,0) end
+            c=self:create(name)
+        end
+        return setmetatable({c=c},K)
     end
     DB.open_database=DB.open_or_new_db
     local function list(self)
