@@ -1,0 +1,11 @@
+{
+  "reference_revision": "8d36deb9350df7216d71c67904564f997376ad20",
+  "reference_frames_sha256": "972c422c1e10c5851c78a7bc7c78440d41d594c469bf27f032c86b992feeab04",
+  "cipher_fetch_frames_sha256": "c1eface06a8623ee82fe496043fd2532534c8618715d9e2c4cd8844d84371a43",
+  "zero_tail_frames_sha256": "583c52dcf5567249a6a893627c8e48183d4bb9f147b1883a2863a61a171021cd",
+  "openssl": "3.5.10",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "cpu": "Apple M4 Max",
+  "flags": "-O2 -fPIC -Wall -Wextra -Werror -DLZ4_MEMORY_USAGE=12 -DLP_FRAMES -DLP_HOST_TRANSFORMS -DLP_INTERNAL_RAM32 -DLP_RAM32_HOST_TEST",
+  "read_fixture": "Encrypted LPS3 LZ4 host pool. Each experiment reads the same seeded file in both arms."
+}

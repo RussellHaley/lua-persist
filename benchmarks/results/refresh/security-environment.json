@@ -1,0 +1,27 @@
+{
+  "contract": "security-v1",
+  "revision": "c9e7951a67895e6caf082e1e063721ec8476a205",
+  "dirty": false,
+  "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "cpu": "Apple M4 Max",
+  "python": "3.15.3",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "utc": "2026-12-27T04:58:58.172068+00:00",
+  "libraries": {
+    "lua": "5.5.1",
+    "sqlite3": "3.55.0",
+    "libzstd": "1.6.0",
+    "openssl": "3.5.10"
+  },
+  "sources": {
+    "benchmarks/security.lua": "89e85daecead9b0c5de200cb6e4d93b4f17eec912c539b6ea50b6b91d2a50cfc",
+    "benchmarks/security.py": "f56d56e7f5216b169b0f52e35a676cc740b431d1669e471b19d936479684784b",
+    "platform/host/build.sh": "cebdf8cecae08256f4dbcad90fbe5e29f6b029df28bd4bc0569f53504d0e25e9",
+    "native/tree.c": "1519fef51922ed2180d41a0897a8da98703bc31f61c16973c56539c6c5478c6c",
+    "native/sensitive.c": "2f1d8a92f54486fb5438e53173c8afe7602fa10ac3aa67a43d6f3fbbb5df9f30",
+    "persist/init.lua": "515090f23986caec338c507c0d240fa3467597d87d9f985f5cbc6c3ae3c8dcc1",
+    "persist/access.lua": "665136b8678305f6cce47f4617aeea586b91900a089e0ecab11fa99c9c422c6b",
+    "persist/failure.lua": "336cd43687c31264c138234793e3e28552a547a86182aaacc7df82523ebe6962"
+  },
+  "sha256": "eb44836981a96eab42b7c172e6c91ef60bf5110262a235ec03399dcd34acd3cc"
+}

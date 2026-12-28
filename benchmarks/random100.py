@@ -5,7 +5,7 @@ from report import validate
 root=Path('benchmarks/results/random100')
 names=['baseline','rejected-wrapper','rejected-native','branch-unrestricted','branch-point']
 data={name:validate(root/name)[1] for name in names}
-data['published']=validate(Path('benchmarks/results/latest'))[1]
+data['published']=validate(Path('benchmarks/results/matched-v2'))[1]
 
 def table(headers,rows):
     return '#table(columns:'+str(len(headers))+',\n'+''.join('[*'+str(x)+'*],' for x in headers)+'\n'+ '\n'.join(''.join('['+str(x)+'],' for x in row) for row in rows)+')'

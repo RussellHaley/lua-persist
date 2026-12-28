@@ -2,9 +2,20 @@
 import json, tempfile
 from pathlib import Path
 from report import validate, PUBLISHED
-from run import check, digest
+from run import check, digest, schedule
 meta,stats=validate(PUBLISHED)
-check(len(stats['large'])==7 and len(stats['base']['aes'])==30,'coverage')
+engines,sizes,reps=schedule(meta['contract'],meta['mode'])
+check(len(stats['large'])==len(engines) and len(stats['base']['aes'])==30,'coverage')
+if meta['contract']==3:
+    check('mbedtls' in stats['base'] and reps==8,'Mbed TLS coverage')
+    from report import render
+    typ,md=render(meta,stats)
+    check('Mbed TLS' in md and 'OpenSSL' in md and 'Mbed TLS' in typ and 'OpenSSL' in typ,
+          'crypto providers missing from report')
+archive=Path('benchmarks/results/matched-v2')
+if archive.exists():
+    historical,old_stats=validate(archive)
+    check(historical['contract']==2 and len(old_stats['large'])==7,'historical coverage')
 with tempfile.TemporaryDirectory() as work:
     folder=Path(work)
     path=folder/'trials.csv'
@@ -31,4 +42,11 @@ with tempfile.TemporaryDirectory() as work:
         row=lines[1].split(',')
         row[i]='0'
         reject([lines[0],','.join(row),*lines[2:]])
+    if meta['contract']==3:
+        path.write_bytes((PUBLISHED/path.name).read_bytes())
+        altered=dict(meta,dependencies={})
+        (folder/'environment.json').write_text(json.dumps(altered))
+        try:validate(folder)
+        except ValueError as err:check('provenance' in str(err),'wrong provenance failure')
+        else:raise AssertionError('missing dependency provenance accepted')
 print('PASS coverage, missing rows, duplicates, order, checksum, sample count, latency and memory')

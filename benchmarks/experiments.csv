@@ -34,3 +34,21 @@ Trusted idle cleanup,idle-cleanup-benchmark,benchmarks/retire.py,Keep the truste
 Encrypted cache residue,native-cache-cleanup,benchmark-sdk,Clear detached encrypted frame slots,Host latency and synthetic slot checks
 Bounded Lua state,secure-state-prototype,scripts/secure-state.sh,Keep experimental after measuring allocator overhead,Host allocator workload separate from database
 Encrypted Sensitive GC,sensitive-mode,scripts/sensitive.py,Keep incremental and generational selectable,Host research with collector instrumentation
+Security mode facades,security-benchmark,benchmark-security,Measure Standard Private and inert Secret separately,Opaque-key probe with seven fresh trials
+Current Sensitive runtime,security-benchmark,sensitive-profile,Measure both collectors and arena pressure,Eight fresh trials with an explicit 8 MiB host arena
+Numeric record types,benchmark-refresh,benchmark-types,Compare integer and float payloads in compact records,Seven paired trials per managed configuration
+Random batch read attribution,read-profile,benchmark-read-profile,Use one-pass binary integer key encoding and retain binary64,Encrypted host profiling and paired SDK verification
+Encrypted page fetch,page-fetch,benchmarks/read_profile.py,Reuse the fetched OpenSSL AES-GCM implementation per key-file owner,Paired encrypted RAM32 measurements with identical stores
+Mac and NuttX crypto providers,crypto-provider,benchmark-crypto-mac,Compare matched OpenSSL and Mbed TLS on Mac then exercise the actual NuttX handset callback,Synthetic 10000-row encrypted LPS3 with seven runs per path
+NuttX WolfCrypt and hardware AES,wolfcrypt,benchmark-wolfcrypt,Compare software AES-GCM providers through the same simulator,Seven paired NuttX trials plus U5 HAL compile and chip review
+Paired standalone host,paired-host-benchmarks,benchmark-full,Use Mbed TLS as the encrypted baseline with OpenSSL alongside,128 rotated matched trials plus paired host diagnostics
+Mac Mbed TLS ARM acceleration,mbedtls-arm-page-fetch,benchmarks/mbedtls_arm.py,Adopt for supported Apple Silicon key-file builds,Six rotations per size and an independent 10000-row repeat
+Bulk transactions,transactions04,benchmark-transactions-full,Compare atomic and progressive work with prepared SQLite in C,Verify every resulting row on the host
+NOR commit size,transactions04,benchmark-flash,Measure sector programs and flushes by commit size,Simulated flash without job bookkeeping
+Development footprint,transactions04,benchmark-footprint,Track Lua and native module size against RC5,Host binaries and stripped Lua chunks
+Native page reuse and automatic jobs,transactions04,benchmark-transactions-full,Retain recently reused leaves and adjust implicit native jobs at checkpoints,Eight alternating pairs of 10000 rows plus two encrypted restart tests
+Native compact update scan,transactions04,benchmark-transactions-full,Use writer-local patch storage and validated same-width leaf reuse,Matched encrypted updates and small-heap runs plus mixed-ID recovery and fallback cases
+Bulk security matrix,security04,security04,Check profile restrictions and encrypted revocation across bulk writes,Disposable host stores with both cryptographic providers plus typed Secret fixture
+Sensitive arena and collector pacing,sensitive04,sensitive-qualify,Keep 16-byte host headers and collect near the arena limit,Two providers and two collectors with combined revocation and sustained encrypted requests
+RC1 single-record notifications,transactions04,benchmark-sdk,Skip reaction list setup for one unwatched change,Encrypted balanced host trials and isolated insert CPU checks
+RC5 and RC1 storage compatibility,requirements,rc5-roundtrip,Test both write directions with shared journal rules,Five durable providers plus encrypted OpenSSL and Mbed TLS with both layouts

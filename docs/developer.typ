@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.3 RC3")
+#show: template.with("Developer guide", version: "0.4 RC1")
 = First live query
 
 Run this example from the repository root using Lua 5.4 or 5.5. It uses only the portable modules. The view watches the two most recent unread rows. A closure remembers the number of refreshes between dispatches.
@@ -54,9 +54,11 @@ if persist.isDirty(person) then
 end
 ```
 
-Register a collection before accessing it through `tx`. Use `insert(row)`, `update(id, patch)` and `delete(id)` for writes. An update replaces supplied top-level fields. Use a draft to remove a field by assigning nil. A draft is valid outside transactions. Its metatable keeps field names available to the application, so save, revert and dirty checks are module functions. `get(id)` returns detached data or nil. `persist.revert(draft)` restores the last saved baseline.
+The maintainer prefers this draft-and-save syntax for editing an existing record. Change fields through ordinary Lua assignment and save the draft explicitly. `persist.save(person)` returns the new revision. If the saved record changed or was deleted after the draft was opened, it raises `PERSIST.CONFLICT`. Reload the record and reconcile the edits before trying again.
 
-Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. Register the same indexes on every reopen. Rebuilding indexes requires an explicit migration. Records cannot contain shared child references, cycles, metatables, floating-point numbers or functions.
+Register a collection before accessing it through `tx`. Use `insert(row)`, `update(id, patch)` and `delete(id)` for writes. An update replaces supplied top-level fields. Use a draft to remove a field by assigning nil. A draft saved inside a transaction becomes clean after publication. Rollback leaves its edits dirty. Its metatable keeps field names available to the application, so save, revert and dirty checks are module functions. `get(id)` returns detached data or nil. `persist.revert(draft)` restores the last saved baseline.
+
+Use string or signed 32-bit integer IDs. Every indexed field must contain a supported scalar. Choose a consistent type per field. Register the same indexes on every reopen. Rebuilding indexes requires an explicit migration. Classic records accept plain acyclic tables and scalar values. Table keys are strings or signed 32-bit integers. Functions, threads and userdata cannot be stored directly.
 
 == Compose a query
 #table(columns:(1.25fr,2fr),
@@ -120,11 +122,15 @@ Call dispatch periodically. Drain to zero before shutdown, then close subscripti
   [`make lmdb`],[Git, C compiler, Lua headers and pkg-config or `LUA_INCLUDE`. Fetch pinned LMDB 0.9.33 into the ignored build directory and run the host suite.],
   [`make nuttx`],[Python with pexpect and a built NuttX simulator with Lua and a working-directory mount at `/data`. Override `PYTHON` and `NUTTX_SIM` for other layouts.],
   [`make sanitize`],[Clang sanitizer support and the phone project’s Lua 5.4 sources. Set `LUA_SRC` for a separate checkout.],
-  [`make docs`, `make verify`],[Compile the guides and research reports. Verify runs host regression, recovery and report checks. See `platform/qualification.typ` for platform checks and `benchmarks/specification.typ` for the current seven-engine workflow.],
+  [`make docs`, `make verify`],[Compile the guides and research reports. Verify runs host regression, recovery and report checks. See `platform/qualification.typ` for platform checks and `benchmarks/specification.typ` for the current eight-engine workflow.],
 )
 
 == Configure limits
-Pass a `notifications` table as part of the second argument to `persist.open`. Defaults are `maxDepth=8`, `maxJobs=64`, `maxWrites=256`, `maxPending=128`, `maxWindow=128`, `maxObservers=64`, `maxChanges=256` and `maxErrors=16`. The first three govern the whole causal chain. Window size applies to each diff subscription. Errors retain the most recent diagnostics.
+Pass a `notifications` table as part of the second argument to `persist.open`. Defaults are `maxDepth=8`, `maxJobs=64`, `maxWrites=256`, `maxPending=128`, `maxWindow=128`, `maxObservers=64`, `residentChanges=128`, `maxReactionItems=256` and `maxErrors=16`. The default write limit counts reaction writes. An explicit write limit includes root writes. Set `maxChanges` to cap distinct changes. See #link("transactions04.pdf")[bulk transactions and recovery]. When both RC5 limits `maxChanges` and `maxWrites` exceed 256, the default reaction list size increases to the smaller of the two. Set `maxReactionItems` explicitly to override it. Window size applies to each diff subscription. Errors retain the most recent diagnostics.
+
+Use the #link("transactions04.pdf")[bulk write guide] for `updateMany`. Budget Lua heap separately from the native dirty pages. A direct native scan holds one encoded record and an offset table while the callback owns its decoded input. Automatic jobs also need space for first module load, a writer coroutine, progress delivery and checkpoint encoding. A strict allocator can reject stack growth even when other objects are collectible. Qualify the host allocator with job startup and resume at the intended limit.
+
+For RC5 compatibility, catching an ordinary missing-row `update` or `updateIf` inside a transaction lets the writer insert instead. A stale revision on an existing record, a failed delete or another staging failure aborts the transaction even if the caller catches the error.
 
 == Handle failures
 Wrap application boundaries with `pcall`. On `PERSIST.CONFLICT`, reload and merge edits. On `PERSIST.QUEUE_FULL`, drain work before resubmitting a rejected transaction. Inspect `db.errors` for callback and reaction failures. A suspended rule requires deliberate reconciliation. On uncertain I/O errors, reopen and verify state before retrying. Preserve both files if recovery reports corruption.
@@ -205,7 +211,18 @@ messages:insert({id=1, stamp=42, body="hello", read=false})
 assert(messages:where("stamp",42):first().read == false)
 db:close()
 ```
-Use a fresh path for this example. Reuse the exact schema on every open. The ID is implicit. Use signed 32-bit integers, byte strings and booleans. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+Use a fresh path for this example. Reuse the exact schema on every open. The ID is implicit. Use signed 32-bit integers, byte strings, booleans and explicitly declared float fields. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+
+=== Storing Lua floats
+
+Classic records and binary collections with `codec = "legacy"` store a Lua float directly, including values inside nested tables. With the compact codec, declare `{"loss", "float"}` in the field list and write `{id = 1, loss = 0.025}`. A float field requires a Lua float. Use `1.0` when the value is an exact whole number and should still have Lua’s float subtype. Pass the optional marker as the third element to allow absence.
+
+The wire payload uses eight bytes in IEEE binary64 order. Signed zero and infinities round-trip. NaN round-trips as NaN and Lua still compares it unequal to itself. NaN payload bits are runtime-dependent. On a Lua build with binary32 numbers, reads reject values that would lose precision with `PERSIST.FLOAT_RANGE`. Write precision is limited by the source Lua runtime.
+
+Float values can be read through an integer or string ID, included in a covering projection, or tested with a predicate such as `where(function(row) return row.loss < 0.1 end)`. Keep float fields out of ID and index declarations. Private projection and mutation allowlists, Sensitive and Secret host result types, and the restricted MessagePack and CBOR profiles keep their existing type contracts.
+
+Existing non-float bytes and schemas retain their encoding. Before deploying a float schema or writing floats into a classic collection, upgrade every process that might read it. Keep a pre-upgrade snapshot if older SDK readers must remain usable. Changing a compact field’s declared type requires a schema migration.
+
 
 Binary layout defaults to `codec="compact"`. Select `"legacy"`, `"cbor"` or `"msgpack"` for generic maps under binary keys. These choices persist per collection. Leave layout unset for classic databases. Keep the process locale fixed to C for stable sorting.
 
@@ -326,7 +343,7 @@ local s = db:space()
 print(s.fileBytes, s.reusableBytes, s.tailBytes)
 db:close()
 ```
-The callback receives a cleared, borrowed table. Fill it synchronously and discard the reference. The count is an integer from zero through the transaction change limit (default 256). Success returns the count. Duplicate keys, invalid fields, exceptions and yields roll back the batch. An enclosing writer also aborts if it catches a batch error. Split imports at explicit commit boundaries when required by queue, dirty page or space budgets.
+The callback receives a cleared, borrowed table. Fill it synchronously and discard the reference. Use a nonnegative integer count. An explicit `maxChanges` bounds each atomic transaction. Success returns the count. Duplicate keys, invalid fields, exceptions and yields roll back the batch. An enclosing writer also aborts if it catches a batch error. Split imports at explicit commit boundaries when required by queue, dirty page or space budgets.
 
 Compact journal writing requires durable journaling. A new reader accepts mixed old and new descriptors. Drain all compact jobs and chains before downgrading. Record editing and legacy helpers load on first use. The benchmark compiler strips trusted modules for a matching Lua version, number widths, endianness and instruction format. Keep source as the default for development. Rebuild for a different target ABI.
 
@@ -668,7 +685,19 @@ A busy owner raises `PERSIST.BUSY`. Pending volatile work raises `PERSIST.PENDIN
 
 For C, pass the address of the owning pointer to `tree_sync_close`. A negative status preserves the pointer. Check `LP_CLOSE_BUSY`, `LP_CLOSE_DENIED` or `LP_CLOSE_RECOVERY`. A nonnegative result clears the pointer and uses the flags `LP_CLOSE_SYNC`, `LP_CLOSE_UNMAP` and `LP_CLOSE_FD`. Zero indicates success. Invalidate all aliases and cursors.
 
+= Bulk security regression checks
+
+Run `make security04` for the Standard, Private, Sensitive and Secret access checks.
+Run `make verify` for the full host suite with encrypted spill recovery and a fresh CycloneDX inventory.
+Use `make sbom` to rebuild that inventory alone and `make sbom-check` to compare it to the current build.
+See `docs/security04.typ` for the allowed operations, OWASP references and offline schema validation.
+
 = Sensitive record lifetimes
+
+Rebuild the host with the current `native/sensitive.h` before using the expanded usage report.
+Run `make sensitive-check` for allocator invariants, encrypted combined-session regressions and sustained requests.
+Run `make sensitive-qualify` for CPU, tail latency and allocation measurements across arena sizes.
+See `docs/sensitive04.typ` for the tested workloads, memory accounting and host limits.
 A returned table owns its own Lua values. Purging the page cache, closing the store, revoking the key or collecting garbage cannot recall a row that callers still hold. Limit projections, avoid retained query results for sensitive views, cancel pending deliveries and clear application references on lock. Avoid passing secret values to logs or generic observers. Keep operations on key material in the trusted provider.
 
 Pass `security="standard"` to `persist.open` to select the existing SDK behavior explicitly. Encryption, access policy and cache size retain their own configuration. Omitting `security` preserves the behavior of existing callers. The owner reports `capabilities().securityProfile`. A trusted host can opt into `security="private"` with an encrypted LPS3 tree, an opaque key reference, a live-grant policy and a trusted `privateCollections` schema and projection map. Private requests expose projected point and batch reads, explicitly configured bounded indexed ordering, and allowlisted insert and revision-checked update or delete. See `private-mode.typ` for the interface, metadata policy and host responsibilities. Unsupported security configurations report `PERSIST.SECURITY_UNAVAILABLE`. Unknown or malformed profiles report `PERSIST.SECURITY_PROFILE`. The host can create a Sensitive session with the optional native runtime, an aligned bounded region and a trusted operation dispatcher. See `sensitive-mode.typ` for collector selection, warnings and the retirement contract. A host may also expose Secret operations through a qualified provider. See `secret-mode.typ` for that interface.
@@ -692,7 +721,7 @@ elseif ok and status.checked then
 end
 ```
 
-Retirement fences request admission immediately. When called during an active request it returns `BUSY`, suppresses delivery, and retries cleanup as the request unwinds. The caller can call retire again to inspect the outcome. Responses report whether the handle was consumed (`closed`), whether checked shutdown ran (`checked`), a stable `code`, native close `flags`, and whether storage recovery is needed (`reconcile`). A consumed owner must be reopened to resume. An unchecked teardown can release memory after a revoked key or an uncertain commit. It provides no new durability evidence. The service owns reconciliation and must suppress UI or transport delivery from stale generations. A Lua row previously returned to a caller remains readable there.
+Retirement fences request admission immediately. When called during an active request it returns `BUSY`, suppresses delivery, and retries cleanup as the request unwinds. The caller can call retire again to inspect the outcome. Responses report whether the handle was consumed (`closed`), whether checked shutdown ran (`checked`), a stable `code`, native close `flags`, and whether storage recovery is needed (`reconcile`). Reconciliation is monotonic: an uncertain commit or a committed-but-undelivered mutation keeps `reconcile=true` through ordinary close, checked close, and every retirement retry, including an already-closed owner. A consumed owner must be reopened to resume. An unchecked teardown can release memory after a revoked key or an uncertain commit. It provides no new durability evidence. The service owns reconciliation and must suppress UI or transport delivery from stale generations. A Lua row previously returned to a caller remains readable there.
 
 The request proxy has no retire method. Discover support through `owner:capabilities().policy.retire`. Run `spec/sdk/retire.lua` and the host recovery suite to exercise idle cleanup and the encrypted pool.
 

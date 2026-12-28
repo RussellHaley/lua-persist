@@ -31,7 +31,13 @@ function M.attempt(db,fn)
     db.capture=ctx
     local ok,v=pcall(db.atomic,fn,db)
     db.capture=nil
-    if not ok then return false,M.describe(v,ctx) end
+    if not ok then
+        if ctx.certainty=="unknown" or ctx.certainty=="committed" then
+            -- Reconciliation survives cleanup and every retirement retry.
+            db.reconcileRequired=true
+        end
+        return false,M.describe(v,ctx)
+    end
     return true,v
 end
 return M

@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='lp-verification-') as tmp:
     subprocess.run(['git','clone','--quiet','--local',root,work],check=True,env=env)
     if command('git','rev-parse','HEAD',cwd=work)!=rev:
         raise SystemExit('HEAD changed during clone')
-    for path in ('build/lmdb','build/study/deps/lz4'):
+    for path in ('build/lmdb','build/study/deps/lz4','build/study/deps/mbedtls'):
         src=root/path
         if (src/'.git').is_dir():
             (work/path).parent.mkdir(parents=True,exist_ok=True)

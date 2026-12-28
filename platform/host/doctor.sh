@@ -10,4 +10,4 @@ pkg-config --atleast-version=5.4 lua
 for lib in lua sqlite3 openssl libzstd; do echo "$lib $(pkg-config --modversion "$lib")"; done
 test "$(lua -e 'print(_VERSION:sub(5))')" = "$(pkg-config --modversion lua | cut -d. -f1,2)"
 typst --version
-echo "Host prerequisites present. First build fetches pinned LMDB and LZ4 if absent."
+echo "Host prerequisites present. First build fetches pinned LMDB, LZ4 and Mbed TLS if absent."

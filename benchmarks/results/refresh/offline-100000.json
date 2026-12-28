@@ -1,0 +1,27 @@
+{
+  "rows": 100000,
+  "revision": "c9e7951a67895e6caf082e1e063721ec8476a205",
+  "configuration": "encrypted LPS3 AES-256-GCM LZ4 RAM32, 20 rows, journal-free",
+  "downtime_seconds": 114.953828250058,
+  "initial_bytes": 5214208,
+  "final_bytes": 12571136,
+  "sampled_peak_combined_bytes": 12571136,
+  "sampled_scratch_above_initial": 7356928,
+  "child_maxrss": 7110656,
+  "maxrss_units": "bytes on macOS; KiB on Linux; includes seed child",
+  "output": [
+    "PHASE copy 2875",
+    "PHASE primary 13553331",
+    "PHASE links 26587248",
+    "PHASE extra 33148026",
+    "PHASE index 46296024",
+    "PHASE primary 60610797",
+    "PHASE links 73658151",
+    "PHASE extra 87241269",
+    "PHASE index 94745036",
+    "PHASE verified 114902329",
+    "PHASE verified 114902905",
+    "RESULT steps=55006 native_peak=238616 lua_sample_peak=570569 issued_bytes=589152768 elapsed_us=114902907"
+  ],
+  "limitations": "Single process trial; disk sampled at 50ms; no physical write or hardware barriers measured. Source frozen throughout. No queue or journal workload."
+}

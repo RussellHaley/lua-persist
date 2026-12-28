@@ -130,6 +130,25 @@ function P.open(path,opts)
             assert(({pack=true,prefix=true,lz4=true,zstd=true})[opts.compression],"PERSIST.COMPRESSION")
         end
     end
+    if opts.memory~=nil then
+        local m=opts.memory
+        assert(type(m)=="table" and not opts.dirtyPages and not opts.policy and
+            (provider=="tree" or provider=="mapped"),"PERSIST.MEMORY_POLICY")
+        for k in pairs(m) do assert(k=="base" or k=="max","PERSIST.MEMORY_POLICY") end
+        local base,maximum=m.base or 0,m.max
+        assert(math.type(base)=="integer" and base>=0 and base%4096==0 and
+            math.type(maximum)=="integer" and maximum>=65536 and maximum%4096==0
+            and base<=maximum,"PERSIST.MEMORY_POLICY")
+        local copy={}
+        for k,v in pairs(opts) do copy[k]=v end
+        copy.dirtyPages=maximum//4096
+        opts=copy
+    end
+    if opts.dirtyPages~=nil then
+        assert((provider=="tree" or provider=="mapped") and not opts.policy
+            and math.type(opts.dirtyPages)=="integer" and (opts.dirtyPages==0 or opts.dirtyPages>=16),
+            "PERSIST.DIRTY_LIMIT")
+    end
     if opts.cachePages~=nil then
         assert(provider=="tree" or provider=="mapped","PERSIST.CACHE_PROVIDER")
         checkCache(opts.cachePages)
@@ -163,6 +182,7 @@ function P.open(path,opts)
     db.legacySource=opts.legacySource
     db.privateCollections=private
     db.sensitiveGC=sensitiveGC
+    db.reconcileRequired=false
     db.binary=opts.layout=="binary"
     db.slots={}
     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
@@ -314,24 +334,57 @@ local function key(c,id)
     assert(type(id)=="number" or type(id)=="string","PERSIST.ID")
     return c.prefix..c.key(id)
 end
+local function indexKey(c,field,value,suffix)
+    return c.indexPrefix..(c.indexTags and c.indexTags[field] or codec.key(field))..c.key(value)..suffix
+end
+local function compoundKey(c,spec,row,suffix)
+    local k=spec.prefix
+    for _,f in ipairs(spec.fields) do
+        local v=c.key(row[f])
+        k=k..(spec.squeeze and spec.squeeze(v) or v)
+    end
+    k=k..suffix
+    assert(#k<=256,"PERSIST.KEY_LIMIT")
+    return k
+end
 local function indexKeys(c,row)
-    local keys={}
+    local keys,suffix={},c.key(row.id)
     for field in pairs(c.indexes) do
-        keys[#keys+1]=c.indexPrefix..(c.indexTags and c.indexTags[field] or codec.key(field))..c.key(row[field])..c.key(row.id)
+        keys[#keys+1]=indexKey(c,field,row[field],suffix)
     end
     if c.compounds then
         for _,spec in ipairs(c.compounds) do
-            local k=spec.prefix
-            for _,f in ipairs(spec.fields) do
-                local v=c.key(row[f])
-                k=k..(spec.squeeze and spec.squeeze(v) or v)
-            end
-            k=k..c.key(row.id)
-            assert(#k<=256,"PERSIST.KEY_LIMIT")
-            keys[#keys+1]=k
+            keys[#keys+1]=compoundKey(c,spec,row,suffix)
         end
     end
     return keys
+end
+-- Compact key fields have fixed scalar types. Compare decoded values before
+-- allocating keys, and refresh a cover even when its key is unchanged.
+local function updateIndexes(c,t,k,id,old,data)
+    local suffix
+    for field in pairs(c.indexes) do
+        local a,b=old[field],data[field]
+        local cover=c.cover and c.cover[field]
+        if a~=b or (cover and cover.changed(old,data)) then
+            suffix=suffix or k:sub(4)
+            if a~=b then t:del(indexKey(c,field,a,suffix)) end
+            t:put(indexKey(c,field,b,suffix),cover and cover.value(data,suffix) or suffix)
+        end
+    end
+    if c.compounds then
+        for _,spec in ipairs(c.compounds) do
+            for _,field in ipairs(spec.fields) do
+                if old[field]~=data[field] then
+                    suffix=suffix or k:sub(4)
+                    t:del(compoundKey(c,spec,old,suffix))
+                    local ref=spec.compact and type(id)=="number" and "" or suffix
+                    t:put(compoundKey(c,spec,data,suffix),ref)
+                    break
+                end
+            end
+        end
+    end
 end
 function C:_verifyEntries(row)
     assert(self.db.provider~="custom","PERSIST.PLAN")
@@ -428,11 +481,16 @@ function C:getMany(ids,opts)
         ids=copy
     end
     local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
+    -- Build the binary integer primary key in one allocation. Other IDs
+    -- use the same validation and key construction as point reads.
+    local prefix,pack=self.binary and self.prefix,string.pack
     local rows=self.db:_read(function(t)
         local results={}
         for i=1,n do
             local id=ids[i]
-            local raw=t:get(key(self,id))
+            local primary=prefix and math.type(id)=="integer" and id>=-2147483647-1 and id<=2147483647
+                and pack(">c3Bi4",prefix,105,id~(-2147483647-1)) or key(self,id)
+            local raw=t:get(primary)
             if stats then
                 stats.lookups=stats.lookups+1
                 if raw then stats.found=stats.found+1 stats.decodedBytes=stats.decodedBytes+#raw end
@@ -450,7 +508,7 @@ function C:getWithRevision(id)
 end
 function C:updateIf(id,patch,revision)
     assert(math.type(revision)=="integer" and revision>0,"PERSIST.CONFLICT")
-    if self.db.rowPolicy then return self:_stage(id,patch,"update",revision,nil,true) end
+    if self.db.rowPolicy or not self.db.policy then return self:_stage(id,patch,"update",revision,nil,true) end
     local row=assert(self:get(id),"PERSIST.CONFLICT")
     for k,v in pairs(patch) do row[k]=v end
     return self:_stage(id,row,"update",revision)
@@ -464,13 +522,13 @@ function C:edit(id)
     return require("persist.record").wrap(self,assert(self:_row(id),"PERSIST.MISSING"))
 end
 
--- Compact records have only scalar fields. Distinguish float input from
--- integral storage even when Lua would compare the two as equal.
+-- Compact records have only scalar fields. Preserve numeric subtypes
+-- and signed zero when coalescing changes.
 local function equal(c,a,b)
     if not c.flat then return codec.encode(a)==codec.encode(b) end
     if getmetatable(b) then return false end
     for k,v in pairs(b) do
-        if v~=a[k] or (type(v)=="number" and math.type(v)~="integer") then return false end
+        if not codec.sameScalar(a[k],v) then return false end
     end
     for k in pairs(a) do if b[k]==nil then return false end end
     return true
@@ -478,9 +536,9 @@ end
 
 -- Stage changes directly in the provider transaction for read-your-writes.
 -- Keep the first before-image for rollback-free change coalescing.
-local function stage(self,id,data,mode,expected,scratch,patch)
+local function stage(self,id,data,mode,expected,scratch,patch,source)
     local db=self.db
-    assert(not db.reading,"PERSIST.READ_ONLY")
+    assert(not db.reading and (source or not db.inBulkCallback),"PERSIST.READ_ONLY")
     if not db.writer then
         assert(not db.dispatching,"PERSIST.READ_ONLY")
         return db:transaction(function() return self:_stage(id,data,mode,expected,nil,patch) end)
@@ -494,15 +552,35 @@ local function stage(self,id,data,mode,expected,scratch,patch)
         db.policy.indexes(self,"writeIndex",data or {})
     end
     local t=db.writer
-    local k=key(self,id)
-    local raw=t:get(k)
-    local old=raw and self.decode(raw,id)
+    local k=source and source.before and source.key or key(self,id)
+    local raw=source and source.raw or t:get(k)
+    local old=source and source.before or (raw and self.decode(raw,id))
+    -- RC5 performed this lookup before staging an ordinary patch. A caller
+    -- may catch a miss and insert instead. Never exempt a failed write.
+    if not old and patch and not source and not db.policy then
+        return nil,expected and "PERSIST.CONFLICT" or "PERSIST.MISSING"
+    end
     if expected then assert(old and old.rev==expected,"PERSIST.CONFLICT") end
     if mode=="insert" then assert(not old,"PERSIST.DUPLICATE")
     else assert(old,"PERSIST.MISSING") end
+    local plainBulkPatch=source and self.flat and getmetatable(data)==nil
+    -- The direct scan holds a private scalar snapshot and never revisits a
+    -- key. If no index or count needs the old values, patch that snapshot.
+    local inPlace=plainBulkPatch and db.directChanges and self.direct and
+        not self.counts and (not self.directField or data[self.directField]==nil)
     if patch then
-        local merged={}
-        for k,v in pairs(old.data) do merged[k]=v end
+        if plainBulkPatch then
+            local changed
+            for field,value in pairs(data) do
+                if not codec.sameScalar(old.data[field],value) then changed=true break end
+            end
+            if not changed then return false end
+        end
+        local merged=inPlace and old.data or source and source.merged or {}
+        if not inPlace then
+            if source then for k in pairs(merged) do merged[k]=nil end end
+            for k,v in pairs(old.data) do merged[k]=v end
+        end
         for k,v in pairs(data) do merged[k]=v end
         data=merged
     end
@@ -512,21 +590,45 @@ local function stage(self,id,data,mode,expected,scratch,patch)
     end
     if data then
         assert(data.id==id,"PERSIST.IMMUTABLE_ID")
-        if old and equal(self,old.data,data) then return old.rev end
+        if old and not plainBulkPatch and equal(self,old.data,data) then
+            if source then return false end
+            return old.rev
+        end
     end
     if self.counts then require("persist.counts").stage(self,old and old.data,data) end
-    local pending=db.pending[k]
-    if not pending then
+    local store,pending
+    if source and db.directChanges then
         assert(db.pendingCount<db.maxChanges,"PERSIST.CHANGE_LIMIT")
         db.pendingCount=db.pendingCount+1
-        pending={name=self.name,id=id,before=old}
-        db.pending[k]=pending
+    else
+        store=db.changeStore
+        pending=db.pendingRows[k]
+        if store then pending=store.get(db,self,k,id) end
+        if not pending then
+            assert(db.pendingCount<db.maxChanges,"PERSIST.CHANGE_LIMIT")
+            if not store and not db.directChanges and db.pendingCount>=db.residentChanges then
+                store=require("persist.changes")
+                store.promote(db)
+            end
+            db.pendingCount=db.pendingCount+1
+            if db.directChanges then
+                pending=scratch or {}
+                pending.before=old
+            elseif scratch and scratch.insertMarker then
+                -- New unobserved rows have identical absent before-images.
+                -- Keep the distinct keys for reentrant edits and deletions.
+                pending=scratch.insertMarker
+            else pending={name=self.name,id=id,before=old} end
+            if store then store.put(db,k,raw)
+            elseif not db.directChanges then db.pendingRows[k]=pending end
+        end
     end
-    local before=pending.before
+    local before=pending and pending.before
     local same=before and before~=old and data and equal(self,before.data,data)
     local rev=same and before.rev or db.revision+1
-    local nextRow=data and (scratch and scratch.row or {data=data,rev=rev})
-    if scratch then nextRow.data,nextRow.rev=data,rev end
+    local workspace=scratch or source
+    local nextRow=data and (workspace and workspace.row or {data=data,rev=rev})
+    if workspace then nextRow.data,nextRow.rev=data,rev end
     -- A new integer row with at most one integer index needs no temporary
     -- Lua payload or secondary key. Preserve the normal path on reversion.
     if mode=="insert" and not before and self.direct and t.stage and math.type(id)=="integer" then
@@ -542,99 +644,152 @@ local function stage(self,id,data,mode,expected,scratch,patch)
                 db.bound[self]=true
             end
             t:stage(self.encode,nextRow,k,self.indexTags[field],data[field])
-            pending.after=true
+            if pending.id~=nil then pending.after=true end
             return nextRow.rev
         end
     end
-    local encoded=nextRow and self.encode(nextRow)
-    if db.capture then db.capture.phase="index" end
-    local indexes=data and (not scratch or self.compounds) and indexKeys(self,data)
-    if old then
-        for i,ik in ipairs(indexKeys(self,old.data)) do
-            if indexes and ik==indexes[i] then
-                local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
-                if not cover or not cover.changed(old.data,data) then
-                    indexes[i]=false
-                end
-            else t:del(ik) end
-        end
-    end
-    if data then
-        if not old and not (scratch and scratch.bound) and not t:get("s"..self.tag) then
-            t:put("s"..self.tag,self.schema)
-            t:put("n"..self.tag,self.name)
-            if self.binary then t:put("N"..self.name,self.tag) end
-        end
-        t:put(k,encoded)
-        if scratch and not self.compounds then
-            scratch.bound=true
-            local ref=self.binary and k:sub(4) or k
-            for field in pairs(self.indexes) do
-                local tag=self.indexTags and self.indexTags[field] or codec.key(field)
-                local ik=self.indexPrefix..tag..self.key(data[field])..(self.binary and ref or self.key(id))
-                local cover=self.cover and self.cover[field]
-                t:put(ik,cover and cover.value(data,ref) or ref)
-            end
+    if source and self.flat then
+        if self.read and t.stage and math.type(id)=="integer" and not db.capture then
+            t:stage(self.encode,nextRow,k)
         else
-            for _,ik in ipairs(indexes) do
-                if ik then
+            local encoded=self.encode(nextRow)
+            if db.capture then db.capture.phase="index" end
+            t:put(k,encoded)
+        end
+        if not inPlace then updateIndexes(self,t,k,id,old.data,data) end
+    else
+        local encoded=nextRow and self.encode(nextRow)
+        if db.capture then db.capture.phase="index" end
+        local indexes=data and (not scratch or self.compounds) and indexKeys(self,data)
+        if old then
+            for i,ik in ipairs(indexKeys(self,old.data)) do
+                if indexes and ik==indexes[i] then
                     local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
-                    local ref=self.binary and k:sub(4) or k
-                    if ik:byte()==122 and type(id)=="number" then ref="" end
+                    if not cover or not cover.changed(old.data,data) then
+                        indexes[i]=false
+                    end
+                else t:del(ik) end
+            end
+        end
+        if data then
+            if not old and not (scratch and scratch.bound) and not t:get("s"..self.tag) then
+                t:put("s"..self.tag,self.schema)
+                t:put("n"..self.tag,self.name)
+                if self.binary then t:put("N"..self.name,self.tag) end
+            end
+            t:put(k,encoded)
+            if scratch and not self.compounds then
+                scratch.bound=true
+                local ref=self.binary and k:sub(4) or k
+                for field in pairs(self.indexes) do
+                    local tag=self.indexTags and self.indexTags[field] or codec.key(field)
+                    local ik=self.indexPrefix..tag..self.key(data[field])..(self.binary and ref or self.key(id))
+                    local cover=self.cover and self.cover[field]
                     t:put(ik,cover and cover.value(data,ref) or ref)
                 end
+            else
+                for _,ik in ipairs(indexes) do
+                    if ik then
+                        local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+                        local ref=self.binary and k:sub(4) or k
+                        if ik:byte()==122 and type(id)=="number" then ref="" end
+                        t:put(ik,cover and cover.value(data,ref) or ref)
+                    end
+                end
             end
-        end
-    else t:del(k) end
+        else t:del(k) end
+    end
     if db.capture then db.capture.phase="mutation" end
     -- Notification planning only needs the final presence bit. The provider
     -- has already copied the value. Never hold an application-owned table.
-    pending.after=nextRow~=nil
-    if same or (not data and not before) then db.pending[k]=nil db.pendingCount=db.pendingCount-1 end
+    if pending and pending.id~=nil then pending.after=nextRow~=nil end
+    if same or (not data and not before) then
+        if store then store.remove(db,k) else db.pendingRows[k]=nil end
+        db.pendingCount=db.pendingCount-1
+    end
     return nextRow and nextRow.rev or true
 end
 -- A caught write failure must not let a partially staged transaction commit.
-function C:_stage(...)
-    local ok,r=pcall(stage,self,...)
+function C:_stage(id,data,mode,expected,scratch,patch)
+    local ok,r,miss=pcall(stage,self,id,data,mode,expected,scratch,patch)
     if not ok then
         if self.db.writer then self.db.failed=true end
         error(r,0)
     end
+    if miss then error(miss,2) end
     return r
 end
 function C:insert(data) return self:_stage(data.id,data,"insert") end
 
 -- Borrow a cleared row for one callback at a time. The storage provider
 -- copies each value before the next iteration. The whole batch is atomic.
-local function bulk(c,n,fill)
+local function bulk(c,n,fill,offset)
     local db=c.db
+    assert(not db.inBulkCallback,"PERSIST.READ_ONLY")
     assert(math.type(n)=="integer" and n>=0 and n<=db.maxChanges,"PERSIST.CHANGE_LIMIT")
     assert(type(fill)=="function","PERSIST.FILL")
     local row,scratch={},{row={}}
+    local isolated=db.directChanges~=nil
+    -- Above the initial 40-row job size, share one immutable marker.
+    -- Small chunks avoid the extra table. Watches need individual IDs.
+    if n>40 and db.jobRunning and not isolated and not db.watched[c.name] then
+        scratch.insertMarker={name=c.name}
+    end
     for i=1,n do
         for k in pairs(row) do row[k]=nil end
-        fill(i,row)
+        if isolated then db.inBulkCallback=true end
+        fill(i+(offset or 0),row)
+        if isolated then db.inBulkCallback=nil end
         assert(not getmetatable(row),"PERSIST.TREE")
         stage(c,row.id,row,"insert",nil,scratch)
     end
     return n
 end
-function C:insertMany(n,fill)
+function DB:newJob() return require("persist.jobs").newJob(self) end
+function DB:pending(limit,after) return require("persist.jobs").pending(self,limit or 32,after) end
+function DB:jobStatus(id) return require("persist.jobs").status(self,id) end
+function DB:abandon(id) return require("persist.jobs").abandon(self,id) end
+function C:updateMany(q,fn,opts)
+    local ok,n,id=pcall(require("persist.bulk").update,self,q,fn,opts,stage)
+    if not ok then
+        if self.db.writer then self.db.failed=true end
+        error(n,0)
+    end
+    return n,id
+end
+function C:insertMany(n,fill,opts)
+    if opts~=nil then
+        local ok,count,id=pcall(require("persist.bulk").insert,self,n,fill,opts,bulk)
+        if not ok then
+            if self.db.writer then self.db.failed=true end
+            error(count,0)
+        end
+        return count,id
+    end
     local db=self.db
-    if not db.writer then return db:transaction(function() return bulk(self,n,fill) end) end
+    if not db.writer then
+        return db:transaction(function()
+            -- RC5 callers could raise maxChanges and write from the fill
+            -- callback. Such writes require full change tracking.
+            if math.type(n)=="integer" and n>256 and not db.explicitMaxChanges
+                and not db.watched[self.name] and not db.policy then
+                db.directChanges=self.name
+            end
+            return bulk(self,n,fill)
+        end)
+    end
     local ok,result=pcall(bulk,self,n,fill)
     if not ok then db.failed=true error(result,0) end
     return result
 end
 function C:update(id,patch)
-    if self.db.rowPolicy then return self:_stage(id,patch,"update",nil,nil,true) end
+    if self.db.rowPolicy or not self.db.policy then return self:_stage(id,patch,"update",nil,nil,true) end
     local row=assert(self:get(id),"PERSIST.MISSING")
     for k,v in pairs(patch) do row[k]=v end
     return self:_stage(id,row,"update")
 end
 function C:delete(id) return self:_stage(id,nil,"delete") end
 function C:_save(data,rev)
-    assert(not self.db.writer,"PERSIST.EDIT_SCOPE")
     return self:_stage(data.id,data,"update",rev)
 end
 
@@ -652,7 +807,7 @@ function DB:_write(fn,job)
     local t=self.env:begin(true)
     if capture then capture.phase,capture.certainty="mutation","aborted" end
     self.pendingCount=0
-    self.writer,self.pending,self.activeRule=t,{},job and job.rule
+    self.writer,self.pendingRows,self.activeRule=t,{},job and job.rule
     local ok,result,batch=pcall(function()
         local scope=setmetatable({},{__index=function(_,name)
             assert(self.writer==t,"PERSIST.EXPIRED")
@@ -661,9 +816,9 @@ function DB:_write(fn,job)
         local value=atomic(fn,scope)
         if self.env.checkKey then self.env:checkKey() end
         assert(not self.failed,"PERSIST.ABORTED")
-        if not next(self.pending) and not (job and self.journal) then t:abort() return value end
+        if self.pendingCount==0 and not self.internalWrite and not (job and self.journal) then t:abort() return value end
         if capture then capture.phase="prepare" end
-        local events=self:_reserve(self.pending,job)
+        local events=self:_reserve(self.pendingRows,job)
         if self.tallies then require("persist.counts").flush(self) end
         self:_journalBatch(t,events,job)
         if self.revision==0 then t:put("format",self.format) end
@@ -676,8 +831,11 @@ function DB:_write(fn,job)
         if capture then capture.phase,capture.certainty="publish","committed" end
         return value,events
     end)
+    local drafts=self.stagedDrafts
+    self.stagedDrafts,self.changeStore,self.internalWrite=nil,nil,nil
+    self.directChanges,self.singlePass,self.inBulkCallback=nil,nil,nil
     self.bound,self.tallies=nil,nil
-    self.writer,self.pending,self.activeRule,self.failed=nil,nil,nil,nil
+    self.writer,self.pendingRows,self.activeRule,self.failed=nil,nil,nil,nil
     if not ok then
         if capture and capture.certainty=="unknown" then
             self.blocked=true
@@ -685,6 +843,11 @@ function DB:_write(fn,job)
         end
         t:abort()
         error(result,0)
+    end
+    if drafts then
+        for state,entry in pairs(drafts) do
+            state.rev,state.original=entry.rev,entry.raw
+        end
     end
     if batch then
         self.revision=self.revision+1

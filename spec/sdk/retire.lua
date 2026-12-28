@@ -82,6 +82,11 @@ local function portable()
         item(db):update(1,{value="committed before retirement"})
     end)
     assert(not requestOK and err.code=="DENIED" and err.certainty=="committed" and err.reconcile)
+    local retired,retirement=owner:retire()
+    assert(not retired and retirement.closed and retirement.reconcile)
+    local retryOK,retry=owner:retire()
+    assert(not retryOK and retry.closed and retry.reconcile
+        and retry.checked==retirement.checked and retry.flags==retirement.flags)
     assert(closes==3)
     denied(owner)
 
@@ -95,6 +100,32 @@ local function portable()
     onClose=nil
     ok,status=owner:retire()
     assert(ok and status.closed and not status.checked and closes==4)
+    denied(owner)
+
+    local uncertain={open=function()
+        local env=require("persist.providers.memory").open()
+        local begin=env.begin
+        function env:begin(write)
+            local tx=begin(self,write)
+            local commit=tx.commit
+            function tx:commit()
+                commit(self)
+                error("PERSIST.COMMIT")
+            end
+            return tx
+        end
+        return env
+    end}
+    owner=persist.open(nil,{provider=uncertain,layout="binary",policy=guard})
+    requestOK,err=owner:request(1,function(db)
+        item(db):insert({id=2,value="uncertain"})
+    end)
+    assert(not requestOK and err.certainty=="unknown" and err.reconcile)
+    assert(select("#",owner:close())==0)
+    ok,status=owner:retire()
+    assert(not ok and status.closed and status.reconcile)
+    retryOK,retry=owner:retire()
+    assert(not retryOK and retry.closed and retry.reconcile)
     denied(owner)
 end
 

@@ -63,6 +63,7 @@ local function coverValue(c,field,row,ref)
                 if def[2]=="boolean" then
                     if v then bits=bits | (1<<(i-1)) end
                 elseif def[2]=="integer" then parts[#parts+1]=string.pack(">i4",v)
+                elseif def[2]=="float" then parts[#parts+1]=codec.encodeFloat(v)
                 else parts[#parts+1]=string.pack(">s2",v) end
             end
         end

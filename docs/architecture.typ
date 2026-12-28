@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Architecture", version: "0.3 RC3")
+#show: template.with("Architecture", version: "0.4 RC1")
 = Three Lua mechanisms, one commit boundary
 
 A view asks for the two newest unread messages. A producer writes three records. The view gets one result change on dispatch, regardless of how often the producer edited the records. A separate reaction can maintain a badge without calling the view or recursively invoking another reaction.
@@ -97,7 +97,7 @@ The core addresses one ordered key space through a small LMDB-inspired interface
   [`t:abort()` and `env:close()`],[Abort is idempotent after failure. Release all transaction resources. Close the environment after work drains.],
 )
 == Key layout and portability
-Format marker `LuaPersist/2`. The record prefix uses `r` plus collection and ID. An index uses `x` plus collection, field, value and ID and points to the primary key. Keys `s` and `n` preserve schema and collection name. String components use hex with a terminator. Integers use sign-adjusted fixed-width hex. Keep bytewise collation and respect provider key-length limits. Values encode strings, booleans, signed 32-bit integers and plain acyclic trees up to depth 32.
+Format marker `LuaPersist/2`. The record prefix uses `r` plus collection and ID. An index uses `x` plus collection, field, value and ID and points to the primary key. Keys `s` and `n` preserve schema and collection name. String components use hex with a terminator. Integers use sign-adjusted fixed-width hex. Keep bytewise collation and respect provider key-length limits. Values encode strings, booleans, signed 32-bit integers, IEEE binary64 floats and plain acyclic trees up to depth 32. The generic codec adds a float tag followed by an eight-byte big-endian payload. The existing integer tag and all ordered key encodings retain their byte representation.
 
 == Provider choices
 The memory implementation copies a map for writes and sorts matching keys on traversal. File mode alternates two checksummed whole-map snapshots and chooses the newest valid generation on reopen. Storage flush guarantees depend on the host. The optional LMDB C adapter repositions by key for each step to bound native cursor lifetime. For target flash, implement this contract directly and rerun the provider matrix before considering integration.
@@ -163,7 +163,7 @@ The platform assumptions are recorded in `software/architecture/platform.md` and
 
 #pagebreak()
 = Separating records from physical pages
-The format marker selects the logical layout. Format 2 retains existing codecs. Format 3 binds collection names to stable numeric slots and stores an exact schema. A collection prepares key and value functions once. Query, change tracking, write validation and journal handling continue through the same provider interface. Format 3 changes application records and secondary references. Internal journal envelopes still use the generic codec.
+The format marker selects the logical layout. Format 2 retains existing codecs. Format 3 binds collection names to stable numeric slots and stores an exact schema. A collection prepares key and value functions once. Query, change tracking, write validation and journal handling continue through the same provider interface. Format 3 changes application records and secondary references. Internal journal envelopes still use the generic codec. A compact float field is bound by the field list in the durable schema. Its eight-byte big-endian binary64 payload follows the same presence-mask and field ordering rules as the existing field types.
 
 Binary identifiers sort by type and then by value in byte order. The primary prefix is a record marker plus a big-endian slot. Indexes add a one-byte field number after their own marker and slot. The field number follows the sorted list of indexed names. Use the C locale throughout. Schema changes require a verified logical copy so that all secondary entries are rebuilt together. Empty collections acquire durable declarations on first persisted write.
 
@@ -209,7 +209,7 @@ Full coverage may answer a whole-row request. Partial coverage serves selected f
 Native providers build one method table per open handle. Each begin issues a fresh transaction object. Methods check identity against the current active transaction. Expired handles cannot become valid again through object pooling. Internal reads from a non-yieldable caller use a protected call. Visitor callbacks, writes and yieldable callers retain the one-resume coroutine guard. Streaming subscriptions retain their separate waiting coroutine.
 
 == Value comparison
-A compact collection compares scalar keys and values directly. A float matching an integer still goes through validation. The first before-image stays available for transaction rollback semantics and coalescing. The provider owns the written bytes. Notification planning stores a final presence bit instead of decoding that record again. Nested generic values keep canonical comparison. Reaction items are materialized only for watched collections. All changes continue to count against budgets.
+A compact collection compares scalar keys and values directly. Numeric subtype and float bits participate in change detection, so signed-zero transitions can change projections and identical float values can coalesce. The first before-image stays available for transaction rollback semantics and coalescing. The provider owns the written bytes. Notification planning stores a final presence bit instead of decoding that record again. Nested generic values keep canonical comparison. Reaction items are materialized only for watched collections. All changes continue to count against budgets.
 
 == Query and observer ownership
 Derived queries share the collection and existing predicates. Only changed options and the necessary predicate list are copied. The index key is encoded at predicate construction. Query execution retains no provider cursor between calls.
@@ -368,3 +368,18 @@ reopening. Host link validation is required. The SDK returns a candidate
 identity and revision for host-owned activation. Physical identity, writer
 fencing, storage reservation, encryption and pointer durability remain host
 responsibilities. Provider barriers determine crash durability.
+
+== Host encrypted frame implementation selection
+
+The OpenSSL 3 key-file owner resolves its AES-GCM implementation at open and frees the reference at close. Every frame uses a fresh cipher context and the existing authenticated frame protocol. The opaque key-reference callback and the Mbed TLS and STM32 paths have their own implementation lifetimes. The host path requires no file migration. See `page-fetch.typ` for timing and memory evidence.
+
+== 0.4 development
+An atomic bulk call joins the active writer. A progressive job owns successive writers and stores each checkpoint alongside its data. Transaction-private change records and streamed reaction segments serve different lifetimes. See #link("transactions04.pdf")[bulk transactions and recovery].
+
+Framed writes use a bounded array of per-slot recency stamps and a finite bonus for repeated edits. Stamps move with remapped virtual slots and are rescaled at wrap. Before an edit that may allocate pages, the writer reserves space for the current depth, possible splits and a new root. Existing physical child links retain their authenticated nonces. The writer stages a leaf first and may stage a branch only after every child is physical. The old root remains authoritative until publication.
+
+Each dirty page caches one known cell boundary in memory. A split copies the right suffix before shifting bytes on the left. Merges invalidate affected hints. Cache misses fill an unlinked slot and publish it after validation. Reads copy the parent nonce before descending and reacquire any borrowed parent before walking siblings. A host must serialize each owner and prevent same-owner reentry from device, key and allocator callbacks.
+
+A compact native update scan keeps one encoded row and up to 16 field offsets private to the writer. Lua receives a fresh table. The scanner validates the complete original record before exposing it. Numbered slots in the schema map identify non-indexed fields. Patches can change several integers, booleans or byte strings and resize one string. Deferring that resize keeps the other offsets valid. If staging needs the general path after the scratch copy has changed, the writer fetches the original again without repeating the callback. The scan guard clears the buffer on completion and error. Each closure checks the active writer generation.
+
+The tree remembers a staged leaf ID and cell offset after a forward seek. The next same-width overwrite or strict successor can reuse that position only after checking authorization, slot residency and the exact key. Classic files require the most recent dirty slot. A structural edit, spill, ordinary lookup, cache purge or transaction boundary discards the hint. No pointer to a page crosses the callback.

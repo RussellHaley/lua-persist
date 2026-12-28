@@ -1,6 +1,8 @@
 -- Synthetic lifecycle, separate from matched v2. No application files or credentials.
 package.path="./?.lua;./?/init.lua"
-package.cpath="./build/host/pool/?.so"
+local crypto=os.getenv("LP_BENCH_CRYPTO") or "mbedtls"
+assert(crypto=="mbedtls" or crypto=="openssl")
+package.cpath=(crypto=="mbedtls" and "./build/host/pool-mbedtls/?.so" or "./build/host/pool/?.so")
 local p=require("persist")
 local path=arg[1]
 local opts={provider="tree",compression="lz4",layout="binary",encryption={keyFile=arg[2]},trimBytes=512}

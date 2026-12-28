@@ -23,6 +23,8 @@ if __name__=="__main__":
         for folder in ("spec","persist"):
             shutil.copytree(root/folder,work/folder)
         for engine in sys.argv[1:] or ("tree","sqlite"):
+            run(work,f"sdk/bulk04.lua {engine} /data/bulk-{engine}")
+            run(work,f"sdk/update04.lua {engine} /data/update-{engine}")
             run(work,f"cost/layout.lua {engine} /data/dense-{engine}")
             run(work,f"cost/count.lua {engine} /data/count-{engine} binary")
             run(work,f"sdk/contract.lua {engine} /data/sdk-{engine} binary")

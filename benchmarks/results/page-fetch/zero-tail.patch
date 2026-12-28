@@ -1,0 +1,12 @@
+--- a/native/frames.inc
++++ b/native/frames.inc
+@@ -329,7 +329,8 @@
+             return -1;
+         }
+     } else memcpy(f->plain,h+HDR,len);
+-    memset(page,0,sizeof *page);
++    /* Decoders fill exactly n bytes on success. The checksum covers PS. */
++    memset(page->b+n,0,PS-n);
+     memcpy(page->nonce,h+16,12);
+     page->units=count;
+     if (!h[10]) {
