@@ -3,7 +3,7 @@ package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
 local p=require("persist")
 local provider,path=arg[1],arg[2]
-local opts={provider=provider,layout="binary"}
+local opts={provider=provider,layout="binary",notifications={maxChanges=256}}
 local schema={slot=1,fields={{"i","integer"},{"b","boolean","optional"}},indexes={"i"}}
 local d=p.open(path,opts)
 local c=d:collection("test",schema)

@@ -28,11 +28,11 @@ Secret uses an inert provider-owned handle. It measures 1,000 verify calls, 1,00
 
 The encrypted probe emits total, p50, p95 and maximum; p99 is recorded as `-1` because that runner does not emit it. The Secret host runner emits p99. CSV also retains RSS, Lua bytes and logical file bytes.
 
-== Current Sensitive workload
+== Sensitive workload before the 0.4 allocator changes
 
 The native fixture opens a real independent Sensitive state over an encrypted store and measures 1,000 denied reads, 1,000 projected point reads and 100 alternating revision-checked updates. Every update is a real commit. Open and checked retirement are timed separately. Final reopen verifies the original value after the even number of toggling updates.
 
-The profile reserves an explicit 8 MiB host-only arena. This is measurement headroom, not a deployment recommendation. The CSV includes reserved, live, peak, rejected allocation and longest-scan metrics. Correctness checks continue to use the 1 MiB arena.
+The profile reserves an explicit 8 MiB host-only arena. This is measurement headroom, not a deployment recommendation. The CSV includes reserved, live, peak, rejected allocation and longest-scan metrics. The current correctness and qualification budgets are documented in `docs/sensitive04.typ`.
 
 == Measured results
 
@@ -82,6 +82,6 @@ Median p50 and p95 are microseconds. RSS and file size are MiB. Bulk phases have
 
 Private's projected point read is not the same result shape as Standard's full-row point read. Use the separate projected row to understand query and projection costs, and do not describe the full-row ratio as a pure authorization overhead. Secret's inert numbers isolate only facade and policy work.
 
-A 1 MiB Sensitive arena did not sustain the 100-update profile. One failing incremental run aborted on iteration 7 with 725,663 live bytes and 42 rejected allocations; another reached iteration 37. Larger 8 MiB arenas completed with the peak values above. Fragmentation and transient growth therefore matter in addition to median live or peak bytes. Do not infer a safe arena size from the peak alone.
+Before the 0.4 allocator changes, a 1 MiB Sensitive arena did not sustain the 100-update profile. One failing incremental run aborted on iteration 7 with 725,663 live bytes and 42 rejected allocations; another reached iteration 37. Larger 8 MiB arenas completed with the peak values above. Fragmentation and transient growth therefore matter in addition to median live or peak bytes. Do not infer a safe arena size from the peak alone.
 
 Keep the existing Standard v2 benchmark as the regression gate for any shared native, cache, binding or Standard-path change. Do not move the plaintext cache or Sensitive arena to external PSRAM and call that an equivalent security mode. An external cache requires authenticated encryption, freshness, anti-replay, power-loss and bus-master evidence.

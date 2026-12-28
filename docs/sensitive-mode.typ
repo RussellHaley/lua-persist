@@ -35,10 +35,17 @@ For this workload, incremental offered lower total latency in the bounded arena.
 
 Raw evidence is in `benchmarks/results/sensitive-gc/`. The study fixture is `spec/memguard/sensitive.c` with `scripts/sensitive.py`. Rebuild the historical study with its recorded SDK snapshot, the separately supplied Lua source, LZ4 setup and native host dependencies.
 
-== Current native runtime profile
+== Current bounded runtime
 
-Run `make sensitive-profile` for eight fresh-process trials per collector of the current `native/sensitive.c` interface. The profile measures open, denial, 1,000 projected reads, 100 alternating revision-checked updates, checked retirement and final reopen verification. It uses an explicit 8 MiB host-only arena and records reserved, live, peak, rejected and longest-scan metrics in `build/sensitive/runtime-trials.csv`.
+Read `docs/sensitive04.typ` for the 0.4 host evidence and qualification commands.
+The host supplies a serialized session and its own trusted loader. The SDK fixture builds an allowlist of source modules for its encrypted tree and loads only the modules it needs. An application-specific loader must test its own code and schema.
 
-Median incremental results were 7.543 ms open, 78.250 µs point, 179.292 µs update and 2.534 ms close, with 1.080 MiB arena peak. Generational results were 7.522 ms open, 101.250 µs point, 260.229 µs update and 2.480 ms close, with 1.061 MiB arena peak. These are current host-runtime measurements, not handset or production-vault timings.
+Call `lp_sensitive_get_usage` before retirement to inspect active memory. `live` and `peak` track requested payload. `occupied` and `peak_occupied` include allocation headers and padding. `free_bytes` and `largest_free` refer to reusable payload, excluding free block headers. `last_rejected`, `free_at_rejection` and `largest_at_rejection` capture the latest failed allocation attempt, even if Lua recovered later. The counters `gc_steps` and `full_collections` include explicit runtime and fixture work only. A closed session retains its final statistics. Recompile all consumers of the native structures after this update.
+
+== Earlier native runtime profile
+
+Run `make sensitive-profile` for eight fresh-process trials per collector of the `native/sensitive.c` interface. The profile measures open, denial, 1,000 projected reads, 100 alternating revision-checked updates, checked retirement and final reopen verification. It uses an explicit 8 MiB host-only arena and records reserved, live, peak, rejected and longest-scan metrics in `build/sensitive/runtime-trials.csv`.
+
+Median incremental results were 7.543 ms open, 78.250 µs point, 179.292 µs update and 2.534 ms close, with 1.080 MiB arena peak. Generational results were 7.522 ms open, 101.250 µs point, 260.229 µs update and 2.480 ms close, with 1.061 MiB arena peak. These historical host measurements preceded the 0.4 allocator and bundle changes.
 
 The 1 MiB correctness arena did not sustain the 100-update profile. One incremental run aborted on iteration 7 with 725,663 live bytes and 42 rejected allocations; another reached iteration 37. The larger profile arena completed, but fragmentation and transient growth still prevent inferring a safe capacity from median peak alone. Size the real operation mix with failure and fragmentation tests. See `security-benchmark.typ` for the contract and Standard/Private/Secret comparison.

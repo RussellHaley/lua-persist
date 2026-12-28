@@ -204,13 +204,27 @@ regression: host check
 recovery: host
 	bash platform/host/check.sh recovery
 
-.PHONY: sensitive-check sensitive-profile
+.PHONY: sensitive-check sensitive-profile sensitive-qualify
 sensitive-check: host
-	bash -ec 'source platform/host/env.sh; python3 scripts/sensitive-runtime.py check'
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sensitive-runtime.py check'
+sensitive-qualify: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sensitive-runtime.py qualify'
 sensitive-profile: host
-	bash -ec 'source platform/host/env.sh; python3 scripts/sensitive-runtime.py profile'
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sensitive-runtime.py profile'
 
-verify: regression recovery sensitive-check docs report-check
+.PHONY: security04 security04-lab
+security04-lab: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/security04.py'
+security04: security04-lab sensitive-check
+
+.PHONY: sbom sbom-check
+sbom: host
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sbom04.py'
+sbom-check:
+	bash -ec 'source platform/host/env.sh; python3 -B scripts/sbom04.py --check'
+
+verify: regression recovery security04 sbom docs report-check
+	$(MAKE) sbom-check
 qualify:
 	bash platform/nuttx/qualify.sh
 benchmark: benchmark-full
@@ -262,3 +276,17 @@ benchmark-sdk: host
 .PHONY: verify-clean
 verify-clean:
 	python3 scripts/verify-clean.py
+
+# Keep bulk trials independent of the matched v3 comparison.
+.PHONY: benchmark-transactions benchmark-transactions-full benchmark-transactions-large benchmark-flash benchmark-footprint benchmark-recovery
+benchmark-transactions: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/transactions.py --suite smoke $(TX_ARGS)'
+benchmark-transactions-full: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/transactions.py --suite full $(TX_ARGS)'
+benchmark-transactions-large: host
+	bash -ec 'source platform/host/env.sh; python3 benchmarks/transactions.py --suite extended --resume $(TX_ARGS)'
+benchmark-flash:
+	python3 benchmarks/flash04.py --sectors
+benchmark-footprint: host
+	python3 benchmarks/footprint04.py
+benchmark-recovery: recovery

@@ -19,6 +19,8 @@ echo 'assert(math.maxinteger==2147483647 and string.packsize("n")==4) print("PAS
 "$tmp/runner" "$tmp/width.lua"
 "$tmp/runner" spec/seven/check.lua "$tmp/windows"
 for provider in tree sqlite; do
+    "$tmp/runner" spec/sdk/bulk04.lua "$provider" "$tmp/bulk-$provider"
+    "$tmp/runner" spec/sdk/update04.lua "$provider" "$tmp/update-$provider"
     "$tmp/runner" spec/cost/layout.lua "$provider" "$tmp/layout-$provider"
     "$tmp/runner" spec/cost/count.lua "$provider" "$tmp/count-$provider"
     "$tmp/runner" spec/sdk/contract.lua "$provider" "$tmp/sdk-$provider" binary

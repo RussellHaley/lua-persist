@@ -10,6 +10,7 @@
 #include "sensitive_arena.inc"
 
 typedef struct {
+    lp_sensitive_session *session;
     int64_t grant;
     uint32_t operation;
     lp_sensitive_value argument, value;
@@ -32,8 +33,25 @@ const char *lp_sensitive_gc_mode(lua_State *L) {
 lp_sensitive_usage lp_sensitive_get_usage(const lp_sensitive_session *s) {
     if (!s) return (lp_sensitive_usage){0};
     if (!s->memory) return s->usage;
-    const Arena *a = &s->allocator;
-    return (lp_sensitive_usage){s->memory_bytes, a->live, a->peak, a->rejected, a->longest_scan};
+    return arena_usage(&s->allocator);
+}
+
+/* Only collect at a protected boundary. Lua may run finalizers here, so
+ * keep the session busy and check retirement before publishing a result.
+ * The watermarks leave room for stack growth, where Lua cannot collect. */
+static void pace(lua_State *L, Arena *a, int opened) {
+    size_t free_bytes=arena_available(a);
+    if (opened || free_bytes < 44u*1024u) {
+        lua_gc(L,LUA_GCCOLLECT);
+        ++a->full_collections;
+    } else if (free_bytes < 256u*1024u) {
+#if LUA_VERSION_NUM >= 505
+        lua_gc(L,LUA_GCSTEP,(size_t)0);
+#else
+        lua_gc(L,LUA_GCSTEP,0);
+#endif
+        ++a->gc_steps;
+    }
 }
 
 static int bootstrap(lua_State *L) {
@@ -80,6 +98,7 @@ static int bootstrap(lua_State *L) {
     lua_getfield(L, 2, "request");
     luaL_checktype(L, -1, LUA_TFUNCTION);
     lua_pop(L, 1);
+    pace(L, &s->allocator, 1);
     return 2;
 }
 
@@ -119,10 +138,14 @@ static void finish(lp_sensitive_session *s) {
     lua_State *L = s->state;
     if (s->ready) {
         assert(L);
-        lua_pushcfunction(L, close_owner);
-        lua_pushlightuserdata(L, s);
-        lua_pushvalue(L, 1);
-        if (lua_pcall(L, 2, 0, 0) != LUA_OK) {
+        int checked = lua_checkstack(L, 3);
+        if (checked) {
+            lua_pushcfunction(L, close_owner);
+            lua_pushlightuserdata(L, s);
+            lua_pushvalue(L, 1);
+            checked = lua_pcall(L, 2, 0, 0) == LUA_OK;
+        }
+        if (!checked) {
             s->retirement_code = LP_SENSITIVE_FAILED;
             s->retirement.reconcile = 1;
         }
@@ -277,8 +300,7 @@ static int invoke(lua_State *L) {
     return 1;
 }
 
-static int dispatch(lua_State *L) {
-    Call *call = lua_touserdata(L, 1);
+static void dispatch_request(lua_State *L, Call *call) {
     lua_getfield(L, 2, "request");
     lua_pushvalue(L, 2);
     lua_pushinteger(L, call->grant);
@@ -286,11 +308,11 @@ static int dispatch(lua_State *L) {
     lua_pushvalue(L, 3);
     lua_pushcclosure(L, invoke, 2);
     lua_call(L, 3, 2);
-    if (lua_type(L, 4) != LUA_TBOOLEAN) return luaL_error(L, "invalid request reply");
+    if (lua_type(L, 4) != LUA_TBOOLEAN) luaL_error(L, "invalid request reply");
     if (lua_toboolean(L, 4)) {
-        if (!read_value(L, 5, &call->value)) return luaL_error(L, "invalid result scalar");
+        if (!read_value(L, 5, &call->value)) luaL_error(L, "invalid result scalar");
         call->code = LP_SENSITIVE_OK;
-        return 0;
+        return;
     }
     luaL_checktype(L, 5, LUA_TTABLE);
     lua_getfield(L, 5, "certainty");
@@ -305,17 +327,28 @@ static int dispatch(lua_State *L) {
     lua_getfield(L, 5, "code");
     const char *code = lua_type(L, -1) == LUA_TSTRING ? lua_tostring(L, -1) : "";
     call->code = !strcmp(code, "DENIED") ? LP_SENSITIVE_DENIED : LP_SENSITIVE_FAILED;
+}
+
+static int dispatch(lua_State *L) {
+    Call *call = lua_touserdata(L, 1);
+    dispatch_request(L, call);
+    /* The scalar is already copied. Drop transient arguments and replies. */
+    lua_settop(L, 0);
+    lp_sensitive_session *s = call->session;
+    if (!s->retiring) pace(L, &s->allocator, 0);
     return 0;
 }
 
 lp_sensitive_code lp_sensitive_request(lp_sensitive_session *s, int64_t grant, uint32_t operation,
     const lp_sensitive_value *argument, lp_sensitive_value *result, lp_sensitive_outcome *outcome) {
-    Call call = {.grant=grant, .operation=operation, .code=LP_SENSITIVE_INVALID};
+    Call call = {.session=s, .grant=grant, .operation=operation, .code=LP_SENSITIVE_INVALID};
     int valid = copy_argument(&call.argument, argument);
     if (result) wipe(result, sizeof *result);
     if (outcome) *outcome = (lp_sensitive_outcome){0};
-    if (!s || !result || !valid || grant <= 0 || (uint64_t)grant > (uint64_t)LUA_MAXINTEGER ||
-        !operation || (uint64_t)operation > (uint64_t)LUA_MAXINTEGER) goto done;
+    /* lua_Integer can be narrower than an operation identifier. */
+    uint64_t integer_limit = (uint64_t)LUA_MAXINTEGER;
+    if (!s || !result || !valid || grant <= 0 || (uint64_t)grant > integer_limit ||
+        !operation || (uint64_t)operation > integer_limit) goto done;
     if (s->running) { call.code=LP_SENSITIVE_BUSY; goto done; }
     if (!s->ready || s->retiring) { call.code=LP_SENSITIVE_DENIED; goto done; }
 
@@ -325,6 +358,10 @@ lp_sensitive_code lp_sensitive_request(lp_sensitive_session *s, int64_t grant, u
     if (admitted != 1 || s->retiring) {
         call.code=LP_SENSITIVE_DENIED;
         if (admitted < 0) s->retiring=1;
+    } else if (!lua_checkstack(s->state, 4)) {
+        /* No request ran. Do not push anything into an exhausted root. */
+        call.code=LP_SENSITIVE_FAILED;
+        s->retiring=1;
     } else {
         lua_State *L=s->state;
         lua_pushcfunction(L, dispatch);

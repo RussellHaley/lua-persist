@@ -37,7 +37,7 @@ if [[ ${LP_STUDY:-0} == 1 ]]; then
         test -e "$app/$dir" || ln -s "$deps/mbedtls/$dir" "$app/$dir"
     done
 fi
-for f in tree.c tree.h storage.h storage.inc lp_native.c compact.inc cursor.inc read.inc window.inc; do
+for f in tree.c tree.h storage.h storage.inc lp_native.c compact.inc cursor.inc read.inc spill.inc window.inc; do
     cp "native/$f" "$app/"
 done
 cp "$phone"/third_party/sqlite/sqlite3.{c,h} "$app/"

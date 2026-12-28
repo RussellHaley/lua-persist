@@ -58,6 +58,12 @@ typedef struct {
 
 typedef struct {
     size_t reserved, live, peak, rejected, longest_scan;
+    /* Occupied spans include each live block's header and alignment padding. */
+    size_t occupied, peak_occupied;
+    /* Free space describes reusable payload and excludes free block headers. */
+    size_t free_bytes, largest_free;
+    size_t last_rejected, free_at_rejection, largest_at_rejection;
+    size_t gc_steps, full_collections;
 } lp_sensitive_usage;
 
 typedef enum {
@@ -89,10 +95,15 @@ typedef struct {
 
 /* Internal allocator bookkeeping. Block headers are stored as bytes inside
  * the aligned buffer, so the caller may supply an aligned byte array. */
+enum { LP_SENSITIVE_FREE_BINS = 24 };
 typedef struct {
     unsigned char *bytes;
-    unsigned size, first_free;
-    size_t live, peak, rejected, longest_scan;
+    unsigned size, first_free[LP_SENSITIVE_FREE_BINS];
+    uint32_t free_bins;
+    unsigned free_bytes, free_blocks;
+    size_t live, peak, peak_occupied, rejected, longest_scan;
+    size_t last_rejected, free_at_rejection, largest_at_rejection;
+    size_t gc_steps, full_collections;
 } lp_sensitive_arena;
 
 /* Zero-initialize the descriptor. Only the serialized owner thread may call

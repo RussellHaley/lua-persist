@@ -1,5 +1,7 @@
 # LuaPersist
 
+This branch develops 0.4.0. See [bulk transactions and recovery](docs/transactions04.typ). The last verified 0.3 checkpoint is `v0.3.0rc5`.
+
 LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The 0.3 RC5 release candidate includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
 
 [Developer guide](docs/developer.typ) · [Architecture](docs/architecture.typ) · [Roadmap](docs/roadmap.typ) · [Security review](docs/memory-security-review.typ) · [Experiments](benchmarks/experiments.csv)

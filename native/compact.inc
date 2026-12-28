@@ -86,9 +86,8 @@ static int compact_encode(lua_State *L) {
     lua_pushlstring(L,(const char *)raw,n);
     return 1;
 }
-static int compact_decode(lua_State *L) {
-    size_t len,count,pos=9;
-    const unsigned char *raw=(const unsigned char *)luaL_checklstring(L,1,&len);
+static int decode_fields(lua_State *L,const unsigned char *raw,size_t len,uint16_t *offset) {
+    size_t count,pos=9;
     const unsigned char *types=(const unsigned char *)lua_tolstring(L,lua_upvalueindex(1),&count);
     int single=!lua_isnoneornil(L,3);
     if(len<9 || raw[0]!=lua_tointeger(L,lua_upvalueindex(3))) goto bad;
@@ -106,6 +105,7 @@ static int compact_decode(lua_State *L) {
     for(size_t i=0;i<count;i++){
         unsigned bit=1u<<i;
         int kind=types[i]&127;
+        if(offset) offset[i]=(present&bit)?(uint16_t)pos:0;
         if(!(present&bit)){if(!(types[i]&128)) goto bad;continue;}
         if(kind!='b' && (bits&bit)) goto bad;
         lua_rawgeti(L,lua_upvalueindex(2),i+1);
@@ -144,6 +144,11 @@ static int compact_decode(lua_State *L) {
 bad:
     return luaL_error(L,"PERSIST.FORMAT");
 }
+static int compact_decode(lua_State *L) {
+    size_t len;
+    const unsigned char *raw=(const unsigned char *)luaL_checklstring(L,1,&len);
+    return decode_fields(L,raw,len,NULL);
+}
 static int compact_factory(lua_State *L) {
     size_t count;
     luaL_checklstring(L,1,&count);
@@ -154,7 +159,7 @@ static int compact_factory(lua_State *L) {
     lua_settop(L,4);
     for(int i=1;i<=4;i++) lua_pushvalue(L,i);
     lua_pushcclosure(L,compact_encode,4);
-    for(int i=1;i<=3;i++) lua_pushvalue(L,i);
-    lua_pushcclosure(L,compact_decode,3);
+    for(int i=1;i<=4;i++) lua_pushvalue(L,i);
+    lua_pushcclosure(L,compact_decode,4);
     return 2;
 }

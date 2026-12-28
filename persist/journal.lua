@@ -8,7 +8,7 @@ end
 local function signature(db)
     local rules={}
     for _,r in ipairs(db.rules) do
-        rules[#rules+1]={name=r.name,watch=r.watch,writes=r.writes,version=r.version}
+        rules[#rules+1]={name=r.name,watch=r.watch,writes=r.writes,version=r.version,stream=r.stream}
     end
     return codec.encode(rules)
 end
@@ -27,7 +27,8 @@ function DB:resumeReactions()
     assert(signature(self)==self.manifest,"PERSIST.RULE_MISMATCH")
     local restored=self:_read(function(t)
         local queue,chains,names,counts={},{},{},{}
-        for _,r in ipairs(self.rules) do
+        for i,r in ipairs(self.rules) do
+            r.streamIndex=i
             assert(not r.disabled,"PERSIST.SUSPENDED")
             names[r.name]=r
         end
@@ -44,6 +45,11 @@ function DB:resumeReactions()
             counts[j.root]=(counts[j.root] or 0)+1
             assert(j.depth<=self.maxDepth and j.revision<=self.revision,"PERSIST.JOURNAL")
             j.key,j.rule,j.chain=k,assert(names[j.name],"PERSIST.RULE_MISMATCH"),chain
+            if j.rule.stream then
+                local n=j.items.count
+                assert(math.type(n)=="integer" and n>0 and
+                    j.items.prefix=="!R"..codec.key(j.revision)..codec.key(j.rule.streamIndex),"PERSIST.JOURNAL")
+            end
             queue[#queue+1]=j
         end
         for root,n in pairs(counts) do assert(n==chains[root].pending,"PERSIST.CHAIN") end
@@ -61,17 +67,20 @@ function DB:_journalBatch(t,batch,parent)
     local c=batch.chain
     local pending=(c.pending or 0)+#batch.jobs-(parent and 1 or 0)
     batch.pending=pending
-    if parent then t:del(parent.key) end
+    if parent then
+        if parent.rule.stream then require("persist.stream").clear(t,parent.items) end
+        t:del(parent.key)
+    end
     if pending==0 then
         if parent then t:del(chainKey(c.root)) end
         return
     end
     local fmt=self.compactJournal and require("persist.intent")
     t:put(chainKey(c.root),(fmt and fmt.chain or codec.encode)({root=c.root,pending=pending,
-        jobs=c.jobs+#batch.jobs,writes=c.writes+batch.size}))
+        jobs=c.jobs+#batch.jobs,writes=c.writes+batch.charge}))
     for i,j in ipairs(batch.jobs) do
         j.key="Q"..codec.key(j.revision)..codec.key(i)
-        t:put(j.key,(fmt and fmt.job or codec.encode)({name=j.rule.name,root=c.root,depth=j.depth,
+        t:put(j.key,(fmt and not j.rule.stream and fmt.job or codec.encode)({name=j.rule.name,root=c.root,depth=j.depth,
             revision=j.revision,items=j.items,path=j.path}))
     end
 end

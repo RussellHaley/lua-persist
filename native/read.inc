@@ -4,8 +4,7 @@ static int borrow(Tree *t,unsigned id) {
     if(id<2 || id>=t->limit) return -1;
     int slot=cached(t,id);
     if (slot>=0) return slot;
-    Page tmp;
-    return load_slot(t,id,&tmp);
+    return load_slot(t,id);
 }
 static void index_offsets(Tree *t,int slot) {
     const Page *p=&entry(t,slot)->page;

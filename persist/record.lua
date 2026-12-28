@@ -26,6 +26,14 @@ end
 function M.save(proxy)
     local s=states[proxy]
     local raw=codec.encode(s.data)
+    local db=s.c.db
+    if db.writer then
+        db.stagedDrafts=db.stagedDrafts or {}
+        local prior=db.stagedDrafts[s]
+        local rev=s.c:_save(s.data,prior and prior.rev or s.rev)
+        db.stagedDrafts[s]={rev=rev,raw=raw}
+        return rev
+    end
     s.rev=s.c:_save(s.data,s.rev)
     s.original=raw
     return s.rev

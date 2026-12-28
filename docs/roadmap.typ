@@ -1,9 +1,9 @@
 #import "style.typ": *
-#show: template.with("SDK roadmap", version:"0.3 RC5")
+#show: template.with("SDK roadmap", version:"0.4.0-dev")
 = LuaPersist development priorities
 #note[*Current baseline.* The working SDK includes observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
 
-For the proposed collection and bulk-write APIs, batch memory policy, and the parked index discussion, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
+See #link("transactions04.pdf")[bulk transactions and recovery] for the current development API. For the earlier proposed collection and bulk-write APIs, batch memory policy, and the parked index discussion, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
 
 == 1. Read performance and memory
 Measure random p95 alongside median reads, cache misses and elapsed time for the whole sequence. Separate index traversal, decryption, decompression, Lua materialization and result validation. Compare latest-20 windows, projections, indexed lookups and bulk reads at several sizes. Report retained memory and collection costs. Keep provider semantics and authorization checks intact.
@@ -12,7 +12,7 @@ Measure random p95 alongside median reads, cache misses and elapsed time for the
 The first release provides frozen-source, single-collection replacement with bounded checkpoints and independent verification. See the offline maintenance report and developer contract. The host owns authority, activation and retirement.
 
 == 3. Memory hardening
-Trusted idle retirement, wiping of detached encrypted cache slots, and clearing of buffers on framed I/O failure are implemented. Next audit remaining native stack temporaries, and retire outstanding results and autosave buffers at their owners. Sensitive now has an opt-in bounded native runtime and two selectable collectors. Use the allocator study to guide realistic sizing and timing before handset adoption. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
+Trusted idle retirement, wiping of detached encrypted cache slots, and clearing of buffers on framed I/O failure are implemented. Next audit remaining native stack temporaries, and retire outstanding results and autosave buffers at their owners. Sensitive now has an opt-in bounded native runtime and two selectable collectors. See `docs/sensitive04.typ` for the 0.4 allocator and host budget sweep. Qualify RAM placement, worst-case operations and latency on the intended board before handset adoption. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
 
 == 4. Security configuration
 The open API accepts Standard as an explicit selection of existing behavior. Private supports projected point, batch and bounded ordered reads, plus explicitly authorized conditional mutations on an encrypted LPS3 owner with a live-grant guard and trusted schema. Sensitive requires the independent arena-backed native host session. Secret requires an allowlisted opaque-operation provider.

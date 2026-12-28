@@ -3,6 +3,7 @@
 import argparse
 import csv
 import datetime
+import hashlib
 import json
 import os
 import platform
@@ -12,31 +13,39 @@ import shlex
 import subprocess
 import tempfile
 
+from sensitive_bundle import MODULES, bundle
+
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode", choices=("check", "sanitize", "profile"), nargs="?", default="check")
-parser.add_argument("--trials", type=int, default=8, help="fresh processes per provider and GC mode in profile mode")
-parser.add_argument("--arena-bytes", type=int, default=8*1024*1024,
-    help="bounded host-only arena size for profile mode (default: 8 MiB)")
+parser.add_argument("mode", choices=("check", "sanitize", "profile", "qualify"), nargs="?", default="check")
+parser.add_argument("--trials", type=int, default=8, help="fresh processes per provider, GC and budget")
+parser.add_argument("--arena-bytes", type=int, help="single arena size in bytes, multiple of 4096")
+parser.add_argument("--budgets-kib", type=int, nargs="+", help="qualification arena sizes in KiB")
 parser.add_argument("--pkg-config", default=os.environ.get("PKG_CONFIG", "pkg-config"))
 parser.add_argument("--lua-source", type=Path, help="optional directory with upstream Lua onelua.c")
 args = parser.parse_args()
+if args.trials < 1:
+    parser.error("--trials must be positive")
+if args.mode == "qualify":
+    if args.arena_bytes is not None:
+        parser.error("use --budgets-kib with qualify")
+    budgets = [n*1024 for n in (args.budgets_kib or [384,448,512,1024])]
+else:
+    if args.budgets_kib is not None:
+        parser.error("--budgets-kib requires qualify")
+    default = 8*1024*1024 if args.mode == "profile" else 1024*1024
+    budgets = [default if args.arena_bytes is None else args.arena_bytes]
+    if args.mode in ("check", "sanitize") and args.arena_bytes is None:
+        budgets.insert(0, 448*1024)
+if any(n < 4096 or n % 4096 or n > 256*1024*1024 for n in budgets) or len(set(budgets)) != len(budgets):
+    parser.error("supply unique arena sizes in multiples of 4096 bytes up to 256 MiB")
+if args.mode != "profile" and max(budgets) >= 8*1024*1024:
+    parser.error("correctness probes deliberately exceed the arena with an 8 MiB allocation")
 
 
 def pkg(*options):
     return shlex.split(subprocess.check_output([args.pkg_config, *options], text=True))
-
-
-def bundle():
-    code = ["local modules={}"]
-    for path in sorted((ROOT / "persist").rglob("*.lua")):
-        name = "persist" if path == ROOT / "persist/init.lua" else ".".join(path.relative_to(ROOT).with_suffix("").parts)
-        code.extend([f'modules["{name}"]=function(...)', path.read_text(), "end"])
-    code.append((ROOT / "spec/sdk/sensitive-runtime.lua").read_text())
-    payload = "\n".join(code).encode()
-    lines = [",".join(map(str, payload[start:start + 32])) + "," for start in range(0, len(payload), 32)]
-    return "static const unsigned char sensitive_bundle[]={\n" + "\n".join(lines) + "\n};\n"
 
 
 build = ROOT / "build"
@@ -66,14 +75,16 @@ else:
 
 with tempfile.TemporaryDirectory(prefix="sensitive-runtime-", dir=build) as tmp:
     out = Path(tmp)
-    (out / "sensitive_bundle.inc").write_text(bundle())
+    (out / "sensitive_bundle.inc").write_text(bundle(ROOT))
     flags = ["-O1", "-g"] if args.mode == "sanitize" else ["-O2"]
     if args.mode == "sanitize":
         flags.extend(["-fsanitize=address,undefined", "-fno-omit-frame-pointer"])
-    if args.mode == "profile":
-        if args.arena_bytes < 4096 or args.arena_bytes % 4096:
-            parser.error("--arena-bytes must be a positive multiple of 4096")
-        flags.append(f"-DLP_SENSITIVE_PROFILE_ARENA={args.arena_bytes}")
+    flags.append(f"-DLP_SENSITIVE_PROFILE_ARENA={max(budgets)}")
+    if args.mode != "profile":
+        allocator = out / "arena-check"
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror",
+                        *flags, "-Inative", "spec/sdk/sensitive-arena.c", "-o", allocator], check=True)
+        subprocess.run([allocator], env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1"), check=True)
     common_command = [
         os.environ.get("CC", "cc"), "-std=gnu11", "-Wall", "-Wextra", "-Werror",
         *flags, "-DLP_SENSITIVE", "-DLP_FRAMES", "-DLP_HOST_TRANSFORMS",
@@ -93,35 +104,65 @@ with tempfile.TemporaryDirectory(prefix="sensitive-runtime-", dir=build) as tmp:
         command = [*common_command, *provider_flags, "-o", str(out / ("runtime-" + provider))]
         compile_commands[provider] = command
         subprocess.run(command, check=True)
-    if args.mode == "profile":
-        if args.trials < 1:
-            parser.error("--trials must be positive")
-        destination = build / "sensitive"
+    providers = ("mbedtls", "openssl")
+    destination = build / "sensitive"
+    expected = [("open", 1), ("deny", 1000), ("point", 1000), ("update100", 100), ("close", 1)]
+    rows = []
+
+    def execute(provider, budget, gc=None):
+        with tempfile.TemporaryDirectory(prefix=provider+"-", dir=out) as folder:
+            store = Path(folder) / "sensitive.lpt"
+            cmd = [out / ("runtime-" + provider), store]
+            if gc is not None:
+                cmd.extend(["profile", str(gc)])
+            env = dict(os.environ, LP_TEST_ARENA_BYTES=str(budget), UBSAN_OPTIONS="halt_on_error=1")
+            run = subprocess.run(cmd, text=True, stdout=subprocess.PIPE, env=env, timeout=600)
+            if run.returncode:
+                print(run.stdout, flush=True)
+                raise RuntimeError(f"Sensitive {provider} GC {gc} failed at {budget} bytes")
+            if gc is None:
+                print(run.stdout, end="", flush=True)
+                if "PASS combined Sensitive" not in run.stdout or "PASS Sensitive independent" not in run.stdout:
+                    raise RuntimeError("missing combined or isolated Sensitive check")
+                return
+            lines = run.stdout.splitlines()
+            if not lines or lines[-1] != "PASS":
+                raise RuntimeError("missing Sensitive profile completion")
+            usage = next(line.split(",") for line in lines if line.startswith("USAGE,"))
+            mem = lines[-2].split(",")
+            times = [line.split(",") for line in lines if line.startswith("TIME,")]
+            if ([(f[1], int(f[2])) for f in times] != expected or len(mem) != 5 or
+                    len(usage) != 13 or int(usage[1]) != gc or int(usage[2]) != budget):
+                raise RuntimeError("invalid Sensitive profile output")
+            if args.mode != "profile" and int(usage[5]):
+                raise RuntimeError(f"unexpected allocator rejection at {budget} bytes, {provider} GC {gc}")
+            for f in times:
+                rows.append([trial, provider, gc, f[1], *map(int, f[2:8]), int(mem[1]), *map(int, usage[2:7]),
+                             store.stat().st_size, int(f[8]), *map(int, usage[7:])])
+
+    if args.mode != "profile":
+        for budget in budgets:
+            for provider in providers:
+                print(f"Sensitive {provider} {budget//1024} KiB", flush=True)
+                execute(provider, budget)
+                if args.mode in ("check", "sanitize"):
+                    trial = 1
+                    for gc in (1, 2):
+                        execute(provider, budget, gc)
+                    print("PASS 1000 denied calls, 1000 reads and 100 updates per GC without allocation failures")
+    if args.mode in ("profile", "qualify"):
         destination.mkdir(exist_ok=True)
-        rows = []
-        expected = ["open", "deny", "point", "update100", "close"]
         for trial in range(1, args.trials + 1):
-            for provider in (("mbedtls", "openssl") if trial % 2 else ("openssl", "mbedtls")):
-              for gc in (1, 2):
-                with tempfile.TemporaryDirectory(prefix=f"profile-{provider}-{gc}-", dir=destination) as work:
-                    output = subprocess.check_output([
-                        out / ("runtime-" + provider), Path(work) / "sensitive.lpt", "profile", str(gc),
-                    ], text=True, timeout=600, env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1"))
-                    lines = output.splitlines()
-                    if not lines or lines[-1] != "PASS":
-                        raise RuntimeError(f"Sensitive profile failed for {provider} GC {gc}")
-                    usage = next(line.split(",") for line in lines if line.startswith("USAGE,"))
-                    mem = lines[-2].split(",")
-                    times = [line.split(",") for line in lines if line.startswith("TIME,")]
-                    if [fields[1] for fields in times] != expected or len(mem) != 5:
-                        raise RuntimeError("invalid Sensitive profile output")
-                    file_bytes = (Path(work) / "sensitive.lpt").stat().st_size
-                    for fields in times:
-                        rows.append([trial, provider, gc, fields[1], *map(int, fields[2:]),
-                            int(mem[1]), *map(int, usage[2:]), file_bytes])
-                    print(f"trial {trial} {provider} gc {gc}", flush=True)
-        fields = "trial provider gc operation n total_ns p50_ns p95_ns p99_ns max_ns rss_bytes arena_reserved arena_live arena_peak arena_rejected longest_scan file_bytes".split()
-        with (destination / "runtime-trials.csv").open("w") as stream:
+            for budget in budgets if trial % 2 else reversed(budgets):
+                for provider in providers if trial % 2 else reversed(providers):
+                    for gc in (1, 2) if trial % 2 else (2, 1):
+                        execute(provider, budget, gc)
+            print(f"trial {trial} complete", flush=True)
+        fields = ("trial provider gc operation n total_ns p50_ns p95_ns p99_ns max_ns rss_bytes "
+                  "arena_reserved arena_live arena_peak arena_rejected longest_scan file_bytes "
+                  "cpu_ns occupied peak_occupied free_bytes largest_free gc_steps full_collections").split()
+        prefix = "runtime" if args.mode == "profile" else "qualification"
+        with (destination / (prefix + "-trials.csv")).open("w") as stream:
             writer = csv.writer(stream, lineterminator="\n")
             writer.writerow(fields)
             writer.writerows(rows)
@@ -129,25 +170,31 @@ with tempfile.TemporaryDirectory(prefix="sensitive-runtime-", dir=build) as tmp:
             "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
             "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], text=True).strip()),
             "os": platform.platform(), "python": platform.python_version(),
+            "lua": str(args.lua_source) if args.lua_source else pkg("--modversion", "lua")[0],
+            "openssl": pkg("--modversion","openssl")[0],
             "utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            "arena_bytes": args.arena_bytes,
-            "mbedtls_revision": mbed_revision,
-            "build_commands": compile_commands,
+            "arena_bytes": budgets[0] if len(budgets)==1 else budgets,
+            "mbedtls_revision": mbed_revision, "build_commands": compile_commands,
+            "inputs": {str(p):
+                       hashlib.sha256(p.read_bytes()).hexdigest() for p in
+                       [*sorted(Path("native").glob("sensitive*")), *sorted(Path("spec/sdk").glob("sensitive*")),
+                        Path("scripts/sensitive-runtime.py"), Path("scripts/sensitive_bundle.py")]},
+            "bundle_sha256": hashlib.sha256((out / "sensitive_bundle.inc").read_bytes()).hexdigest(),
+            "module_source_bytes": sum((ROOT / path).stat().st_size for _, path in MODULES),
+            "modules": [name for name, _ in MODULES],
+            "executable_bytes": {p: (out / ("runtime-" + p)).stat().st_size for p in providers},
         }
-        (destination / "runtime-environment.json").write_text(json.dumps(environment, indent=2) + "\n")
-        print("provider gc operation p50_us p95_us arena_peak_MiB file_MiB")
-        for provider in ("mbedtls", "openssl"):
-            for gc in (1, 2):
-                for operation in expected:
-                    selected = [row for row in rows if row[1] == provider and row[2] == gc and row[3] == operation]
-                    p50 = statistics.median(row[6] for row in selected) / 1000
-                    p95 = statistics.median(row[7] for row in selected) / 1000
-                    peak = statistics.median(row[13] for row in selected) / 1048576
-                    size = statistics.median(row[16] for row in selected) / 1048576
-                    print(f"{provider} {gc} {operation} {p50:.3f} {p95:.3f} {peak:.3f} {size:.3f}")
-        print(f"PASS {len(rows)} current Sensitive runtime phases")
-    else:
-        for provider in ("mbedtls", "openssl"):
-            print(f"Sensitive {provider}", flush=True)
-            subprocess.run([out / ("runtime-" + provider), out / ("sensitive-" + provider + ".lpt")],
-                           env=dict(os.environ, UBSAN_OPTIONS="halt_on_error=1"), check=True)
+        (destination / (prefix + "-environment.json")).write_text(json.dumps(environment, indent=2) + "\n")
+        print("KiB provider gc operation p50_us p95_us p99_us cpu_us_per_op peak_occupied_KiB")
+        for budget in budgets:
+            for provider in providers:
+                for gc in (1, 2):
+                    for operation, n in expected:
+                        selected = [row for row in rows if row[1:4]==[provider,gc,operation] and row[11]==budget]
+                        if len(selected)!=args.trials:
+                            raise RuntimeError("missing Sensitive trial")
+                        values = [statistics.median(row[i] for row in selected)/1000 for i in (6,7,8,17)]
+                        values[-1] /= n
+                        values.append(max(row[19] for row in selected)/1024)
+                        print(budget//1024, provider, gc, operation, *(f"{v:.3f}" for v in values))
+        print(f"PASS {len(rows)} Sensitive runtime phases")
