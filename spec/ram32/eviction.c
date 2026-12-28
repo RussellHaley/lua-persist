@@ -1,7 +1,19 @@
-/* White-box cache test. Synthetic slots only. No file, key or device. */
+/* White-box cache test. Read synthetic pages through the production slot loader. */
 #include <assert.h>
 #include <stdio.h>
 #include "tree.c"
+static int ready(void *ctx) { (void)ctx; return 0; }
+static int read_fixture(void *ctx,uint32_t id,uint32_t count,void *dst) {
+    assert(count==1);
+    unsigned char *p=dst;
+    memset(p,0,PS);
+    if (id<100) {
+        p[6]=1;
+        memcpy(p+100,"branch-marker",13);
+    }
+    put32(p,sum(ctx,p));
+    return 0;
+}
 static Tree *setup(unsigned pages) {
     Tree *t=internal_take(NULL,LP_OWNER,sizeof(Tree));
     assert(t);
@@ -9,12 +21,11 @@ static Tree *setup(unsigned pages) {
     t->pages=t->ceiling=pages;
     t->blocks[0]=&t->base;
     if (pages>GROUP) t->blocks[1]=internal_take(NULL,LP_CACHE,sizeof(Block));
-    for (unsigned i=0;i<pages;i++) {
-        Page p={0};
-        p.b[6]=1;
-        memcpy(p.b+100,"branch-marker",13);
-        assert(remember(t,i+2,&p)==(int)i);
-    }
+    t->limit=102;
+    t->io.length=t->limit*PS;
+    t->io.device=(LPDevice){.context=t,.count=t->limit,.sectorBytes=PS,
+        .ready=ready,.read=read_fixture};
+    for (unsigned i=0;i<pages;i++) assert(load_slot(t,i+2)==(int)i);
     assert(!t->hand);
     return t;
 }
@@ -36,18 +47,24 @@ static void frame_failures(void) {
     Frames frames={0};
     frames.method=LZ4_PAGE;
     frames.sealed=1;
+#ifdef LP_FETCHED_GCM
+    /* As in frames_open(), initialize the provider before testing failed I/O. */
+    frames.cipher=EVP_CIPHER_fetch(NULL,"AES-256-GCM",NULL);
+    assert(frames.cipher);
+#endif
     t->sealed=1;
     t->frames=&frames;
     t->limit=32;
-    t->io.fd=-1;
-    Page output;
-    memset(&output,0xA5,sizeof output);
+    t->io=(Storage){.fd=-1};
+    Page *output=&entry(t,0)->page;
+    memset(output,0xA5,sizeof *output);
     memset(frames.plain,0xA5,sizeof frames.plain);
     memset(frames.scratch,0xA5,sizeof frames.scratch);
     memset(frames.wire,0xA5,sizeof frames.wire);
-    assert(load_slot(t,1,&output)==-1);
-    assert(!strcmp(t->cause,"PERSIST.IO"));
-    expect_zero(&output,sizeof output);
+    assert(load_slot(t,1)==-1);
+    assert(!entry(t,0)->tag && cached(t,1)==-1 && cached(t,2)==-1);
+    assert(t->cause && !strcmp(t->cause,"PERSIST.IO"));
+    expect_zero(output,sizeof *output);
     expect_zero(frames.plain,sizeof frames.plain);
     expect_zero(frames.scratch,sizeof frames.scratch);
     expect_zero(frames.wire,sizeof frames.wire);
@@ -55,11 +72,14 @@ static void frame_failures(void) {
     unsigned slot=0;
     t->cause=NULL;
     memset(frames.scratch,0xA5,sizeof frames.scratch);
-    assert(frame_write(t,&slot,&output,NULL)==-1);
-    assert(!strcmp(t->cause,"PERSIST.IO"));
+    assert(frame_write(t,&slot,output,NULL)==-1);
+    assert(t->cause && !strcmp(t->cause,"PERSIST.IO"));
     expect_zero(frames.plain,sizeof frames.plain);
     expect_zero(frames.scratch,sizeof frames.scratch);
     expect_zero(frames.wire,sizeof frames.wire);
+#ifdef LP_FETCHED_GCM
+    EVP_CIPHER_free(frames.cipher);
+#endif
     t->frames=NULL;
     purge(t);
     puts("PASS encrypted frame read and write failure cleanup");
@@ -68,22 +88,22 @@ int main(void) {
     frame_failures();
     for (unsigned pages=16;pages<=32;pages+=16) {
         Tree *t=setup(pages);
-        Page leaf={0};
-        t->stats.reads=63;
+        /* load_slot increments the read count before choosing the victim. */
+        t->stats.reads=62;
         entry(t,5)->page.b[6]=0;
         entry(t,5)->recent=1;
-        assert(remember(t,100,&leaf)==5);
+        assert(load_slot(t,100)==5);
         assert(cached(t,2)==0 && cached(t,7)==-1 && cached(t,100)==5);
         assert(!tree_cache_limit(t,pages));
         purge(t);
         t=setup(pages);
-        t->stats.reads=64;
-        assert(remember(t,100,&leaf)==0);
+        t->stats.reads=63;
+        assert(load_slot(t,100)==0);
         purge(t);
         t=setup(pages);
         for (unsigned i=0;i<pages;i++) entry(t,i)->recent=1;
-        t->stats.reads=65;
-        assert(remember(t,100,&leaf)==0);
+        t->stats.reads=64;
+        assert(load_slot(t,100)==0);
         t->sealed=1;
         discard_cached_frame(t,3);
         assert(cached(t,3)==-1);
@@ -93,7 +113,7 @@ int main(void) {
         assert(!memcmp(entry(t,2)->page.b+100,"branch-marker",13));
         discard_cached_frame(t,3);
         assert(cached(t,3)==-1);
-        assert(remember(t,101,&leaf)==1);
+        assert(load_slot(t,101)==1);
         purge(t);
         printf("PASS %u pages, branch preference, periodic CLOCK, all-branch progress and purge\n",pages);
     }
