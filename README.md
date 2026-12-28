@@ -1,82 +1,36 @@
 # LuaPersist
 
-**0.4 RC1** freezes the public Lua API for integration testing. Pin `v0.4.0rc1` and build the native modules from the same revision. See [bulk transactions and recovery](docs/transactions04.typ) and the [security profile matrix](docs/security04.typ).
+LuaPersist is an embedded transactional record store for Lua 5.4 and 5.5. It supports indexed queries, change notifications, atomic bulk writes, and resumable jobs. Choose the native engine, SQLite, LMDB, or the portable Lua providers.
 
-LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The SDK includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
+[Download v0.4.0](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0) · [API reference (PDF)](https://github.com/WinLua/lua-persist/releases/download/v0.4.0/LuaPersist-0.4.0-API.pdf) · [Developer guide](docs/developer.typ) · [Release notes](docs/release-0.4.0.typ)
 
-[Developer guide](docs/developer.typ) · [Architecture](docs/architecture.typ) · [Roadmap](docs/roadmap.typ) · [Security review](docs/memory-security-review.typ) · [Experiments](benchmarks/experiments.csv)
+## Install
 
-## Try it
+```sh
+git clone --branch v0.4.0 https://github.com/WinLua/lua-persist.git
+cd lua-persist
+luarocks make lua-persist-0.4.0-1.rockspec
+```
 
-From the repository root, run `lua spec/sdk/example.lua` for a complete indexed inbox example. The portable core needs only Lua at runtime. This smaller example uses an in-memory database.
+LuaRocks installs the Lua modules. For the native adapters, build from the same tag with `make host` and add `./build/host/?.so` to `LUA_CPATH`. See the [host prerequisites](platform/qualification.typ).
+
+## Example
 
 ```lua
-local persist = require("persist")
-local db = persist.open(nil, {scope="demo"})
-local messages = db:collection("messages", {indexes={"stamp"}})
-messages:insert({id=1, stamp=123, body="Hello", read=false})
-assert(messages:get(1).body=="Hello")
-messages:update(1, {read=true})
-local latest = messages:orderByDescending("stamp"):take(20):toTable()
-assert(latest[1].read)
-messages:delete(1)
-assert(messages:get(1)==nil)
+local db = require("persist").open()
+local messages = db:collection("messages", {indexes = {"stamp"}})
+
+db:transaction(function()
+    messages:insert({id = 1, stamp = 123, body = "Hello"})
+    messages:insert({id = 2, stamp = 124, body = "World"})
+end)
+
+local latest = messages:orderByDescending("stamp"):first()
+print(latest.body) -- World
 db:close()
 ```
 
-Clone the tag and install the Lua modules from the checkout.
-
-```sh
-git clone --branch v0.4.0rc1 https://github.com/WinLua/lua-persist.git
-cd lua-persist
-luarocks make lua-persist-0.4.0rc1-1.rockspec
-```
-
-The [RC1 release](https://github.com/WinLua/lua-persist/releases/tag/v0.4.0rc1) also includes a source archive, a CycloneDX SBOM, and checksums.
-
-The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
-
-### Upgrading from v0.3.0rc5
-
-- Back up the store and drain pending work before switching versions. Run `make rc5-roundtrip` with the RC5 tag available to check both directions on shared features. Restore the backup to roll back after adopting 0.4 jobs or streamed reactions. RC5 cannot manage those features.
-- Rebuild C integrations using the current headers, especially the Sensitive session descriptor and usage report. The Lua API freeze does not promise a stable C structure layout.
-- Ordinary writes remain atomic. To keep both RC5 change limits, pass `notifications={maxChanges=256,maxWrites=256}`. The default now allows larger transactions. Use a bounded reaction list or a durable stream for large changes.
-- Handset deployments still require separate qualification of memory placement, storage barriers and key custody.
-
-The SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
-
-## Verify and measure
-
-The standalone host workflow has been exercised on Apple silicon. It needs Git, Make, Bash, a C compiler, matching Lua interpreter, compiler and development headers, LuaRocks, Python 3.9+, pkg-config, SQLite with hard heap limits, OpenSSL, Zstandard and Typst. The first build fetches pinned LMDB, LZ4 and Mbed TLS sources under ignored `build/`. Select a Lua installation via `PATH` and `PKG_CONFIG_PATH`. The installed SQLite default VFS differs from the historic handset build.
-
-| Command | Scope |
-|---|---|
-| `make doctor` | Inspect host dependencies |
-| `make test` | Portable memory and file tests, syntax and packaging |
-| `make verify` | Six host providers, crash and pool recovery, documentation and report checks |
-| `make rc5-roundtrip` | Cross-version data and legacy reaction checks using the local RC5 tag |
-| `make verify-clean` | Clone local HEAD into a temporary checkout and run host checks, quick CRUD and lifecycle tests |
-| `make qualify` | Additional platform qualification with the separate handset checkout, NuttX simulator, Arm GCC and sanitizer tools |
-| `make benchmark-quick` | Eight engines, 1,000 messages, one smoke round |
-| `make benchmark-full` | Eight engines, 10,000 and 100,000 messages, eight rotations, report |
-| `make benchmark-sdk` | Seven paired encrypted lifecycle trials including cold and warm cache, observers, policy and compaction |
-| `make benchmark-scale` | One million messages on encrypted native storage per provider |
-| `make benchmark-security` | Paired Standard and Private measurements plus an inert Secret control |
-| `make sensitive-profile` | Paired Sensitive runtime with incremental and generational GC |
-| `make benchmark-types` | Paired integer and float record CRUD, memory and disk |
-| `make benchmark-read-profile` | Encrypted random-100 attribution and resident numeric decoding |
-| `make benchmark-crypto-mac` | Paired OpenSSL and Mbed TLS LPS3 trials on macOS |
-| `make benchmark-crypto-nuttx` | Same encrypted workload through the NuttX handset callback |
-| `make benchmark-wolfcrypt` | Paired Mbed TLS and software WolfCrypt on NuttX |
-| `make benchmark-compare` | Compare compatible local and published trials before updating |
-| `make report` | Compile the current full run or published evidence into an ignored PDF |
-| `make update-readme` | Publish validated clean full results locally, then run `make report-check` |
-
-See the [qualification runbook](platform/qualification.typ) for simulator dependencies, optional studies and archive paths. Use `make benchmark` as a shortcut for the full run. Reports appear in `build/reports/`. The Markdown tables, Typst, trial CSV and environment record are versioned. Git history preserves previous published baselines. Never replace a full run with quick results. The older [32-page study](benchmarks/results/matched32-v1/report.typ) and [research archive](benchmarks/results/history/) used different contracts.
-
-Standalone host runs use Mbed TLS as the encrypted baseline and show OpenSSL alongside it. Both arms use AES-256-GCM and LZ4. Handset-dependent simulator runs and board qualification are deferred to separate work. The [U5 preflight](docs/u5-board-benchmark.typ) is retained with the board study.
-
-## 0.4 RC1 performance and memory
+## Performance and memory
 
 The table summarizes Apple Silicon host measurements from the 0.4 development and qualification runs.
 
@@ -89,29 +43,12 @@ The table summarizes Apple Silicon host measurements from the 0.4 development an
 
 Read-tail latency varied across host runs. The 832 KiB covers those two reservations. Budget separately for the host, worker stacks, crypto provider and output copies. Measure RAM and latency on the intended board.
 
-[Bulk and single-record measurements](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/docs/transactions04.typ) · [Sensitive memory measurements](https://github.com/WinLua/lua-persist/blob/v0.4.0rc1/docs/sensitive04.typ)
+[Bulk and single-record measurements](docs/transactions04.typ) · [Sensitive memory measurements](docs/sensitive04.typ)
 
-## Historical matched benchmark baseline
+<details>
+<summary>Historical matched benchmark baseline</summary>
 
-These tables cover an earlier revision and a separate workload. The [prior v2 baseline](https://github.com/WinLua/lua-persist/blob/0276a6a02d3567a72721a4b355e1ac6249f8b033/README.md#historical-matched-benchmark-baseline) remains available.
-
-On Apple Silicon Macs with AES and PMULL, the standalone Mbed TLS key-file build now uses ARM acceleration. At 100,000 rows, paired Random 100 P50 fell from **812 to 283 µs**. OpenSSL measured **274 µs**. Peak RSS stayed around **7.35 MiB** and the file around **6.48 MiB**. The eight-engine table below records the earlier software-Mbed TLS baseline. [ARM page-fetch and full CRUD results](docs/mbedtls-arm-page-fetch.typ)
-
-
-The paired host report covers million-row capacity, SDK lifecycle, numeric CRUD, random-read attribution, Mac crypto, security modes, retirement and offline rebuilds. The matched tables use the clean SDK snapshot recorded in the run metadata. [Paired host report](docs/paired-host-benchmarks.typ) · [Archived OpenSSL-only host report](docs/standalone-host-benchmarks.typ) · [Matched contract v2](benchmarks/reports/matched-v2.typ)
-
-
-The [NuttX WolfCrypt comparison](docs/wolfcrypt.typ) measured **1.908 ms with Mbed TLS** and **2.233 ms with WolfCrypt 5.5.4** for random batches of 100. Peak heap and final file sizes were close. The report also maps the U5 and N6 hardware AES-GCM paths and records the U5 lab adapter’s cross-build check.
-
-The [crypto provider comparison](docs/crypto-provider.typ) measured random-100 P50 at **0.283 ms with Mac OpenSSL**, **0.883 ms with Mac Mbed TLS**, and **2.035 ms through the NuttX handset callback**. The report includes CRUD, peak memory, live stack watermarks and file size for the same 10,000-row workload.
-
-The [encrypted page-fetch study](docs/page-fetch.typ) measured a **4.4% paired P50 improvement** for random batches of 100 at 100,000 rows on the OpenSSL 3 host. Both arms used the same disk file and had the same median peak RSS at that size.
-
-The [random-100 profile](docs/read-profile.typ) found that one-pass integer key encoding cut encrypted `getMany` P50 by about 4% in paired tests, with unchanged page loads and file size. Resident integer and binary64 full-record decoding both measured about 163 ns per row.
-
-In the paired encrypted-native test on 10,000 records, floats added 6.8% to single-get latency and 12.6% to batch-100 latency. The seeded store used 2 KiB more disk with nearly identical Lua allocator peaks. See the [benchmark refresh](docs/benchmark-refresh.typ) for the full integer and float results and the lifecycle, scale, security and rebuild runs.
-
-The [random-100 study](benchmarks/random100.typ) retained the original cache policy after branch preference slowed the 10k workload.
+These tables apply to the earlier revision identified below. See also the [previous v2 baseline](benchmarks/reports/matched-v2.typ).
 
 <!-- benchmark:start -->
 
@@ -229,10 +166,12 @@ Peak allocator components overlap RSS. Disk is final logical size. [Full trial d
 
 <!-- benchmark:end -->
 
-## Deployment boundaries
+</details>
 
-Native persistence assumes one serialized owner. Verify capabilities and commit outcomes before retrying. The encrypted native path protects storage and clears selected native buffers. Returned Lua values can survive database shutdown. Device isolation, storage barriers and physical power-loss behavior require board qualification.
+## Upgrading and deployment
 
-Start with the [development skill](.agents/skills/luapersist-development/SKILL.md) and [requirements](docs/requirements.typ). The legacy 0.1 API is retained for compatibility. Use the current guide for new code.
+Back up the store and drain pending reactions before switching versions. Build native integrations against the 0.4.0 headers. If you adopt 0.4 jobs or streamed reactions, restore the backup for a rollback to 0.3. See the [release notes](docs/release-0.4.0.typ) for compatibility details.
 
-[BSD 3-Clause](LICENSE)
+Private, Sensitive, and Secret have distinct host and storage requirements. See the [security profiles](docs/security04.typ) and [platform qualification guide](platform/qualification.typ) before deploying on a device.
+
+[BSD 3-Clause license](LICENSE)

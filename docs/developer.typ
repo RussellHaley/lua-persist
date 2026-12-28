@@ -1,5 +1,7 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.4 RC1")
+#show: template.with("Developer guide", version: "0.4.0")
+See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.4.0.pdf")[release notes] for upgrade instructions.
+
 = First live query
 
 Run this example from the repository root using Lua 5.4 or 5.5. It uses only the portable modules. The view watches the two most recent unread rows. A closure remembers the number of refreshes between dispatches.
@@ -746,7 +748,7 @@ The build selects a single encrypted LZ4 LPS3 native owner. The pool starts at 1
 Scope writes to at most 34 dirty pages including index and metadata changes. This is a page budget, independent of row count. On `PERSIST.DIRTY_LIMIT` roll back the transaction, inspect the outcome and reduce the batch only when separate commits preserve application invariants. A purge releases extra cache pages and clears working buffers while leaving the owner usable. Revocation triggers cleanup when detected. Checked shutdown also wipes the full pool. Ordinary Lua references, callback results, stack locals, crypto libraries and graphics buffers have independent lifetimes.
 
 == Branch-aware eviction
-The internal SRAM build now prefers retaining branch pages during scattered reads. Reusing a message page temporarily restores ordinary CLOCK eviction. Rebuild with the same flags to use it. The general build and public methods are unchanged. Setting `cachePages=32` on the general build selects a ceiling only. Use the same authorization, lock and shutdown handling regardless of eviction policy.
+The internal SRAM build now prefers retaining branch pages during scattered reads. A periodic CLOCK pass allows older branches to be evicted. Rebuild with the same flags to use it. The general build and public methods are unchanged. Setting `cachePages=32` on the general build selects a ceiling only. Use the same authorization, lock and shutdown handling regardless of eviction policy.
 
 A service request ending or returning `DENIED` does not establish that pages were erased. Block further delivery, clear views, invalidate authority and retire the owner on the serialized worker after work has quiesced. The policy owner can close directly. It does not expose `cacheLimit` outside a request. After key revocation, checked sync-and-close may reject before consuming the owner. Use ordinary close for cleanup if necessary, preserve any uncertain state and withhold publication. Never depend on an already revoked client grant to perform cleanup. A held result table remains accessible after this sequence.
 

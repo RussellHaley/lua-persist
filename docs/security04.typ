@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Bulk security", version: "0.4.0rc1")
+#show: template.with("Bulk security", version: "0.4.0")
 #let ref(url, label) = link(url, text(fill:accent, weight:"bold")[#label])
 #let asvs = "https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/"
 #let mas = "https://mas.owasp.org/MASVS/controls/"
@@ -58,7 +58,7 @@ provides the control identifiers below. They identify checks this SDK can suppor
 `spec/sdk/spill04-encrypted.lua` exercises rollback and commit after encrypted spill on both host builds. Sensitive runs both isolated and combined sessions. Both collectors must reach delivery revocation after conditional writes with and without deliberate allocation failure. See `sensitive04.typ` for the memory sweep.
 
 == Read the inventory
-`make sbom` creates `build/lua-persist-0.4.0rc1.cdx.json`.
+`make sbom` creates `build/lua-persist-0.4.0.cdx.json`.
 The #ref("https://cyclonedx.org/docs/1.6/json/", "CycloneDX 1.6") build inventory separates the portable SDK from six optional host modules. The rockspec and Lua files have individual hashes. The host entries record selected binaries and build inputs. macOS also records direct non-system libraries. The inventory excludes firmware, system libraries, development tools, documentation and benchmark programs.
 
 Run `make sbom-check` against an existing build. For offline schema validation, supply Python with `jsonschema` and `referencing` and put `bom-1.6.schema.json`, `spdx.schema.json` and `jsf-0.82.schema.json` from the #ref("https://github.com/CycloneDX/specification/tree/1.6/schema","1.6 schema directory") in one folder.
