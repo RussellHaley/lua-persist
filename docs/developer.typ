@@ -570,7 +570,7 @@ Invalid limits, invalid purge values, unsupported providers and overlapping oper
 
 #pagebreak()
 = Handset integration after RC3
-Use the accompanying `handoff.typ` report for key-provider callback requirements, recovery evidence, failure codes and benchmark methodology. The following operations are available in the post-RC3 SDK checkout.
+Use the accompanying `handoff.typ` report for key-provider callback requirements, recovery evidence, failure codes and benchmark methodology. This example uses current lookup syntax and assumes provisioning already created the receipts collection.
 
 ```lua
 local ok, db = persist.tryOpen(path, {
@@ -579,10 +579,7 @@ local ok, db = persist.tryOpen(path, {
 })
 if not ok then return false, db end
 local limits = db:capabilities().limits
-local c = db:collection("receipts", {
-    slot = 1, fields = {{"receipt","bytes"}, {"body","bytes"}},
-    indexes = {"receipt"}
-})
+local c = db:collection("receipts")
 local plan = c:preflight(largestExpectedRow)
 if not plan.fits then
     db:close()
@@ -645,8 +642,9 @@ local dst = persist.open(newPath, {
     provider="tree", layout="binary", compression="lz4",
     encryption={keyRef=newRef}
 })
-src:collection("items", schema)
-dst:collection("items", schema)
+src:collection("items")
+-- On initial setup. On resume, use dst:collection("items").
+dst:create("items", schema)
 local copy = require("persist.upgrade")
 repeat
     local done, total = copy(src, dst, {"items"}, migrationId,
@@ -656,7 +654,7 @@ dst:close()
 src:close()
 ```
 
-Supply `verifyLinks(name, row, collections)` returning true only for valid references. Persist a unique migrationId with the source and target identities at the host. Each call copies one batch or verifies the entire catalog. On interruption reopen both owners with identical declarations and the same migrationId. Handle errors by retaining the active source. Verify the reopened destination before host activation. Invalidate old row revisions and page tokens. Retire old data only after the host can recover the activation record. The helper refuses an omitted stored collection. It never activates or erases either generation.
+Supply `verifyLinks(name, row, collections)` returning true only for valid references. Persist a unique migrationId with the source and target identities at the host. Each call copies one batch or verifies the entire catalog. On interruption reopen both owners, look up their existing collections, and pass the same migrationId. Handle errors by retaining the active source. Verify the reopened destination before host activation. Invalidate old row revisions and page tokens. Retire old data only after the host can recover the activation record. The helper refuses an omitted stored collection. It never activates or erases either generation.
 
 = Direct native calls
 Supply a live exclusive Tree handle and valid buffer lifetimes. Initialize Item.n to 0 through 256 bytes for a lookup, insert or deletion. A put also requires Item.m from 0 through 1728. A delete ignores the value. Use 0 or 1 for boolean flags. Exact tree_find uses direction 0 and strict 0. Ordered predecessor and successor use directions -1 and 1, respectively. Strict excludes an exact match. A negative result is an error. Abort a writer after a rejected edit. Reconcile an unknown publication before retry.
