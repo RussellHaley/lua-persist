@@ -1,0 +1,28 @@
+{
+  "contract": 1,
+  "population": 10000,
+  "trials": 7,
+  "sources": {
+    "benchmarks/numeric_crud.py": "e4a1e86a7fecb7bdd61b89fd2c119dce824dcf414a127e00219c7a192ea5f97b",
+    "benchmarks/numeric_crud.lua": "f2df948670e97b5042e959cbf3a5fc9e68f367c8e46877b658f21e47aa4a80b0",
+    "build/host/runner": "9f30a0a2cc8c3e20cbae26b16111f8f2b5801e16cd876e2b0fe0475b60df1ac8",
+    "build/host/lp_native.so": "0beeeaa0a96e3a41b24e0de3362e132b2d1d4b92d4b3cbb1c5014256a6ef508f",
+    "build/host/pool/lp_native.so": "a2ee95826d7dbfc90163061ebf2ace83389179651bb20992512fd422437cf3a2",
+    "build/host/pool-mbedtls/lp_native.so": "b2c9de97cc63f581af9f89443c8d1c4e969e43a437abf5dad9d33aadf0552f65",
+    "build/host/lp_lmdb.so": "ea290891442e0418c528433aed6e7fa2720f1b7255b1eb7a97ce62d5eb6fbd63"
+  },
+  "revision": "ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4",
+  "dirty": false,
+  "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "cpu": "Apple M4 Max",
+  "libraries": {
+    "lua": "5.5.1",
+    "sqlite3": "3.55.0",
+    "openssl": "3.5.10",
+    "libzstd": "1.6.0"
+  },
+  "python": "3.15.3",
+  "utc": "2026-12-27T07:15:45.312412+00:00",
+  "sha256": "e7ab6d71c0cff8bc9acae30523aea26595983149aa934a1ed6e45aa15a23feab"
+}

@@ -50,10 +50,24 @@ mbed=build/study/deps/mbedtls
 mbedflags=(-DLP_HOST_MBED '-DMBEDTLS_CONFIG_FILE="lp_mbed_config.h"' -Inative -I"$mbed/include" -I"$mbed/library")
 mbedsrc=()
 for src in aes gcm block_cipher platform_util constant_time; do mbedsrc+=("$mbed/library/$src.c"); done
-"$cc" "${flags[@]}" "${shared[@]}" -DLP_FRAMES -DLP_HOST_TRANSFORMS \
-    -DLP_INTERNAL_RAM32 -DLP_RAM32_HOST_TEST "${mbedflags[@]}" \
-    "$out/lz4.o" native/tree.c platform/host/binding.c "${mbedsrc[@]}" "${libs[@]}" \
-    -o "$out/pool-mbedtls/lp_native.so"
+build_mbed() {
+    local dest=$1
+    shift
+    mkdir -p "$dest"
+    "$cc" "${flags[@]}" "${shared[@]}" -DLP_FRAMES -DLP_HOST_TRANSFORMS \
+        -DLP_INTERNAL_RAM32 -DLP_RAM32_HOST_TEST "${mbedflags[@]}" \
+        "$@" "$out/lz4.o" native/tree.c platform/host/binding.c "${mbedsrc[@]}" "${libs[@]}" \
+        -o "$dest/lp_native.so"
+}
+if [[ $(uname) == Darwin && $(uname -m) == arm64 ]] &&
+    [[ $(sysctl -n hw.optional.arm.FEAT_AES 2>/dev/null) == 1 &&
+       $(sysctl -n hw.optional.arm.FEAT_PMULL 2>/dev/null) == 1 ]]; then
+    build_mbed "$out/pool-mbedtls-software"
+    build_mbed "$out/pool-mbedtls-arm" -DMBEDTLS_AESCE_C "$mbed/library/aesce.c"
+    cp "$out/pool-mbedtls-arm/lp_native.so" "$out/pool-mbedtls/lp_native.so"
+else
+    build_mbed "$out/pool-mbedtls"
+fi
 "$cc" "${flags[@]}" -I"$lm" -c native/lp_lmdb.c -o "$out/lmdb.o"
 sed '/check(L,mdb_env_create/a\
     check(L,mdb_env_set_mapsize(e->env,256u*1024*1024));
