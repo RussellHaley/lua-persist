@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -10,7 +14,7 @@ local function register(version,fail)
         opts.encryption={keyFile=arg[4]}
     end
     local d=p.open(path,opts)
-    local m,s,b=d:collection("messages"),d:collection("summary"),d:collection("badge")
+    local m,s,b=declare(d,"messages"),declare(d,"summary"),declare(d,"badge")
     d:reaction("summarize",{watch=m,writes={"summary"},version=version,run=function(ev,t)
         assert(ev.chain==1 and ev.depth==1)
         t.summary:insert({id=1,count=t.messages:count()})

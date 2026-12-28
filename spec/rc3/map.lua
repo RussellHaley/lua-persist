@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=dofile("spec/rc3/setup.lua")
 local path,limit=arg[1],tonumber(arg[2])
 local persist=require("persist")
@@ -34,11 +38,11 @@ end
 local function verify(last)
     -- Verify the synthetic fixture offline through its protected adapter.
     local db=persist.open(path,{provider=wrapper,mapBytes=limit})
-    db:collection("legacy_contacts",{indexes={"name"}})
-    db:collection("legacy_inbound_events")
-    db:collection("legacy_messages",{indexes={"conversation_id"}})
-    db:collection("legacy_conversations",{indexes={"peer_number"}})
-    db:collection("legacy_flow_events",{indexes={"source"}})
+    declare(db,"legacy_contacts",{indexes={"name"}})
+    declare(db,"legacy_inbound_events")
+    declare(db,"legacy_messages",{indexes={"conversation_id"}})
+    declare(db,"legacy_conversations",{indexes={"peer_number"}})
+    declare(db,"legacy_flow_events",{indexes={"source"}})
     local c=db.collections
     for i=3,last do
         assert(c.legacy_contacts:get(i).name=="Test "..i)

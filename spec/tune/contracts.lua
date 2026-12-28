@@ -10,10 +10,26 @@ local function failure(label,code,phase,certainty,ok,r)
     assert(r.reconcile==(certainty=="committed" or certainty=="unknown"))
 end
 local dev=lab.device()
-local opts={provider="tree",compression="lz4",encryption={keyRef=lab.issue(1)},policy=guard}
+local opts={provider="tree",compression="lz4",encryption={keyRef=lab.issue(1)}}
+local probe=p.open()
+local strict=probe.create~=nil
+probe:close()
+local schema={indexes={"stamp"}}
+local function provision(path,options)
+    if not strict then return end
+    local init=p.open(path,options)
+    init:create("items",schema)
+    if init:capabilities().syncAndClose then assert(init:syncAndClose()) else init:close() end
+end
+provision(dev,opts)
+opts.policy=guard
 local owner=p.open(dev,opts)
 local function request(fn)
-    return owner:request(1,function(db) return fn(db:collection("items",{indexes={"stamp"}}),db) end)
+    return owner:request(1,function(db)
+        local c
+        if strict then c=db:collection("items") else c=db:collection("items",schema) end
+        return fn(c,db)
+    end)
 end
 local function add(id)
     return function(c) c:insert({id=id,stamp=id}) return {secret=id} end
@@ -45,7 +61,19 @@ local cursor={open=function()
 end}
 for _,provider in ipairs({"tree",require("persist.providers.memory"),cursor}) do
     local native=provider=="tree"
-    owner=p.open(native and arg[1] or nil,native and opts or {provider=provider,policy=guard})
+    local config
+    if native then
+        config={provider=opts.provider,compression=opts.compression,encryption=opts.encryption}
+        provision(arg[1],config)
+    elseif strict then
+        local env=provider.open()
+        config={provider={open=function() return env end}}
+        local init=p.open(nil,config)
+        init:create("items",schema)
+        -- The test request owner takes over the same memory environment.
+    else config={provider=provider} end
+    config.policy=guard
+    owner=p.open(native and arg[1] or nil,config)
     assert(request(function(c)
         c:insertMany(10,function(i,r) r.id=i r.stamp=i end)
     end))

@@ -25,7 +25,7 @@ for _,profile in ipairs({false,"standard"}) do
     if profile then opts.security=profile end
     local db=persist.open(nil,opts)
     assert(db:capabilities().securityProfile=="standard")
-    local items=db:collection("items")
+    local items=db:create("items")
     items:insert({id=1,value="example"})
     assert(items:get(1).value=="example")
     db:close()
@@ -122,7 +122,7 @@ if arg[2]=="lab" then
     local readOnlyOptions={provider="tree",layout="binary",compression="lz4",encryption=own.encryption}
     local seed=persist.open(path,readOnlyOptions)
     local readOnlySchema=configuration(own.encryption.keyRef).privateCollections.items.schema
-    local rows=seed:collection("items",readOnlySchema)
+    local rows=seed:create("items",readOnlySchema)
     rows:insert({id=1,visible="first",secret="hidden one"})
     rows:insert({id=2,visible="second",secret="hidden two"})
     local readOnlyJob=seed:newJob()
@@ -185,7 +185,7 @@ if arg[2]=="lab" then
     assert(owner:retire())
     guard.hideSecond=false
     seed=persist.open(path,readOnlyOptions)
-    rows=seed:collection("items",readOnlySchema)
+    rows=seed:collection("items")
     assert(rows:get(1).visible=="first" and rows:get(1).secret=="hidden one")
     assert(rows:get(2).visible=="second" and rows:get(2).secret=="hidden two")
     assert(rows:count()==2)
@@ -201,7 +201,7 @@ if arg[2]=="lab" then
     local indexPath=path..".ordered"
     local standard={provider="tree",layout="binary",compression="lz4",encryption=ordered.encryption}
     seed=persist.open(indexPath,standard)
-    rows=seed:collection("items",entry.schema)
+    rows=seed:create("items",entry.schema)
     rows:insert({id=1,visible="c",secret="keep"})
     rows:insert({id=2,visible="a",secret="hidden"})
     local writableJob=seed:newJob()
@@ -264,7 +264,7 @@ if arg[2]=="lab" then
     assert(not retryOK and retry.closed and retry.reconcile)
 
     seed=persist.open(indexPath,standard)
-    rows=seed:collection("items",entry.schema)
+    rows=seed:collection("items")
     assert(rows:get(1).visible=="committed" and rows:get(1).secret=="keep" and not rows:get(3))
     assert(rows:get(2).visible=="a" and rows:get(2).secret=="hidden")
     assert(rows:count()==2)
@@ -276,7 +276,7 @@ if arg[2]=="lab" then
     classic.layout="classic"
     classic.privateCollections={structured={schema={},fields={"visible"}}}
     seed=persist.open(path..".classic",{provider="tree",compression="lz4",encryption=classic.encryption})
-    seed:collection("structured"):insert({id=1,visible={field="nested private value"}})
+    seed:create("structured"):insert({id=1,visible={field="nested private value"}})
     assert(seed:syncAndClose())
     owner=persist.open(path..".classic",classic)
     refused(function(db) return db:collection("structured"):get(1) end)

@@ -188,12 +188,6 @@ function M.configure(db,name,opts,indexes,compounds,counts)
     end
     local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec,compoundV1=compounds,countsV1=counts})
     assert(not db.slots[slot] or db.slots[slot]==name,"PERSIST.SLOT")
-    db:_read(function(t)
-        local bound=t:get("N"..name)
-        assert(not bound or bound==tag,"PERSIST.SLOT")
-        local previous=t:get("s"..tag)
-        assert(not previous or previous==schema,"PERSIST.SCHEMA")
-    end)
     return {tag=tag,schema=schema,key=M.key,indexTags=tags,encode=encode,decode=decode,
         slot=slot,binary=true,flat=kind=="compact",read=read,cover=cover,coverTags=coverTags}
 end

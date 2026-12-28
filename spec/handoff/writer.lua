@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local opts
 if arg[2]=="protected" then
     dofile("spec/rc3/setup.lua")
@@ -6,7 +10,7 @@ elseif arg[2] then opts={provider=arg[2]}
 else opts={provider="tree",compression="lz4",encryption={keyRef=require("lab").issue(1)}} end
 local p=require("persist")
 local d=p.open(arg[1],opts)
-local c=d:collection("legacy_contacts",{indexes={"name"}})
+local c=declare(d,"legacy_contacts",{indexes={"name"}})
 local function search(name,budget)
     return c:where("name",name):requireIndex():requireBounded(budget):select({"id","active"}):withStats()
 end
@@ -55,7 +59,7 @@ usage(0,0)
 d:close()
 d=p.open(arg[1],opts)
 if arg[2]~="memory" then
-    c=d:collection("legacy_contacts",{indexes={"name"}})
+    c=declare(d,"legacy_contacts",{indexes={"name"}})
     assert(not c:get(4) and c:count()==2)
 end
 d:close()

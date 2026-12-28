@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Seeded independent model. Mix deletion, replacement and index movement.
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
@@ -5,7 +9,7 @@ package.cpath=root.."build/?.so;"..package.cpath
 local persist=require("persist")
 local provider=arg[1]
 local db=persist.open(arg[2],{provider=provider})
-local c=db:collection("model",{indexes={"rank","bucket"}})
+local c=declare(db,"model",{indexes={"rank","bucket"}})
 local rows={}
 local seed=123
 local function rand(n)

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/five/?.so;./build/?.so"
 local persist=require("persist")
@@ -13,7 +17,7 @@ if arg[4]=="cost" then
 end
 local function open()
     local d=persist.open(path,opts)
-    return d,d:collection("threads",schema)
+    return d,declare(d,"threads",schema)
 end
 local d,c=open()
 local function account(i) return i%5==0 and 1 or (i%7==0 and 2 or 3) end

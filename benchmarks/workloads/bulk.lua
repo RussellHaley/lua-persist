@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/host/?.so"
 local engine,path,scale=arg[1],arg[2],arg[3]
@@ -78,10 +82,10 @@ else
             end
             assert(db:cacheStats().cacheLimit==32 and db:capabilities().limits.dirtyPages==34)
         end
-        contacts=db:collection("contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})
-        messages=db:collection("messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
-        jobs=db:collection("jobs",{slot=3,fields={{"source","integer"},{"kind","bytes"}}})
-        counts=db:collection("counts",{slot=4,fields={{"n","integer"}}})
+        contacts=declare(db,"contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})
+        messages=declare(db,"messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
+        jobs=declare(db,"jobs",{slot=3,fields={{"source","integer"},{"kind","bytes"}}})
+        counts=declare(db,"counts",{slot=4,fields={{"n","integer"}}})
         db:reaction("activity",{version=1,watch=jobs,writes={"counts"},run=function(e,t)
             t.counts:insert({id=e.items[#e.items].id,n=#e.items})
         end})

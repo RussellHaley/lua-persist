@@ -1,10 +1,14 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Disposable RAM32 store. Interrupt a growing chunk without running finalizers.
 local p=require("persist")
 local path,key,phase=arg[1],arg[2],arg[3]
 local opts={provider="tree",layout="binary",compression="lz4",
     encryption={keyFile=key},dirtyPages=32}
 local db=p.open(path,opts)
-local c=db:collection("items",{slot=1,indexes={"group"},
+local c=declare(db,"items",{slot=1,indexes={"group"},
     fields={{"group","integer"},{"value","integer"},{"body","bytes"}}})
 local function fill(i,r)
     r.id,r.group,r.value,r.body=i,i%17,3*i,("record-%08d"):format(i)

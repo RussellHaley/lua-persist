@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 local p=require("persist")
@@ -13,7 +17,7 @@ end
 local function open()
     local d=p.open(path,opt)
     assert(d:capabilities().limits.dirtyPages==34 and d:cacheStats().cacheLimit==32)
-    return d,d:collection("data",{slot=1,fields={{"body","bytes"}}})
+    return d,declare(d,"data",{slot=1,fields={{"body","bytes"}}})
 end
 opt.cachePages=48
 denied("CACHE_LIMIT",open)

@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local lab=require("lab")
 local p=require("persist")
 local path,phase=arg[1].."/",arg[2]
@@ -6,7 +10,7 @@ local function opts(ref)
 end
 local function open(n,ref)
     local d=p.open(path..n,opts(ref or lab.issue(n)))
-    return d,d:collection("messages",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
+    return d,declare(d,"messages",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
 end
 local text=("private_body"):rep(20)
 local function seed()

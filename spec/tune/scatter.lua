@@ -1,9 +1,13 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p=require("persist")
 local path,phase=arg[1],arg[2]
 local opts={provider="tree",layout="binary",compression="lz4",cachePages=256,
     encryption={keyRef=require("lab").issue(1)}}
 local d=p.open(path,opts)
-local c=d:collection("messages",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
+local c=declare(d,"messages",{slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}})
 for i=1,400 do
     local id=1+(i*7919)%100000
     if phase=="verify" then

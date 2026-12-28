@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath="./build/?.so;"..package.cpath
@@ -8,7 +12,7 @@ local schema={slot=1,indexes={{name="grouped",fields={"group","time"},compact=tr
     {name="old",fields={"time","group"}}},
     fields={{"group","integer"},{"time","integer"},{"label","bytes"}}}
 local d=p.open(arg[2],opts)
-local c=d:collection("events",schema)
+local c=declare(d,"events",schema)
 local values={-2147483647-1,-99,-1,0,1,63,64,255,256,4095,4096,65535,65536,2147483647}
 local ids={}
 for i,v in ipairs(values) do
@@ -38,7 +42,7 @@ if opts.provider~="memory" then
     schema.indexes[1].compact=nil
     assert(not pcall(d.collection,d,"events",schema))
     schema.indexes[1].compact=true
-    assert(d:collection("events",schema):where("group",1):orderBy("time"):count()==13)
+    assert(declare(d,"events",schema):where("group",1):orderBy("time"):count()==13)
     d:close()
 end
 print("PASS dense",opts.provider)

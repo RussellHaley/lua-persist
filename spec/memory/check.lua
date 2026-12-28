@@ -1,9 +1,13 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
 local p=require("persist")
 local d=p.open(arg[2],{layout="binary",provider=arg[1]})
-local c=d:collection("notes",{slot=1,fields={{"stamp","integer"},{"text","bytes"},{"flag","boolean","optional"}},indexes={"stamp"}})
+local c=declare(d,"notes",{slot=1,fields={{"stamp","integer"},{"text","bytes"},{"flag","boolean","optional"}},indexes={"stamp"}})
 for i=1,4 do c:insert({id=i,stamp=i,text="x"..i}) end
 local base=c:orderByDescending("stamp")
 local q=base:take(2)

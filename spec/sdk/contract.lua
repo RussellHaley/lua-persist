@@ -15,7 +15,7 @@ if binary then
     schema.fields={{"peer","integer"},{"label","bytes"},{"account","integer"},{"archived","boolean"},
         {"activity","integer"},{"unread","boolean"},{"extra","bytes","optional"}}
 end
-local c=db:collection("messages",schema)
+local c=db:create("messages",schema)
 local function fill(i,r)
     r.id,r.peer,r.account=i,i*10,1
     r.archived,r.activity,r.unread=false,i//3,i%2==1
@@ -52,7 +52,7 @@ fails("PLAN",function() q:thenBy("id"):page(12) end)
 fails("PROJECTION",function() q:select({"id","id"}) end)
 local many=c:getMany({2,90,2})
 assert(many[1].found and not many[2].found and many[3].value.id==2 and many[1].value~=many[3].value)
-local keys=db:collection("batchKeys",binary and {slot=2,fields={{"label","bytes"}}} or {})
+local keys=db:create("batchKeys",binary and {slot=2,fields={{"label","bytes"}}} or {})
 local low,high,text=-2147483647-1,2147483647,"id\0suffix"
 for _,id in ipairs({low,high,text}) do keys:insert({id=id,label="present"}) end
 local batch,stats=keys:getMany({high,low,text,0,high},{stats=true})
@@ -77,8 +77,8 @@ assert(db:capabilities().seek)
 db:close()
 if mode~="memory" then
     db=p.open(path,opts)
-    fails("SCHEMA",function() db:collection("messages",binary and {slot=1,fields=schema.fields} or {}) end)
-    c=db:collection("messages",schema)
+    fails("COLLECTION_OPTIONS",function() db:collection("messages",binary and {slot=1,fields=schema.fields} or {}) end)
+    c=db:collection("messages")
     assert(c:where("account",1):where("archived",false):orderByDescending("activity"):first().id==34)
     db:close()
 end

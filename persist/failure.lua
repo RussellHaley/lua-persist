@@ -9,6 +9,7 @@ local categories={
     SECURITY_PROFILE="plan",SECURITY_UNAVAILABLE="denied",
     STALE="stale",TOKEN="stale",DENIED="denied",SCHEMA="schema",
     OUTCOME_UNKNOWN="unknown",RECOVERY_REQUIRED="unknown",COMMIT="io",
+    COLLECTION_OPTIONS="schema",COLLECTION_EXISTS="schema",UNKNOWN_COLLECTION="schema",
     MIGRATION="migration",VERIFY="migration"}
 function M.describe(err,ctx)
     local code=type(err)=="string" and err:match("PERSIST%.([A-Z_]+)$")

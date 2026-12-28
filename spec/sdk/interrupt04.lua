@@ -1,8 +1,12 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Exit without invoking Lua finalizers in the middle of a dirty transaction.
 local p=require("persist")
 local mode,path=arg[1],arg[2]
 local db=p.open(path,{provider="tree",dirtyPages=16})
-local c=db:collection("records")
+local c=declare(db,"records")
 local function fill(i,r)
     if mode=="atomic" and i==390 or mode=="job" and i==95 then os.exit(81,false) end
     r.id,r.body=i,string.rep("a",1024)

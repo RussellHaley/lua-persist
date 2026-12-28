@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local p=require("persist")
 local raw=require("persist.providers.lmdb")
@@ -33,10 +37,10 @@ local function deny(fn)
     assert(not ok and (e.category=="denied" or e.category=="schema"),e.category)
 end
 for _,index in ipairs({"name","peer",{name="seq",fields={"seq","peer"}}}) do
-    deny(function() d:collection("sequence",{indexes={index}}) end)
+    deny(function() declare(d,"sequence",{indexes={index}}) end)
 end
 assert(puts==0)
-local c=d:collection("sequence",{indexes={"seq"}})
+local c=declare(d,"sequence",{indexes={"seq"}})
 c:insertMany(50,function(i,r) r.id=i r.seq=i end)
 local before=puts
 deny(function() c:insert({id=56,seq='private'}) end)
@@ -48,7 +52,7 @@ deny(function() c:getMany({1}) end)
 deny(function() c:orderBy("seq"):select("id"):page(3) end)
 local q=c:orderBy("seq"):select("id"):requireBounded(20)
 deny(function() q:select("peer"):page(3) end)
-deny(function() d:collection("sequence",{indexes={"peer"}}) end)
+deny(function() declare(d,"sequence",{indexes={"peer"}}) end)
 assert(q:between("seq",61,65):page(3).rows[1]==nil)
 assert(q:orderByDescending("seq"):page(3).rows[1]==50)
 local a=q:page(12)

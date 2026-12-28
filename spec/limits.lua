@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -5,7 +9,7 @@ local p=require("persist")
 local provider,path=arg[1],arg[2]
 local function setup()
     local d=p.open(path,{provider=provider,journal=true,notifications={maxJobs=2}})
-    local a,b,c,e=d:collection("a"),d:collection("b"),d:collection("c"),d:collection("e")
+    local a,b,c,e=declare(d,"a"),declare(d,"b"),declare(d,"c"),declare(d,"e")
     local function link(src,dst)
         d:reaction(src.name..dst.name,{version=1,watch=src,writes={dst.name},run=function()
             dst:insert({id=1})
@@ -30,7 +34,7 @@ assert(d:resumeReactions()==1 and not c:any())
 d:close()
 if provider=="tree" or provider=="mapped" or provider=="sqlite" then
     d=p.open(path..".overflow",{provider=provider,journal=true})
-    a=d:collection("a")
+    a=declare(d,"a")
     d:reaction("x",{version=1,watch=a,writes={},run=function() end})
     local ok,msg=pcall(function()
         d:transaction(function()

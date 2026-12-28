@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local copy=require("persist.generation")
 local p=require("persist")
@@ -6,7 +10,7 @@ local function open(new)
     local d=p.open(arg[1]..(new and "-new" or ""),{provider="lmdb",mapBytes=16777216,
         layout=new and "binary" or "classic"})
     for i,name in ipairs(names) do
-        d:collection(name,new and {slot=i,fields={{"link","integer"},{"unread","boolean"}},
+        declare(d,name,new and {slot=i,fields={{"link","integer"},{"unread","boolean"}},
             indexes={"link",{name="mix",compact=true,fields={"unread","link"}}},
             counts={{unread=true}},cover={link={"unread"}}} or {})
     end

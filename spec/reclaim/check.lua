@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -12,7 +16,7 @@ local function exercise(merge,long)
     local function open()
         if d then d:close() end
         d=p.open(file,opts)
-        c=d:collection("m",{indexes={"rank"}})
+        c=declare(d,"m",{indexes={"rank"}})
     end
     open()
     local function key(i)

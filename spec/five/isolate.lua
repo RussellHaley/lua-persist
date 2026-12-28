@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Diagnostic only. Hold the SQLite KV database and transaction pattern fixed.
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/?.so"
@@ -5,7 +9,7 @@ local p=require("persist")
 local codec=require("persist.codec")
 local path=arg[1]
 local db=p.open(path,{provider="sqlite"})
-local m=db:collection("messages",{indexes={"stamp"}})
+local m=declare(db,"messages",{indexes={"stamp"}})
 local body=string.rep("message ",12)
 for batch=1,400 do
     db:transaction(function()
@@ -16,7 +20,7 @@ for batch=1,400 do
 end
 db:close()
 db=p.open(path,{provider="sqlite"})
-m=db:collection("messages",{indexes={"stamp"}})
+m=declare(db,"messages",{indexes={"stamp"}})
 local function read(k)
     local t=db.env:begin(false)
     local bytes=t:get(m.prefix..codec.key(k))

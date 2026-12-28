@@ -8,10 +8,10 @@ local path=arg[1]
 local opts={provider="tree",compression="lz4",layout="binary",encryption={keyFile=arg[2]},trimBytes=512}
 local schema={slot=1,fields={{"stamp","integer"},{"body","bytes"},{"seen","boolean"}},indexes={"stamp","seen"}}
 local db,c
-local function open()
+local function open(first)
     db=p.open(path,opts)
     assert(db:cacheStats().cacheLimit==32)
-    c=db:collection("items",schema)
+    c=first and db:create("items",schema) or db:collection("items")
 end
 local function close() assert(db:syncAndClose()) end
 local function phase(name,n,work,prepare)
@@ -31,7 +31,7 @@ local function phase(name,n,work,prepare)
     print(string.format("STATE,%s,%d,%d,%d,%d,%d,%d,%d",name,math.floor(before*1024),math.floor(heap*1024),
           math.floor(collectgarbage("count")*1024),elapsed,m.nativePeak,m.bytes,db:space().fileBytes))
 end
-open()
+open(true)
 phase("growth25",40,function(b)
     c:insertMany(25,function(i,r)
         r.id=(b-1)*25+i
@@ -95,7 +95,7 @@ function guard:valid(token) return token==1 and self.live end
 function guard:authorize(req) return req.collection=="items" or req.operation=="maintenance" end
 opts.policy=guard
 local owner=p.open(path,opts)
-local function fetch(d) return d:collection("items",schema):get(1000) end
+local function fetch(d) return d:collection("items"):get(1000) end
 for _,allowed in ipairs({true,false}) do
     guard.live=allowed
     for i=1,100 do

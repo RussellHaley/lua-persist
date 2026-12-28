@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/five/?.so;./build/?.so"
 local engine,path,scale=arg[1],arg[2],arg[3]
@@ -51,10 +55,10 @@ else
     local peakPages=0
     open=function(expect)
         db=persist.open(path,{provider=engine,journal=true})
-        contacts=db:collection("contacts",{indexes={"phone"}})
-        messages=db:collection("messages",{indexes={"stamp"}})
-        jobs=db:collection("jobs")
-        counts=db:collection("counts")
+        contacts=declare(db,"contacts",{indexes={"phone"}})
+        messages=declare(db,"messages",{indexes={"stamp"}})
+        jobs=declare(db,"jobs")
+        counts=declare(db,"counts")
         db:reaction("activity",{version=1,watch=jobs,writes={"counts"},run=function(e,t)
             t.counts:insert({id=e.items[#e.items].id,n=#e.items})
         end})

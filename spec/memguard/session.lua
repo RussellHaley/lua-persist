@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Trusted host experiment. The build embeds this file and a fixed SDK subset.
 local path, key, live, seed, native = ...
 local loaded = {lp_native=native}
@@ -12,7 +16,7 @@ local opts={provider="tree",layout="binary",compression="lz4",cachePages=32,
     encryption={keyRef=key}}
 if seed then
     local db=persist.open(path,opts)
-    local rows=db:collection("items",schema)
+    local rows=declare(db,"items",schema)
     rows:insert({id=1,visible="unique-TEST-"..tostring(1234)..string.rep("x",128),hidden="excluded"})
     assert(db:syncAndClose())
     return
@@ -30,7 +34,7 @@ opts.policy={
 }
 local owner=persist.open(path,opts)
 local function read(db)
-    local row=db:collection("items"):get(1)
+    local row=declare(db,"items"):get(1)
     return row and row.hidden==nil and #row.visible==144
 end
 return function()

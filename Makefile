@@ -10,6 +10,7 @@ check:
 	luarocks lint lua-persist-0.3.0rc5-1.rockspec
 	luarocks lint lua-persist-0.4.0rc1-1.rockspec
 	luarocks lint lua-persist-0.4.0-1.rockspec
+	luarocks lint lua-persist-0.5.0-1.rockspec
 	luarocks lint lua-persist-scm-1.rockspec
 
 test: check

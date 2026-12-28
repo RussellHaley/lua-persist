@@ -1,7 +1,11 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.cpath="./build/?.so;"..package.cpath
 local p=require("persist")
 local db=p.open(arg[2],{provider=arg[1]})
-local c=db:collection("events",{indexes={"unread",{name="live",fields={"account","time"}}}})
+local c=declare(db,"events",{indexes={"unread",{name="live",fields={"account","time"}}}})
 local ref={}
 local function row(i,t) return {id=i,account=1,time=t,unread=t%2==0} end
 db:transaction(function()

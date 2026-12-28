@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 local p=require("persist")
@@ -13,7 +17,7 @@ end
 local opts={provider="tree",compression="lz4",layout="binary",encryption={keyFile=key},cachePages=64}
 local d=p.open(path,opts)
 local schema={slot=1,fields={{"body","bytes"},{"stamp","integer"}},indexes={"stamp"}}
-local c=d:collection("messages",schema)
+local c=declare(d,"messages",schema)
 local body=("secret"):rep(48)
 for j=0,99 do
     d:transaction(function()
@@ -37,7 +41,7 @@ assert(c:get(1).body=="new")
 d:close()
 rejected("BUSY",d.cacheStats,d)
 d=p.open(path,opts)
-c=d:collection("messages",schema)
+c=declare(d,"messages",schema)
 assert(c:get(1).body=="new" and c:get(2).body==body)
 d:close()
 print("PASS Lua cache budgets, validation, busy guard, purge, regrowth, update and reopen")

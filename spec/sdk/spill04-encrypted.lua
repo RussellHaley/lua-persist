@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Encrypted LPS3 dirty-page spill qualification. Caller supplies a disposable
 -- store path and an existing key file through arg[1] and arg[2].
 package.path="./?.lua;./?/init.lua;"..package.path
@@ -24,7 +28,7 @@ local function body(id,version)
 end
 local function open()
     local db=persist.open(path,opts)
-    return db,db:collection("spill",schema)
+    return db,declare(db,"spill",schema)
 end
 local function close(db)
     assert(#db.errors==0)

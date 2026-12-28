@@ -11,7 +11,12 @@ end
 local function open(name)
     local db=persist.open(name,options())
     assert(db:capabilities().securityProfile=="standard")
-    return db,db:collection("items",schema)
+    local ok,c=pcall(db.collection,db,"items")
+    if not ok then
+        assert(tostring(c):find("PERSIST.UNKNOWN_COLLECTION",1,true),tostring(c))
+        c=db:create("items",schema)
+    end
+    return db,c
 end
 local function fill(i,r)
     r.id,r.group,r.value,r.body=i,i%7,0,marker..i
@@ -31,7 +36,7 @@ local function rejected(code,fn)
 end
 local function releaseDenied(db)
     assert(native.marker(0)+native.marker(1)==0)
-    rejected("DENIED",function() db:collection("items",schema):get(1) end)
+    rejected("DENIED",function() db:collection("items"):get(1) end)
     db:close()
     assert(native.empty())
     lab.lock(false)
@@ -77,24 +82,24 @@ local function checkProxy(c)
 end
 assert(owner:request(42,function(db)
     noJobs(db)
-    checkProxy(db:collection("items",schema))
+    checkProxy(db:collection("items"))
     db:transaction(function(tx) checkProxy(tx.items) end)
 end))
 for _,opts in ipairs({{}, {job=true,onProgress=unexpected,onError=unexpected},
         {job=reserved,onProgress=unexpected,onError=unexpected}}) do
     denied(owner,42,function(db)
-        db:collection("items",schema):insertMany(1,unexpected,opts)
+        db:collection("items"):insertMany(1,unexpected,opts)
     end)
 end
 assert(invoked==0)
 guard.checks,guard.deny=0,3
 local reason=denied(owner,42,function(db)
-    db:collection("items",schema):insertMany(4,fill)
+    db:collection("items"):insertMany(4,fill)
 end)
 assert(reason.certainty=="aborted" and guard.checks==3)
 guard.checks,guard.deny=0,false
 assert(owner:request(42,function(db)
-    local c=db:collection("items",schema)
+    local c=db:collection("items")
     assert(c:count()==0)
     assert(c:insertMany(4,fill)==4)
 end))

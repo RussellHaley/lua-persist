@@ -1,10 +1,14 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local p=require("persist")
 local ok,e=p.tryOpen(arg[1],{provider="lmdb",mapBytes=-1})
 assert(not ok and e.category=="capacity" and e.phase=="open")
 local function test(which,category,phase,certainty)
     local d=p.open(arg[1]..which,{provider="lmdb",mapBytes=1048576})
-    local c=d:collection("events",{indexes={"peer"}})
+    local c=declare(d,"events",{indexes={"peer"}})
     local function execute()
         if which=="conflict" then c:deleteIf(7,1) end
         if which=="plan" then return c:where("x",1):requireIndex():count() end
@@ -37,7 +41,7 @@ local function test(which,category,phase,certainty)
     assert(f.reconcile==(certainty=="unknown" or certainty=="committed"))
     d:close()
     d=p.open(arg[1]..which,{provider="lmdb"})
-    assert((d:collection("events",{indexes={"peer"}}):get(1)~=nil)==(which=="unknown" or which=="publish"))
+    assert((declare(d,"events",{indexes={"peer"}}):get(1)~=nil)==(which=="unknown" or which=="publish"))
     d:close()
 end
 local t=clock_ns()
@@ -49,7 +53,7 @@ test("commit","unknown","commit","unknown")
 test("unknown","unknown","commit","unknown")
 test("publish","other","publish","committed")
 local d=p.open(arg[1],{provider="lmdb",mapBytes=65536})
-local c=d:collection("events")
+local c=declare(d,"events")
 local success,err=d:attempt(function()
     c:insertMany(100,function(i,r) r.id=i r.body=("a"):rep(1024) end)
 end)

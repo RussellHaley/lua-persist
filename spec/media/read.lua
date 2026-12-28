@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root,mode,path,source,key=table.unpack(arg,1,5)
 package.path=root.."/?.lua;"..root.."/?/init.lua"
 collectgarbage("generational")
@@ -12,8 +16,8 @@ f:close()
 local d,c,m
 local function open()
     d=p.open(path,opts)
-    c=d:collection("contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})
-    m=d:collection("messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
+    c=declare(d,"contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})
+    m=declare(d,"messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
 end
 open()
 for k=0,999,25 do

@@ -1,9 +1,13 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p,lab=require("persist"),require("lab")
 local native=require("lp_native")
 local opts={provider="tree",layout="binary",compression="lz4",cachePages=tonumber(arg[2]:sub(-2)) or 16,encryption={keyRef=lab.issue(1)}}
 local function open()
     local d=p.open(arg[1],opts)
-    return d,d:collection("data",{slot=1,fields={{"body","bytes"}}})
+    return d,declare(d,"data",{slot=1,fields={{"body","bytes"}}})
 end
 local d,c=open()
 local marker="unique-TEST-1234"

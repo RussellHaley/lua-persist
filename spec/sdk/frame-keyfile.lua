@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local persist=require("persist")
 local path,key,wrong=arg[1],arg[2],arg[3]
 local function options(keyFile)
@@ -6,7 +10,7 @@ end
 local schema={slot=1,fields={{"body","bytes"}}}
 local body=("read-before-decode"):rep(50)
 local function read(db)
-    local c=db:collection("samples",schema)
+    local c=declare(db,"samples",schema)
     for _=1,3 do
         db:cacheLimit(32,true)
         assert(c:get(1).body==body)
@@ -18,7 +22,7 @@ local function rejects(candidate)
     assert(not ok and err.code=="AUTH",tostring(err.code))
 end
 local db=persist.open(path,options(key))
-db:collection("samples",schema):insert({id=1,body=body})
+declare(db,"samples",schema):insert({id=1,body=body})
 read(db)
 rejects(wrong)
 read(persist.open(path,options(key)))

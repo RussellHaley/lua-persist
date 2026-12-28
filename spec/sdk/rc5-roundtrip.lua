@@ -18,8 +18,16 @@ if layout=="binary" then
     schema.cover={group={"reading"}}
     auditSchema={slot=2,fields={{"changes","integer"}}}
 end
-local records=db:collection("records",schema)
-local audit=db:collection("audit",auditSchema)
+local strict=version=="v0.5.0"
+local function collection(name,definition)
+    if strict then
+        if phase=="seed" then return db:create(name,definition) end
+        return db:collection(name)
+    end
+    return db:collection(name,definition)
+end
+local records=collection("records",schema)
+local audit=collection("audit",auditSchema)
 local originalId,removedId,addedId=-17,"remove\0me","add\0me"
 local originalBody=("shared\0store"):rep(40)
 local updatedBody=("updated\0store"):rep(40)
@@ -57,37 +65,41 @@ local function checkMutated()
 end
 
 if phase=="seed" then
-    assert(db.revision==0)
+    local initial=db.revision
     db:transaction(function()
+        audit:insert({id=0,changes=0})
+        audit:delete(0)
         records:insert({id=originalId,group=1,reading=1.25,active=false,body=originalBody})
         records:insert({id=removedId,group=2,reading=-2.5,active=true,body="removed later",note="present"})
     end)
-    assert(db.revision==1 and #db.queue==1)
+    assert(db.revision==initial+1 and #db.queue==1)
 elseif phase=="mutate" then
-    assert(db.revision==1 and records:count()==2 and audit:count()==0)
+    local seedRevision=db.revision
+    assert(records:count()==2 and audit:count()==0)
     checkRow(originalId,1,1.25,false,originalBody)
     checkRow(removedId,2,-2.5,true,"removed later","present")
     dispatch(1)
-    assert(audit:get(1).changes==2)
+    assert(audit:get(seedRevision).changes==2)
     db:transaction(function()
         local patch={group=3,reading=-0.0,active=true,body=updatedBody,note="now present"}
-        if version=="0.4" then
+        if version~="v0.3.0rc5" then
             assert(records:updateMany(records:where("group",1),function() return patch end)==1)
         else records:update(originalId,patch) end
         records:delete(removedId)
         records:insert({id=addedId,group=4,reading=4.5,active=false,body="added"})
     end)
-    assert(db.revision==3 and #db.queue==1)
+    assert(db.revision==seedRevision+2 and #db.queue==1)
 elseif phase=="verify" then
-    assert(db.revision==3 and audit:count()==1 and audit:get(1).changes==2)
+    local updateRevision=db.revision
+    assert(audit:count()==1 and audit:get(updateRevision-2).changes==2)
     checkMutated()
     dispatch(1)
-    assert(audit:get(3).changes==3)
+    assert(audit:get(updateRevision).changes==3)
 else
-    assert(phase=="confirm" and db.revision==4 and audit:count()==2)
-    assert(audit:get(1).changes==2 and audit:get(3).changes==3)
+    assert(phase=="confirm" and audit:count()==2)
+    assert(audit:get(db.revision-3).changes==2 and audit:get(db.revision-1).changes==3)
     checkMutated()
     dispatch(0)
 end
-if version=="0.4" then assert(#db:pending()==0) end
+if version~="v0.3.0rc5" then assert(#db:pending()==0) end
 db:close()

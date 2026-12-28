@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p=require("persist")
 local m=require("persist.maintenance")
 local root=arg[1]
@@ -5,7 +9,7 @@ local budget={rows=1,visits=12,bytes=4096,reserve=function() return true end}
 local links=function() return true end
 local function open(path)
     local db=p.open(path,{provider="file",layout="binary"})
-    return db,db:collection("items",{slot=1,fields={{"a","integer"},{"b","bytes"}},
+    return db,declare(db,"items",{slot=1,fields={{"a","integer"},{"b","bytes"}},
         indexes={"a",{name="ab",fields={"a","b"},compact=true}},
         cover={a={"b"}},counts={{a=1}}}),path
 end

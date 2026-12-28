@@ -1,10 +1,14 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p=require("persist")
 local lab=require("lab")
 local path,mode,n=arg[1],arg[2],tonumber(arg[3])
 local function open(file,key,legacy,large)
     local d=p.open(file,{provider="tree",compression="lz4",layout="binary",
         legacySource=legacy,largeVolume=large,encryption={keyRef=lab.issue(key)}})
-    return d,d:collection("items",{slot=1,indexes={"rank"},fields={{"rank","integer"},{"text","bytes"}}})
+    return d,declare(d,"items",{slot=1,indexes={"rank"},fields={{"rank","integer"},{"text","bytes"}}})
 end
 local function body(id) return ("patient-free fixture "..id.." "):rep(8) end
 local function seed(c)

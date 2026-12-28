@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua"
 package.cpath="./build/seven/?.so;./build/five/?.so;./build/study/?.so;./build/?.so"
 if arg[6]=="trace" then package.cpath="./build/seven/trace/?.so;"..package.cpath end
@@ -62,10 +66,10 @@ else
     local bytes,workspace=0,0
     open=function(expect)
         db=persist.open(path,opts)
-        contacts=db:collection("contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})
-        messages=db:collection("messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
-        jobs=db:collection("jobs",{slot=3,fields={{"source","integer"},{"kind","bytes"}}})
-        counts=db:collection("counts",{slot=4,fields={{"n","integer"}}})
+        contacts=declare(db,"contacts",{slot=1,indexes={"phone"},fields={{"phone","integer"},{"name","bytes"}}})
+        messages=declare(db,"messages",{slot=2,indexes={"stamp"},fields={{"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
+        jobs=declare(db,"jobs",{slot=3,fields={{"source","integer"},{"kind","bytes"}}})
+        counts=declare(db,"counts",{slot=4,fields={{"n","integer"}}})
         db:reaction("activity",{version=1,watch=jobs,writes={"counts"},run=function(e,t)
             t.counts:insert({id=e.items[#e.items].id,n=#e.items})
         end})

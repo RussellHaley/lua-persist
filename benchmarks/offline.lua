@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- Separate maintenance study. The standard CRUD contract is unchanged.
 local p=require("persist")
 local maintenance=require("persist.maintenance")
@@ -10,7 +14,7 @@ local function open(path, candidate)
     assert(db:cacheStats().cacheLimit==32 and db:capabilities().limits.dirtyPages==34)
     local indexes={"stamp"}
     if candidate then indexes[2]={name="peerStamp",fields={"peer","stamp"},compact=true} end
-    local c=db:collection("messages",{slot=2,indexes=indexes,fields={
+    local c=declare(db,"messages",{slot=2,indexes=indexes,fields={
         {"stamp","integer"},{"peer","integer"},{"read","boolean"},{"body","bytes"}}})
     return db,c,path
 end

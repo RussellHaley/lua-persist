@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root=arg[0]:match("^(/data/)") or "./"
 package.path=root.."?.lua;"..root.."?/init.lua;"..package.path
 package.cpath=root.."build/?.so;"..package.cpath
@@ -12,7 +16,7 @@ local d,c
 local function reopen()
     if d then d:close() end
     d=p.open(path,opts)
-    c=d:collection("data")
+    c=declare(d,"data")
 end
 reopen()
 local initial=d:space().fileBytes

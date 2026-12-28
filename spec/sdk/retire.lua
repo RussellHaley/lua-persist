@@ -11,7 +11,19 @@ function guard:valid(token,phase)
 end
 
 local schema={slot=1,fields={{"value","bytes"}}}
-local function item(db) return db:collection("items",schema) end
+local function item(db) return db:collection("items") end
+local function provision(path,options)
+    local db=persist.open(path,options)
+    db:create("items",schema)
+    if db:capabilities().syncAndClose then assert(db:syncAndClose()) else db:close() end
+end
+local function initializedMemory()
+    local env=require("persist.providers.memory").open()
+    local init=persist.open(nil,{provider={open=function() return env end},layout="binary"})
+    init:create("items",schema)
+    -- The test owner will take over this synthetic memory environment.
+    return env
+end
 local function seed(owner)
     assert(owner:request(1,function(db)
         assert(db.retire==nil)
@@ -27,7 +39,7 @@ local function portable()
     local closes=0
     local onClose
     local provider={open=function()
-        local env=require("persist.providers.memory").open()
+        local env=initializedMemory()
         local close=env.close
         function env:close()
             if onClose then onClose() end
@@ -103,7 +115,7 @@ local function portable()
     denied(owner)
 
     local uncertain={open=function()
-        local env=require("persist.providers.memory").open()
+        local env=initializedMemory()
         local begin=env.begin
         function env:begin(write)
             local tx=begin(self,write)
@@ -135,6 +147,7 @@ local function pooled(path,key)
     local options={provider="tree",layout="binary",compression="lz4",encryption={keyFile=key}}
     local secured={provider=options.provider,layout=options.layout,compression=options.compression,
                    encryption=options.encryption,policy=guard}
+    provision(path,options)
     local owner=persist.open(path,secured)
     seed(owner)
     local served,value=owner:request(1,function(db) return item(db):get(1) end)
@@ -160,10 +173,11 @@ if arg[2]=="lab" then
     -- The platform fixture can revoke the opaque key and inspect only its
     -- own instrumented static pool.
     local lab,native=require("lab"),require("lp_native")
-    local owner=persist.open(assert(arg[1]),{
-        provider="tree",layout="binary",compression="lz4",
-        encryption={keyRef=lab.issue(1)},policy=guard
-    })
+    local options={provider="tree",layout="binary",compression="lz4",
+        encryption={keyRef=lab.issue(1)}}
+    provision(assert(arg[1]),options)
+    options.policy=guard
+    local owner=persist.open(arg[1],options)
     local marker="unique-TEST-1234"
     assert(owner:request(1,function(db)
         item(db):insert({id=1,value=marker..("x"):rep(512)})
@@ -179,10 +193,11 @@ if arg[2]=="lab" then
 
     guard.epoch="unlocked"
     local device=lab.device(2)
-    owner=persist.open(device,{
-        provider="tree",layout="binary",compression="lz4",
-        encryption={keyRef=lab.issue(2)},policy=guard
-    })
+    options.encryption={keyRef=lab.issue(2)}
+    options.policy=nil
+    provision(device,options)
+    options.policy=guard
+    owner=persist.open(device,options)
     seed(owner)
     lab.inject(1)
     ok,status=owner:retire()

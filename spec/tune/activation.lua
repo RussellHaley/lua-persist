@@ -1,10 +1,14 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 -- The destination is always private. No handset selector or live profile.
 local p,lab=require("persist"),require("lab")
 local path,phase=arg[1],arg[2]
 local function open(file,n,legacy)
     local d=p.open(file,{provider="tree",compression="lz4",layout="binary",legacySource=legacy,
         encryption={keyRef=lab.issue(n)}})
-    local c=d:collection("items",{slot=1,indexes={"rank"},fields={{"rank","integer"},{"text","bytes"}}})
+    local c=declare(d,"items",{slot=1,indexes={"rank"},fields={{"rank","integer"},{"text","bytes"}}})
     return d,c
 end
 local a=open(path,1,true)

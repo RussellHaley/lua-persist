@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local phase,path=arg[1],arg[2]
 local root=phase=="upgrade" and "." or "build/cost/rc1"
 package.path=root.."/?.lua;"..root.."/?/init.lua"
@@ -7,7 +11,7 @@ local opts={provider="tree",layout="binary"}
 local schema={slot=1,fields={{"unread","boolean"},{"account","integer"},{"time","integer"}},
     indexes={{name="inbox",fields={"account","time"}}}}
 local a=p.open(path,opts)
-local src=a:collection("mail",schema)
+local src=declare(a,"mail",schema)
 local function top(c) return c:where("account",1):orderByDescending("time"):page(12) end
 if phase=="seed" then
     src:insertMany(100,function(i,r)
@@ -17,7 +21,7 @@ elseif phase=="upgrade" then
     local step=require("persist.rebuild")
     local function open()
         local b=p.open(path.."-new",opts)
-        return b,b:collection("mail",schema)
+        return b,declare(b,"mail",schema)
     end
     schema.indexes[1].compact=true
     schema.counts={{unread=true},{unread=true,account=1}}

@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Requirements", version: "0.4.0")
+#show: template.with("Requirements", version: "0.5.0")
 = What the library guarantees
 
 LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
@@ -238,3 +238,8 @@ An interrupted atomic import must expose no partial rows. An interrupted job mus
 Explicit chunk sizes must survive optimization. Automatic sizing can change only the next chunk on eligible native writers. A new checkpoint must commit with all its mutations and must roll back with them. An interrupted first update after two growing chunks must resume at the next uncommitted primary key. Verify with both encrypted host modules. Notification tracking must preserve changes under repeated updates, including a return to the original value.
 
 An optimized update must preserve primary order, callback isolation, no-op revisions, change budgets, read-your-writes and atomic rollback. The mixed-ID test must interrupt and resume at both numeric and text checkpoints. Verify non-indexed patches, resizing, missing optional fields, index maintenance and a fallback after partial scratch edits. Exercise the writer seek hint through same-size replacements, leaf boundaries, rollback and reopen.
+
+
+== 0.5.0 catalog
+
+A successful create persists even an empty collection. A failed create publishes no partial catalog entry under an aborted transaction. A lookup loads an existing schema and leaves the revision unchanged. Both classic and binary schemas created by older versions remain readable without a redeclaration. Restricted requests can look up approved existing collections and cannot provision the catalog.

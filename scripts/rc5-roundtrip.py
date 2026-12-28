@@ -1,4 +1,4 @@
-"""Verify shared RC5 and 0.4 store formats after `make host`.
+"""Verify shared RC5, 0.4.0 and 0.5 store formats after `make host`.
 
 RC5 cannot resume 0.4 bulk jobs or run streamed reaction rules. The fixture
 uses the legacy reaction journal and keeps 0.4 bulk edits atomic.
@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = "refs/tags/v0.3.0rc5"
+HISTORICAL_TAGS = ("v0.3.0rc5", "v0.4.0")
 DEPENDENCIES = ("build/lmdb", "build/study/deps/lz4", "build/study/deps/mbedtls")
 PROFILES = tuple((provider, "regression") for provider in ("file", "tree", "mapped", "sqlite", "lmdb")) + (
     ("tree", "pool"),
@@ -19,14 +19,14 @@ PROFILES = tuple((provider, "regression") for provider in ("file", "tree", "mapp
 )
 
 
-def build_rc5(work, env):
-    archive = work / "rc5.tar"
-    source = work / "rc5"
+def build_historical(work, tag, env):
+    archive = work / f"{tag}.tar"
+    source = work / tag
     source.mkdir()
     revision = subprocess.check_output(
-        ["git", "rev-parse", "--verify", f"{TAG}^{{commit}}"], cwd=ROOT, env=env, text=True
+        ["git", "rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}"], cwd=ROOT, env=env, text=True
     ).strip()
-    print(f"Building v0.3.0rc5 ({revision}) with cached host dependencies", flush=True)
+    print(f"Building {tag} ({revision}) with cached host dependencies", flush=True)
     subprocess.run(["git", "archive", "-o", archive, revision], cwd=ROOT, env=env, check=True)
     subprocess.run(["tar", "-xf", archive], cwd=source, env=env, check=True)
     for path in DEPENDENCIES:
@@ -40,12 +40,12 @@ def build_rc5(work, env):
     return source
 
 
-def roundtrip(work, rc5, key, provider, module_dir, layout, first, env):
-    second = "0.4" if first == "RC5" else "RC5"
-    versions = {"RC5": rc5, "0.4": ROOT}
+def roundtrip(work, historical, tag, key, provider, module_dir, layout, first, env):
+    second = "v0.5.0" if first == tag else tag
+    versions = {tag: historical, "v0.5.0": ROOT}
     storage = {"regression": provider, "pool": "tree LZ4 OpenSSL", "pool-mbedtls": "tree LZ4 Mbed TLS"}
     label = f"{storage[module_dir]} ({layout}) {first} -> {second} -> {first}"
-    path = work / f"{provider}-{module_dir}-{layout}-{first}"
+    path = work / f"{tag}-{provider}-{module_dir}-{layout}-{first}"
     for phase, version in (("seed", first), ("mutate", second), ("verify", first), ("confirm", second)):
         source = versions[version]
         isolated = dict(env, LUA_PATH=f"{source}/?.lua;{source}/?/init.lua",
@@ -76,15 +76,16 @@ def main():
     base.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=base) as tmp:
         work = Path(tmp)
-        rc5 = build_rc5(work, env)
         key = work / "key"
         fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "wb") as f:
             f.write(os.urandom(32))
-        for provider, module_dir in PROFILES:
-            for layout in ("classic", "binary"):
-                for first in ("RC5", "0.4"):
-                    roundtrip(work, rc5, key, provider, module_dir, layout, first, env)
+        for tag in HISTORICAL_TAGS:
+            historical = build_historical(work, tag, env)
+            for provider, module_dir in PROFILES:
+                for layout in ("classic", "binary"):
+                    for first in (tag, "v0.5.0"):
+                        roundtrip(work, historical, tag, key, provider, module_dir, layout, first, env)
 
 
 if __name__ == "__main__":

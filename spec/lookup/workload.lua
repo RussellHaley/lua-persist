@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local mode,path,key=arg[1],arg[2],arg[3]
 local root=mode=="baseline" and "build/lookup/base/" or "./"
 package.path=root.."?.lua;"..root.."?/init.lua"
@@ -10,7 +14,7 @@ elseif mode=="full" then cfg.cover={phone={"name","blocked","notes"}} end
 local db,c
 local function open()
     db=p.open(path,opts)
-    c=db:collection("contacts",cfg)
+    c=declare(db,"contacts",cfg)
 end
 local function phone(i) return 1000000+(i*5237)%4000 end
 local function name(i) return "Person "..i end

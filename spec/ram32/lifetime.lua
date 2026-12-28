@@ -4,11 +4,18 @@ local guard={live=true}
 function guard:authority() return "fixture" end
 function guard:authorize() return true end
 function guard:valid(token) return token==1 and self.live end
-local opts={provider="tree",layout="binary",compression="lz4",encryption={keyRef=lab.issue(1)},policy=guard}
+local opts={provider="tree",layout="binary",compression="lz4",encryption={keyRef=lab.issue(1)}}
+local catalog=p.open(arg[1],opts)
+local schema={slot=1,fields={{"body","bytes"}}}
+local creating=catalog.create~=nil
+if creating then catalog:create("rows",schema) end
+assert(catalog:syncAndClose())
+opts.policy=guard
 local owner=p.open(arg[1],opts)
 local function request(fn)
     return owner:request(1,function(d)
-        local c=d:collection("rows",{slot=1,fields={{"body","bytes"}}})
+        local c
+        if creating then c=d:collection("rows") else c=d:collection("rows",schema) end
         return fn(c,d)
     end)
 end

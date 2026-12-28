@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root,variant,path,mode=arg[1],arg[2],arg[3],arg[4]
 local n=tonumber(arg[5])
 package.path=root.."/?.lua;"..root.."/?/init.lua"
@@ -12,7 +16,7 @@ local schema={slot=1,indexes={"peer",spec},
 if variant=="badge" or variant=="both" then schema.counts={{unread=true}} end
 local function open()
     local d=p.open(path,opts)
-    return d,d:collection("threads",schema)
+    return d,declare(d,"threads",schema)
 end
 local db,c=open()
 local function metrics() return db.env:metrics() end

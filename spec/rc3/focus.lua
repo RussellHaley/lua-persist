@@ -1,13 +1,17 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local p=require("persist")
 local function open(scope)
     local d=p.open(arg[1],{provider="lmdb",scope=scope,mapBytes=4194304})
-    local c=d:collection("threads",{indexes={"time"}})
+    local c=declare(d,"threads",{indexes={"time"}})
     return d,c,c:where("account",1):orderByDescending("time"):requireBounded(32)
 end
 local d,c,q=open("operator1")
 c:insertMany(100,function(i,r) r.id=i r.time=i r.account=1 end)
-local wallet=d:collection("wallet")
+local wallet=declare(d,"wallet")
 -- Keep only trusted IDs and current view state. Reauthorize before using these.
 local function refresh(plan,id)
     local fresh=plan:page(12)

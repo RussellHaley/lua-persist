@@ -1,7 +1,11 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local p=require("persist")
 local d=p.open(arg[1],{provider="lmdb",mapBytes=4194304})
-local c=d:collection("inbox",{indexes={"time"}})
+local c=declare(d,"inbox",{indexes={"time"}})
 c:insertMany(100,function(i,r) r.id=i r.time=i r.unread=i==1 end)
 local q=c:orderByDescending("time"):requireBounded(16):withStats()
 local page=q:page(12)

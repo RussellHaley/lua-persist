@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local p=require("persist")
 local n=257
 local failures={}
@@ -14,7 +18,7 @@ end
 
 local function open(notifications)
     local db=p.open(nil,{provider="memory",notifications=notifications})
-    return db,db:collection("items",{})
+    return db,declare(db,"items",{})
 end
 
 local function fill(i,row)
@@ -101,7 +105,7 @@ end)
 
 check("nested writes in legacy insertMany",function()
     local db,c=open({maxChanges=300,maxWrites=300})
-    local side=db:collection("side",{})
+    local side=declare(db,"side",{})
     side:insert({id=1,value=1})
     assert(c:insertMany(n,function(i,row)
         if i==2 then

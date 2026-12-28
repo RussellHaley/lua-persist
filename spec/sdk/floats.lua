@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 package.path="./?.lua;./?/init.lua;"..package.path
 package.cpath="./build/?.so;"..package.cpath
 local persist=require("persist")
@@ -25,19 +29,19 @@ local compact={slot=1,indexes={"stamp"},fields={{"stamp","integer"},{"reading","
 local legacy={slot=2,codec="legacy"}
 local schema=binary and compact or {indexes={"stamp"}}
 local db=persist.open(path,opts)
-local c=db:collection("samples",schema)
+local c=declare(db,"samples",schema)
 if binary then
     fails("FLOAT_INDEX",function()
-        db:collection("invalid",{slot=3,indexes={"reading"},fields=compact.fields})
+        declare(db,"invalid",{slot=3,indexes={"reading"},fields=compact.fields})
     end)
     if db:capabilities().compound then
         fails("FLOAT_INDEX",function()
-            db:collection("invalid",{slot=3,indexes={{name="compound",fields={"stamp","reading"}}},
+            declare(db,"invalid",{slot=3,indexes={{name="compound",fields={"stamp","reading"}}},
                 fields=compact.fields})
         end)
     end
     fails("FLOAT",function() c:insert({id=1,stamp=1,reading=1}) end)
-    db:collection("legacy",legacy):insert({id=1,data={reading=exact}})
+    declare(db,"legacy",legacy):insert({id=1,data={reading=exact}})
 end
 for id,value in ipairs(values) do
     c:insert({id=id,stamp=id,reading=value})
@@ -77,8 +81,8 @@ assert(c:delete(8))
 if provider~="memory" then
     db:close()
     db=persist.open(path,opts)
-    c=db:collection("samples",schema)
-    if binary then same(db:collection("legacy",legacy):get(1).data.reading,exact) end
+    c=declare(db,"samples",schema)
+    if binary then same(declare(db,"legacy",legacy):get(1).data.reading,exact) end
 end
 same(c:get(1).reading,exact)
 same(c:get(3).reading,0.0)

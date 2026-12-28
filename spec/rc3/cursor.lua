@@ -1,7 +1,11 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 dofile("spec/rc3/setup.lua")
 local p=require("persist")
 local d=p.open(arg[1],{provider=testProtected,mapBytes=4194304})
-local c=d:collection("legacy_contacts",{indexes={"name"}})
+local c=declare(d,"legacy_contacts",{indexes={"name"}})
 c:insertMany(120,function(i,r) r.id=i r.name=i%2==0 and "A" or "B" r.active=i%4==0 end)
 local q=c:where("name","A"):requireIndex():select({"id","active"}):withStats():requireBounded(12)
 assert(q:explain().fallback=="cursor" and not d:capabilities().seek)

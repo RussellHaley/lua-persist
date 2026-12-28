@@ -1,3 +1,7 @@
+-- Preserve first-write catalog timing for this historical fixture.
+local function declare(db, ...)
+    return (db._declareLegacy or db.collection)(db, ...)
+end
 local root,mode,path,n=arg[1],arg[2],arg[3],tonumber(arg[4])
 package.path=root.."/?.lua;"..root.."/?/init.lua"
 package.cpath="./build/five/?.so;./build/?.so"
@@ -9,7 +13,7 @@ local schema={slot=1,indexes={"peer"},
 if new then schema.indexes[2]={name="inbox",fields={"account","archived","activity"}} end
 local function open()
     local d=persist.open(path,opts)
-    return d,d:collection("threads",schema)
+    return d,declare(d,"threads",schema)
 end
 local d,c=open()
 local function metrics() return d.env.metrics and d.env:metrics() or {} end

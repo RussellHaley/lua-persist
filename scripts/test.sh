@@ -8,6 +8,7 @@ if [ "$#" -eq 0 ]; then set -- memory file; fi
 for backend in "$@"; do
     for layout in classic binary; do
         lua spec/cost/count.lua "$backend" "$temp/count-$backend-$layout" "$layout"
+        lua spec/sdk/catalog05.lua "$backend" "$temp/catalog-$backend-$layout" "$layout"
         lua spec/sdk/contract.lua "$backend" "$temp/sdk-$backend-$layout" "$layout"
         lua spec/sdk/floats.lua "$backend" "$temp/floats-$backend-$layout" "$layout"
     done

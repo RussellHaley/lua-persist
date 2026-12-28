@@ -9,21 +9,21 @@ if phase=="seed" then
     local accepted,reason=persist.tryOpen(path,impossible)
     assert(not accepted and reason.code=="SECURITY_UNAVAILABLE")
     local db=persist.open(path,opts)
-    local rows=db:collection("items",schema)
+    local rows=db:create("items",schema)
     rows:insert({id=1,visible="sensitive-probe-"..tostring(12345),hidden="excluded"})
     assert(db:syncAndClose())
     return
 end
 if phase=="verify_committed" then
     local db=persist.open(path,opts)
-    local row=db:collection("items",schema):get(1)
+    local row=db:collection("items"):get(1)
     assert(row.visible=="sensitive-probe-54321" and row.hidden=="excluded")
     assert(db:syncAndClose())
     return
 end
 if phase=="verify_original" then
     local db=persist.open(path,opts)
-    local row=db:collection("items",schema):get(1)
+    local row=db:collection("items"):get(1)
     assert(row.visible=="sensitive-probe-12345" and row.hidden=="excluded")
     assert(db:syncAndClose())
     return

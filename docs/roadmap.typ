@@ -1,9 +1,9 @@
 #import "style.typ": *
-#show: template.with("SDK roadmap", version:"0.4.0")
+#show: template.with("SDK roadmap", version:"0.5.0")
 = LuaPersist development priorities
-#note[*Current baseline.* The working SDK includes observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
+#note[*Current baseline.* The working SDK includes explicit catalog creation, lookup-only collection access, observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
 
-See #link("transactions04.pdf")[bulk transactions and recovery] for the 0.4.0 API. For the earlier proposed collection and bulk-write APIs, batch memory policy, and the parked index discussion, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
+See #link("transactions04.pdf")[bulk transactions and recovery] for the 0.4.0 API. See `release-0.5.0.typ` for the strict catalog migration. For historical API discussion and the parked index design, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
 
 == 1. Read performance and memory
 Measure random p95 alongside median reads, cache misses and elapsed time for the whole sequence. Separate index traversal, decryption, decompression, Lua materialization and result validation. Compare latest-20 windows, projections, indexed lookups and bulk reads at several sizes. Report retained memory and collection costs. Keep provider semantics and authorization checks intact.
