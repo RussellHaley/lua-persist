@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.3 RC3")
+#show: template.with("Developer guide", version: "0.4 RC1")
 = First live query
 
 Run this example from the repository root using Lua 5.4 or 5.5. It uses only the portable modules. The view watches the two most recent unread rows. A closure remembers the number of refreshes between dispatches.
@@ -126,9 +126,11 @@ Call dispatch periodically. Drain to zero before shutdown, then close subscripti
 )
 
 == Configure limits
-Pass a `notifications` table as part of the second argument to `persist.open`. Defaults are `maxDepth=8`, `maxJobs=64`, `maxWrites=256`, `maxPending=128`, `maxWindow=128`, `maxObservers=64`, `residentChanges=128`, `maxReactionItems=256` and `maxErrors=16`. The default write limit counts reaction writes. An explicit write limit includes root writes. Set `maxChanges` to cap distinct changes. See #link("transactions04.pdf")[bulk transactions and recovery]. Window size applies to each diff subscription. Errors retain the most recent diagnostics.
+Pass a `notifications` table as part of the second argument to `persist.open`. Defaults are `maxDepth=8`, `maxJobs=64`, `maxWrites=256`, `maxPending=128`, `maxWindow=128`, `maxObservers=64`, `residentChanges=128`, `maxReactionItems=256` and `maxErrors=16`. The default write limit counts reaction writes. An explicit write limit includes root writes. Set `maxChanges` to cap distinct changes. See #link("transactions04.pdf")[bulk transactions and recovery]. When both RC5 limits `maxChanges` and `maxWrites` exceed 256, the default reaction list size increases to the smaller of the two. Set `maxReactionItems` explicitly to override it. Window size applies to each diff subscription. Errors retain the most recent diagnostics.
 
 Use the #link("transactions04.pdf")[bulk write guide] for `updateMany`. Budget Lua heap separately from the native dirty pages. A direct native scan holds one encoded record and an offset table while the callback owns its decoded input. Automatic jobs also need space for first module load, a writer coroutine, progress delivery and checkpoint encoding. A strict allocator can reject stack growth even when other objects are collectible. Qualify the host allocator with job startup and resume at the intended limit.
+
+For RC5 compatibility, catching an ordinary missing-row `update` or `updateIf` inside a transaction lets the writer insert instead. A stale revision on an existing record, a failed delete or another staging failure aborts the transaction even if the caller catches the error.
 
 == Handle failures
 Wrap application boundaries with `pcall`. On `PERSIST.CONFLICT`, reload and merge edits. On `PERSIST.QUEUE_FULL`, drain work before resubmitting a rejected transaction. Inspect `db.errors` for callback and reaction failures. A suspended rule requires deliberate reconciliation. On uncertain I/O errors, reopen and verify state before retrying. Preserve both files if recovery reports corruption.

@@ -1,8 +1,8 @@
 #import "style.typ": *
-#show: template.with("Requirements", version: "0.3 RC3")
+#show: template.with("Requirements", version: "0.4 RC1")
 = What the library guarantees
 
-LuaPersist 0.2 is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
+LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
 
 #note[*Acceptance scenario.* Insert messages in one transaction, render the latest unread messages and update a badge in a later transaction. If the badge calculation fails, the original messages must remain available and the failure must be visible.]
 
@@ -230,7 +230,9 @@ Require an explicitly qualified trusted provider and a declared set of operation
 
 Classic and binary legacy values must preserve the Lua float subtype. Compact records must support required and optional declared float fields and allow their inclusion in covering projections. Existing integer values, keys and schemas retain their wire representation. A narrower Lua runtime must reject finite values it cannot represent exactly. Verify create, read, update, delete and reopen, and compare the native and portable compact layouts.
 
-== 0.4 development
+== 0.4 release candidate
+
+Run `make rc5-roundtrip` with the RC5 tag available for bidirectional checks on the shared database features. Use `spec/sdk/compat04.lua` to verify the earlier notification limits, nested inserts and handling of missing updates. A staging failure still aborts the enclosing transaction even when caught by the callback.
 An interrupted atomic import must expose no partial rows. An interrupted job must recover the last committed prefix and resume without duplicate inserts. The host regression suite exits during each kind of write and checks both after reopening. See #link("transactions04.pdf")[bulk transactions and recovery].
 
 Explicit chunk sizes must survive optimization. Automatic sizing can change only the next chunk on eligible native writers. A new checkpoint must commit with all its mutations and must roll back with them. An interrupted first update after two growing chunks must resume at the next uncommitted primary key. Verify with both encrypted host modules. Notification tracking must preserve changes under repeated updates, including a return to the original value.

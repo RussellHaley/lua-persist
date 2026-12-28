@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Sensitive memory", version:"0.4.0-dev")
+#show: template.with("Sensitive memory", version:"0.4.0rc1")
 #let tag(t) = text(fill:accent, weight:"bold")[#t]
 = Sizing a Sensitive session
 
@@ -65,4 +65,3 @@ source platform/host/env.sh
 python3 -B scripts/sensitive-runtime.py qualify --trials 8 \
   --budgets-kib 372 384 416 448 512 768 1024 2048
 ```
-

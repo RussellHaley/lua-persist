@@ -1,8 +1,8 @@
 # LuaPersist
 
-This branch develops 0.4.0. See [bulk transactions and recovery](docs/transactions04.typ). The last verified 0.3 checkpoint is `v0.3.0rc5`.
+**0.4 RC1** freezes the public Lua API for integration testing. Pin `v0.4.0rc1` and build the native modules from the same revision. See [bulk transactions and recovery](docs/transactions04.typ) and the [security profile matrix](docs/security04.typ).
 
-LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The 0.3 RC5 release candidate includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
+LuaPersist is a transactional record store for Lua 5.4 and 5.5. Define collections, query ordered indexes, observe live results and schedule durable reactions without switching languages. The SDK includes native LPS3 storage, SQLite and LMDB adapters, and portable memory and file providers.
 
 [Developer guide](docs/developer.typ) · [Architecture](docs/architecture.typ) · [Roadmap](docs/roadmap.typ) · [Security review](docs/memory-security-review.typ) · [Experiments](benchmarks/experiments.csv)
 
@@ -24,9 +24,16 @@ assert(messages:get(1)==nil)
 db:close()
 ```
 
-The local 0.3 checkpoint is `v0.3.0rc5`. Its rockspec is `lua-persist-0.3.0rc5-1.rockspec`. The next planned security-mode release is `0.4.0`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
+Install from the tagged checkout with `luarocks make lua-persist-0.4.0rc1-1.rockspec`. The rock installs Lua modules and documentation. Native adapters require a separate build. Use `make host` and put `./build/host/?.so` on `LUA_CPATH` for the regular host module. The benchmark's pool module simulates internal memory placement and must stay off production devices. For a local checkout of the current development SDK, use `luarocks make lua-persist-scm-1.rockspec`.
 
-The development SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
+### Upgrading from v0.3.0rc5
+
+- Back up the store and drain pending work before switching versions. Run `make rc5-roundtrip` with the RC5 tag available to check both directions on shared features. Restore the backup to roll back after adopting 0.4 jobs or streamed reactions. RC5 cannot manage those features.
+- Rebuild C integrations using the current headers, especially the Sensitive session descriptor and usage report. The Lua API freeze does not promise a stable C structure layout.
+- Ordinary writes remain atomic. To keep both RC5 change limits, pass `notifications={maxChanges=256,maxWrites=256}`. The default now allows larger transactions. Use a bounded reaction list or a durable stream for large changes.
+- Handset deployments still require separate qualification of memory placement, storage barriers and key custody.
+
+The SDK has four security profiles. Private provides allowlisted access to encrypted records. Sensitive requires a separately hosted Lua state with a bounded wiping allocator, with a measured increase in runtime and reserved memory. Secret requires a qualified provider and exposes only approved operations on opaque handles. See the [Sensitive benchmark](docs/sensitive-mode.typ) and [Secret provider contract](docs/secret-mode.typ) before choosing a profile.
 
 ## Verify and measure
 
@@ -37,6 +44,7 @@ The standalone host workflow has been exercised on Apple silicon. It needs Git, 
 | `make doctor` | Inspect host dependencies |
 | `make test` | Portable memory and file tests, syntax and packaging |
 | `make verify` | Six host providers, crash and pool recovery, documentation and report checks |
+| `make rc5-roundtrip` | Cross-version data and legacy reaction checks using the local RC5 tag |
 | `make verify-clean` | Clone local HEAD into a temporary checkout and run host checks, quick CRUD and lifecycle tests |
 | `make qualify` | Additional platform qualification with the separate handset checkout, NuttX simulator, Arm GCC and sanitizer tools |
 | `make benchmark-quick` | Eight engines, 1,000 messages, one smoke round |

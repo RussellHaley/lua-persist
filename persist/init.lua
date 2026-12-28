@@ -555,6 +555,11 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
     local k=source and source.before and source.key or key(self,id)
     local raw=source and source.raw or t:get(k)
     local old=source and source.before or (raw and self.decode(raw,id))
+    -- RC5 performed this lookup before staging an ordinary patch. A caller
+    -- may catch a miss and insert instead. Never exempt a failed write.
+    if not old and patch and not source and not db.policy then
+        return nil,expected and "PERSIST.CONFLICT" or "PERSIST.MISSING"
+    end
     if expected then assert(old and old.rev==expected,"PERSIST.CONFLICT") end
     if mode=="insert" then assert(not old,"PERSIST.DUPLICATE")
     else assert(old,"PERSIST.MISSING") end
@@ -706,11 +711,12 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
 end
 -- A caught write failure must not let a partially staged transaction commit.
 function C:_stage(id,data,mode,expected,scratch,patch)
-    local ok,r=pcall(stage,self,id,data,mode,expected,scratch,patch)
+    local ok,r,miss=pcall(stage,self,id,data,mode,expected,scratch,patch)
     if not ok then
         if self.db.writer then self.db.failed=true end
         error(r,0)
     end
+    if miss then error(miss,2) end
     return r
 end
 function C:insert(data) return self:_stage(data.id,data,"insert") end
@@ -763,7 +769,10 @@ function C:insertMany(n,fill,opts)
     local db=self.db
     if not db.writer then
         return db:transaction(function()
-            if math.type(n)=="integer" and n>256 and not db.watched[self.name] and not db.policy then
+            -- RC5 callers could raise maxChanges and write from the fill
+            -- callback. Such writes require full change tracking.
+            if math.type(n)=="integer" and n>256 and not db.explicitMaxChanges
+                and not db.watched[self.name] and not db.policy then
                 db.directChanges=self.name
             end
             return bulk(self,n,fill)

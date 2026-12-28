@@ -1,4 +1,4 @@
-"""Reconstruct each isolated SDK source tree from the final checkout."""
+"""Reconstruct each isolated SDK source tree from the pinned qualification sources."""
 from pathlib import Path
 import hashlib,shutil,subprocess as sp
 out=Path('build/handoff')
@@ -11,12 +11,16 @@ def digest(folder):
                 h.update(str(path.relative_to(folder)).encode()+b'\0'+path.read_bytes())
     return h.hexdigest()
 if __name__=='__main__':
-    prior=Path('.')
+    from history import stage_reference
+    prior=None
     for row in Path('spec/handoff/stages.txt').read_text().splitlines():
         name,expected=row.split()
         dest=out/name
-        for folder in ['native','persist']:
-            shutil.copytree(prior/folder,dest/folder,dirs_exist_ok=True)
+        if prior is None:
+            stage_reference(dest)
+        else:
+            for folder in ['native','persist']:
+                shutil.copytree(prior/folder,dest/folder,dirs_exist_ok=True)
         if name!='h12' or digest(dest)!=expected:
             src=Path('spec/scale/base.patch') if name=='h12' else Path('spec/handoff',name+'.patch')
             patch=src.resolve()

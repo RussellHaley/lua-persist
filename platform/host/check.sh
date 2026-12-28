@@ -25,6 +25,7 @@ case "$1" in
     regression)
         sh scripts/test.sh memory file tree mapped sqlite lmdb
         lua spec/sdk/example.lua
+        lua spec/sdk/compat04.lua
         export LUA_CPATH='./build/?.so;;'
         for provider in memory file tree mapped sqlite lmdb; do
             lua spec/sdk/hotpath04.lua "$provider" "build/hotpath-$provider"
