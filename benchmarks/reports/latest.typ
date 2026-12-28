@@ -1,172 +1,210 @@
 #import "../../docs/style.typ": *
-#show: template.with("Matched CRUD",version:"LPS3 / v2")
+#show: template.with("Matched CRUD",version:"LPS3 / v3")
 #set table(inset:3.5pt,stroke:(bottom:0.4pt + rgb("#c8d8d8")),fill:(_,y)=>if y==0 {rgb("#eaf5f2")})
 #show table: set text(size:9pt)
 = 100,000 messages
-#note[Contract v2 · 2026-12-27 · Apple M4 Max · 4db6d3d8c8]
-Times are medians of trial medians per whole group. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Only LP LZ4 + AES is encrypted. Repeated message bodies favor compression.
+#note[Contract v3 · 2026-12-27 · Apple M4 Max · ae23c1c1de]
+Times are per whole group. Each percentile is the median of that percentile across trials. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Mbed TLS and OpenSSL both use AES-256-GCM with LZ4. Mbed TLS is the ratio baseline. Repeated message bodies favor compression.
 == Reads, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*Random*],[*Last 20*],[*Phone*],[*20 IDs*],
-[*LP LZ4 + AES*],[*3.42*],[*3.25*],[*9.62*],[*6.29*],[*7.71*],
-[C SQLite],[5.58],[5.12],[8.92],[4.71],[6.42],
-[Lua SQLite],[6.38],[5.96],[15.71],[5.75],[8.00],
-[LP SQLite],[7.25],[7.71],[47.88],[12.04],[44.29],
-[LP LMDB],[4.04],[3.42],[38.33],[6.88],[38.00],
-[LP Native],[3.17],[3.00],[9.71],[4.21],[7.62],
-[LP LZ4],[4.29],[4.04],[9.71],[6.21],[7.58],)
+[*LP LZ4 + Mbed TLS*],[*8.08*],[*7.83*],[*9.77*],[*7.04*],[*7.60*],
+[LP LZ4 + OpenSSL],[3.31],[3.10],[9.73],[6.10],[7.60],
+[C SQLite],[4.71],[4.50],[7.54],[5.02],[5.42],
+[Lua SQLite],[6.06],[5.92],[14.94],[5.31],[6.79],
+[LP SQLite],[7.75],[6.71],[44.67],[10.67],[40.27],
+[LP LMDB],[3.83],[3.04],[37.94],[6.65],[37.23],
+[LP Native],[3.12],[2.83],[9.56],[3.96],[7.52],
+[LP LZ4],[4.08],[3.77],[9.54],[5.73],[7.46],)
 
 == Read groups, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,),
 [*Path*],[*100 gets*],[*100 batch*],[*1k gets*],[*1k batch*],
-[*LP LZ4 + AES*],[*323.75*],[*293.38*],[*1,322.29*],[*995.04*],
-[C SQLite],[539.38],[117.58],[4,305.71],[420.67],
-[Lua SQLite],[628.00],[163.25],[4,873.42],[794.88],
-[LP SQLite],[778.46],[245.92],[5,562.96],[1,226.00],
-[LP LMDB],[331.12],[163.38],[3,130.88],[1,365.92],
-[LP Native],[285.79],[250.29],[1,280.88],[929.04],
-[LP LZ4],[365.17],[332.21],[1,297.92],[961.25],)
+[*LP LZ4 + Mbed TLS*],[*799.44*],[*777.06*],[*1,438.52*],[*1,133.69*],
+[LP LZ4 + OpenSSL],[308.65],[274.42],[1,265.02],[953.81],
+[C SQLite],[490.60],[108.17],[3,704.23],[406.77],
+[Lua SQLite],[543.54],[153.17],[4,330.81],[786.62],
+[LP SQLite],[640.44],[232.88],[5,432.27],[1,210.10],
+[LP LMDB],[270.77],[152.31],[2,343.21],[1,396.25],
+[LP Native],[283.77],[247.42],[1,245.90],[915.83],
+[LP LZ4],[349.94],[317.52],[1,242.46],[958.38],)
 
 == Create, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*20*],[*100*],[*100 serial*],[*1,000*],
-[*LP LZ4 + AES*],[*219.54*],[*339.12*],[*1,544.00*],[*23,316.04*],[*14,073.08*],
-[C SQLite],[239.29],[288.83],[1,468.25],[24,333.83],[12,888.54],
-[Lua SQLite],[271.83],[275.96],[1,536.50],[28,286.54],[12,124.46],
-[LP SQLite],[292.04],[517.46],[2,459.58],[30,497.12],[24,426.08],
-[LP LMDB],[230.96],[313.33],[1,401.42],[22,176.58],[13,436.46],
-[LP Native],[157.04],[248.50],[1,392.67],[16,144.00],[11,147.96],
-[LP LZ4],[245.54],[353.92],[1,686.75],[21,306.88],[17,769.54],)
+[*LP LZ4 + Mbed TLS*],[*284.12*],[*450.02*],[*1,933.38*],[*28,436.60*],[*16,692.83*],
+[LP LZ4 + OpenSSL],[200.94],[343.56],[1,695.62],[19,992.50],[13,380.98],
+[C SQLite],[241.42],[264.31],[1,277.81],[23,805.60],[12,291.19],
+[Lua SQLite],[234.10],[258.50],[1,351.29],[23,779.15],[12,917.88],
+[LP SQLite],[285.56],[567.71],[2,313.44],[28,345.17],[22,320.50],
+[LP LMDB],[193.15],[290.79],[1,245.77],[17,807.65],[11,934.29],
+[LP Native],[150.04],[246.33],[1,372.50],[14,479.04],[10,694.00],
+[LP LZ4],[217.12],[348.71],[1,560.54],[20,223.27],[14,665.40],)
 
 #pagebreak()
 = 100,000 messages · mutations and resources
 == Update, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*20*],[*100*],[*100 serial*],[*1,000*],
-[*LP LZ4 + AES*],[*191.79*],[*350.21*],[*1,779.54*],[*19,093.67*],[*14,782.92*],
-[C SQLite],[230.88],[242.92],[1,146.71],[24,912.17],[9,969.58],
-[Lua SQLite],[246.96],[229.33],[1,162.79],[24,798.21],[9,830.83],
-[LP SQLite],[272.92],[451.67],[2,128.79],[27,933.00],[19,672.54],
-[LP LMDB],[177.67],[323.42],[1,736.54],[16,222.71],[14,752.12],
-[LP Native],[153.00],[319.38],[1,553.88],[15,308.42],[13,887.25],
-[LP LZ4],[201.38],[356.08],[2,008.79],[20,782.42],[18,448.62],)
+[*LP LZ4 + Mbed TLS*],[*236.27*],[*441.12*],[*2,185.56*],[*24,297.44*],[*17,247.17*],
+[LP LZ4 + OpenSSL],[179.96],[343.46],[1,687.60],[18,312.48],[13,865.73],
+[C SQLite],[211.77],[234.33],[1,083.96],[21,962.38],[9,792.48],
+[Lua SQLite],[222.48],[209.31],[1,136.40],[21,152.21],[9,639.87],
+[LP SQLite],[267.06],[430.29],[2,051.40],[25,550.50],[18,391.40],
+[LP LMDB],[152.31],[346.65],[1,520.83],[14,556.44],[13,608.94],
+[LP Native],[138.71],[328.10],[1,515.33],[13,440.69],[13,137.69],
+[LP LZ4],[177.60],[403.96],[1,937.96],[16,899.44],[15,205.46],)
 
 == Delete, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*20*],[*100*],[*100 serial*],[*1,000*],
-[*LP LZ4 + AES*],[*240.12*],[*372.33*],[*1,613.21*],[*22,105.08*],[*12,620.21*],
-[C SQLite],[242.42],[302.62],[1,454.08],[23,608.38],[13,915.00],
-[Lua SQLite],[290.62],[317.79],[1,571.75],[24,493.12],[12,692.17],
-[LP SQLite],[298.42],[484.08],[2,232.62],[29,182.83],[20,271.21],
-[LP LMDB],[228.08],[343.96],[1,573.67],[22,219.29],[12,647.83],
-[LP Native],[179.83],[277.88],[1,399.38],[18,573.25],[12,257.62],
-[LP LZ4],[233.62],[324.46],[1,825.62],[24,175.42],[16,527.21],)
+[*LP LZ4 + Mbed TLS*],[*293.21*],[*421.46*],[*2,015.73*],[*28,154.23*],[*15,136.44*],
+[LP LZ4 + OpenSSL],[222.04],[347.46],[1,536.00],[20,005.17],[12,356.71],
+[C SQLite],[220.98],[280.15],[1,274.31],[24,033.52],[12,455.58],
+[Lua SQLite],[220.44],[281.02],[1,400.08],[23,095.12],[11,959.06],
+[LP SQLite],[283.65],[440.60],[2,370.75],[28,219.02],[18,188.40],
+[LP LMDB],[222.15],[299.04],[1,161.04],[18,882.67],[10,743.02],
+[LP Native],[154.00],[295.87],[1,327.92],[17,303.63],[11,767.19],
+[LP LZ4],[208.98],[325.40],[1,637.33],[20,921.46],[13,396.75],)
 
 == Random single reads, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,),
 [*Path*],[*P50*],[*P95*],[*P99*],[*Worst*],
-[*LP LZ4 + AES*],[*3.25*],[*4.17*],[*7.75*],[*59.83*],
-[C SQLite],[5.12],[6.58],[9.71],[254.29],
-[Lua SQLite],[5.96],[7.79],[13.62],[59.96],
-[LP SQLite],[7.71],[10.67],[15.96],[1,010.58],
-[LP LMDB],[3.42],[4.62],[10.54],[54.04],
-[LP Native],[3.00],[3.75],[8.62],[97.21],
-[LP LZ4],[4.04],[5.12],[7.58],[51.71],)
+[*LP LZ4 + Mbed TLS*],[*7.83*],[*10.08*],[*21.50*],[*79.08*],
+[LP LZ4 + OpenSSL],[3.10],[4.15],[7.90],[59.17],
+[C SQLite],[4.50],[6.50],[8.88],[63.71],
+[Lua SQLite],[5.92],[9.31],[12.94],[78.29],
+[LP SQLite],[6.71],[9.02],[13.21],[76.88],
+[LP LMDB],[3.04],[4.19],[10.06],[47.29],
+[LP Native],[2.83],[3.67],[6.27],[50.88],
+[LP LZ4],[3.77],[4.92],[7.42],[82.50],)
+
+== Random batches of 100, µs
+#table(columns:(1.55fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,),
+[*Path*],[*P50*],[*P95*],[*P99*],[*Worst*],
+[*LP LZ4 + Mbed TLS*],[*777.06*],[*878.35*],[*1,121.04*],[*1,194.42*],
+[LP LZ4 + OpenSSL],[274.42],[357.15],[606.17],[691.83],
+[C SQLite],[108.17],[124.48],[132.19],[217.58],
+[Lua SQLite],[153.17],[172.12],[184.62],[219.54],
+[LP SQLite],[232.88],[314.17],[536.73],[2,111.46],
+[LP LMDB],[152.31],[235.06],[579.25],[612.88],
+[LP Native],[247.42],[335.40],[593.75],[1,805.04],
+[LP LZ4],[317.52],[401.46],[722.98],[7,761.67],)
 
 == Resources per process
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*RSS MiB*],[*Lua KiB*],[*SQL KiB*],[*Tree KiB*],[*Disk MiB*],
-[*LP LZ4 + AES*],[*7.42*],[*1,086.91*],[*–*],[*239.05*],[*6.48*],
-[C SQLite],[3.36],[–],[186.86],[–],[14.75],
-[Lua SQLite],[4.77],[186.63],[186.86],[–],[14.75],
-[LP SQLite],[6.42],[1,004.81],[159.70],[–],[21.64],
-[LP LMDB],[36.77],[1,037.17],[–],[–],[33.64],
-[LP Native],[5.27],[1,079.19],[–],[158.11],[21.45],
-[LP LZ4],[5.34],[1,077.43],[–],[174.76],[7.70],)
+[*LP LZ4 + Mbed TLS*],[*7.30*],[*1,085.56*],[*–*],[*239.66*],[*6.48*],
+[LP LZ4 + OpenSSL],[7.33],[1,082.14],[–],[239.05],[6.48],
+[C SQLite],[3.38],[–],[186.86],[–],[14.75],
+[Lua SQLite],[4.86],[178.43],[186.86],[–],[14.75],
+[LP SQLite],[6.55],[1,079.21],[159.70],[–],[21.64],
+[LP LMDB],[36.73],[1,049.87],[–],[–],[33.64],
+[LP Native],[5.30],[1,074.91],[–],[158.11],[21.45],
+[LP LZ4],[5.36],[1,053.52],[–],[174.77],[7.70],)
 
 Peaks overlap RSS. Disk is the final logical data file after deletes. A dash marks an unavailable component. The bounded owner reserves 384 KiB. Host RSS includes runtime and library pages. Worst is the maximum over all trials.
 #pagebreak()
 = 10,000 messages
-#note[Contract v2 · 2026-12-27 · Apple M4 Max · 4db6d3d8c8]
-Times are medians of trial medians per whole group. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Only LP LZ4 + AES is encrypted. Repeated message bodies favor compression.
+#note[Contract v3 · 2026-12-27 · Apple M4 Max · ae23c1c1de]
+Times are per whole group. Each percentile is the median of that percentile across trials. Single uses dispersed keys. Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. Writes of 100 and 1,000 use commits of 25. Serial commits every row. Mbed TLS and OpenSSL both use AES-256-GCM with LZ4. Mbed TLS is the ratio baseline. Repeated message bodies favor compression.
 == Reads, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*Random*],[*Last 20*],[*Phone*],[*20 IDs*],
-[*LP LZ4 + AES*],[*3.17*],[*3.04*],[*9.54*],[*2.42*],[*7.50*],
-[C SQLite],[3.88],[3.83],[7.21],[3.62],[6.04],
-[Lua SQLite],[4.54],[4.42],[13.67],[3.92],[5.92],
-[LP SQLite],[6.00],[5.71],[43.29],[10.92],[38.88],
-[LP LMDB],[2.58],[2.25],[36.62],[5.88],[35.17],
-[LP Native],[2.04],[2.00],[9.17],[3.71],[7.04],
-[LP LZ4],[2.50],[2.46],[9.25],[4.42],[7.12],)
+[*LP LZ4 + Mbed TLS*],[*7.56*],[*7.69*],[*9.67*],[*2.42*],[*7.71*],
+[LP LZ4 + OpenSSL],[2.83],[2.85],[9.56],[2.42],[7.67],
+[C SQLite],[4.15],[3.73],[6.83],[3.29],[4.83],
+[Lua SQLite],[4.21],[4.71],[13.62],[4.06],[6.19],
+[LP SQLite],[6.67],[6.31],[42.38],[10.83],[39.38],
+[LP LMDB],[2.67],[2.31],[36.08],[5.62],[35.69],
+[LP Native],[1.85],[1.96],[9.15],[3.48],[7.10],
+[LP LZ4],[2.38],[2.46],[9.35],[4.46],[7.17],)
 
 == Read groups, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,),
 [*Path*],[*100 gets*],[*100 batch*],[*1k gets*],[*1k batch*],
-[*LP LZ4 + AES*],[*296.54*],[*263.58*],[*1,314.17*],[*981.04*],
-[C SQLite],[386.62],[84.79],[3,273.46],[391.42],
-[Lua SQLite],[494.96],[126.88],[4,365.38],[762.00],
-[LP SQLite],[600.42],[184.17],[5,335.08],[1,180.25],
-[LP LMDB],[222.33],[129.67],[2,276.54],[1,354.12],
-[LP Native],[198.38],[169.17],[1,286.08],[961.25],
-[LP LZ4],[242.83],[212.08],[1,284.92],[952.92],)
+[*LP LZ4 + Mbed TLS*],[*726.69*],[*700.08*],[*1,443.85*],[*1,139.96*],
+[LP LZ4 + OpenSSL],[277.19],[242.94],[1,257.60],[951.38],
+[C SQLite],[369.75],[80.33],[3,702.06],[384.31],
+[Lua SQLite],[451.31],[122.85],[3,748.25],[779.77],
+[LP SQLite],[570.85],[176.38],[4,912.94],[1,149.23],
+[LP LMDB],[218.06],[130.23],[2,262.87],[1,329.00],
+[LP Native],[191.77],[160.81],[1,241.21],[933.29],
+[LP LZ4],[240.94],[207.56],[1,259.04],[924.58],)
 
 == Create, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*20*],[*100*],[*100 serial*],[*1,000*],
-[*LP LZ4 + AES*],[*244.12*],[*317.75*],[*1,505.50*],[*24,738.29*],[*12,716.92*],
-[C SQLite],[275.75],[346.88],[1,512.54],[28,237.83],[14,128.00],
-[Lua SQLite],[283.88],[339.00],[1,551.62],[30,379.62],[13,974.92],
-[LP SQLite],[320.21],[548.08],[2,554.50],[34,353.04],[22,687.33],
-[LP LMDB],[158.42],[234.83],[1,019.25],[16,872.25],[10,769.38],
-[LP Native],[161.96],[277.83],[1,286.50],[16,892.67],[11,626.96],
-[LP LZ4],[221.04],[322.67],[1,658.25],[19,732.38],[12,267.04],)
+[*LP LZ4 + Mbed TLS*],[*252.35*],[*315.85*],[*1,552.69*],[*23,658.00*],[*13,301.71*],
+[LP LZ4 + OpenSSL],[198.35],[250.44],[1,213.71],[17,592.27],[10,452.83],
+[C SQLite],[219.83],[275.08],[1,085.79],[24,757.62],[11,752.04],
+[Lua SQLite],[216.98],[270.52],[1,144.08],[25,224.71],[12,464.04],
+[LP SQLite],[283.06],[433.27],[2,140.79],[28,806.54],[18,959.25],
+[LP LMDB],[134.04],[229.77],[1,032.54],[14,331.77],[10,102.92],
+[LP Native],[141.33],[242.67],[1,116.65],[15,066.10],[10,449.77],
+[LP LZ4],[171.02],[275.12],[1,323.63],[16,614.88],[10,170.52],)
 
 #pagebreak()
 = 10,000 messages · mutations and resources
 == Update, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*20*],[*100*],[*100 serial*],[*1,000*],
-[*LP LZ4 + AES*],[*211.25*],[*364.46*],[*1,866.92*],[*20,633.17*],[*14,101.42*],
-[C SQLite],[235.67],[320.88],[1,247.75],[25,203.58],[11,342.21],
-[Lua SQLite],[254.38],[259.67],[1,231.92],[27,260.96],[11,637.62],
-[LP SQLite],[314.08],[515.96],[2,835.71],[29,115.42],[23,246.50],
-[LP LMDB],[140.00],[289.96],[1,350.62],[14,401.79],[13,677.96],
-[LP Native],[145.62],[296.04],[1,527.46],[14,613.25],[14,366.08],
-[LP LZ4],[172.67],[305.17],[1,821.29],[16,968.00],[14,425.54],)
+[*LP LZ4 + Mbed TLS*],[*226.67*],[*352.00*],[*1,779.52*],[*20,974.48*],[*13,769.19*],
+[LP LZ4 + OpenSSL],[175.08],[283.81],[1,439.23],[16,076.62],[11,730.33],
+[C SQLite],[182.58],[202.98],[986.58],[21,358.75],[9,609.08],
+[Lua SQLite],[219.98],[220.94],[982.35],[21,060.44],[9,085.54],
+[LP SQLite],[243.73],[430.25],[1,933.38],[25,107.79],[18,029.06],
+[LP LMDB],[127.10],[291.67],[1,329.29],[11,658.54],[12,275.77],
+[LP Native],[130.81],[277.48],[1,329.46],[13,161.92],[13,002.12],
+[LP LZ4],[137.50],[272.19],[1,502.54],[13,566.96],[12,800.73],)
 
 == Delete, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*20*],[*100*],[*100 serial*],[*1,000*],
-[*LP LZ4 + AES*],[*220.25*],[*312.54*],[*1,517.12*],[*21,655.21*],[*10,974.38*],
-[C SQLite],[261.79],[361.38],[1,697.79],[28,410.00],[13,939.42],
-[Lua SQLite],[265.38],[331.62],[1,500.62],[29,332.92],[15,806.75],
-[LP SQLite],[320.00],[523.00],[2,272.54],[32,599.00],[20,355.71],
-[LP LMDB],[168.00],[238.50],[1,052.25],[16,151.58],[9,797.25],
-[LP Native],[168.21],[278.29],[1,381.12],[18,490.21],[14,168.71],
-[LP LZ4],[192.08],[288.71],[1,719.08],[22,169.67],[13,605.25],)
+[*LP LZ4 + Mbed TLS*],[*236.90*],[*326.04*],[*1,605.10*],[*23,373.69*],[*11,188.60*],
+[LP LZ4 + OpenSSL],[181.29],[249.52],[1,222.42],[16,970.15],[9,049.94],
+[C SQLite],[235.29],[258.02],[1,126.98],[22,415.48],[12,034.69],
+[Lua SQLite],[214.79],[261.44],[1,411.27],[23,810.40],[11,738.79],
+[LP SQLite],[257.48],[417.35],[1,899.60],[28,887.48],[17,076.08],
+[LP LMDB],[157.58],[232.04],[984.79],[13,879.02],[9,084.25],
+[LP Native],[147.96],[244.00],[1,270.23],[16,543.90],[11,452.90],
+[LP LZ4],[164.50],[249.00],[1,391.38],[16,818.96],[11,079.44],)
 
 == Random single reads, µs
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,),
 [*Path*],[*P50*],[*P95*],[*P99*],[*Worst*],
-[*LP LZ4 + AES*],[*3.04*],[*3.54*],[*7.29*],[*41.67*],
-[C SQLite],[3.83],[8.71],[12.17],[116.96],
-[Lua SQLite],[4.42],[8.88],[11.67],[77.42],
-[LP SQLite],[5.71],[7.58],[15.12],[120.38],
-[LP LMDB],[2.25],[2.88],[9.75],[48.38],
-[LP Native],[2.00],[2.42],[5.62],[49.54],
-[LP LZ4],[2.46],[2.88],[6.50],[44.58],)
+[*LP LZ4 + Mbed TLS*],[*7.69*],[*9.21*],[*11.44*],[*48.12*],
+[LP LZ4 + OpenSSL],[2.85],[3.27],[6.33],[40.58],
+[C SQLite],[3.73],[7.46],[8.83],[85.04],
+[Lua SQLite],[4.71],[8.75],[11.38],[47.92],
+[LP SQLite],[6.31],[9.54],[12.10],[110.96],
+[LP LMDB],[2.31],[3.10],[9.04],[45.88],
+[LP Native],[1.96],[2.25],[5.38],[40.08],
+[LP LZ4],[2.46],[2.88],[6.12],[42.50],)
+
+== Random batches of 100, µs
+#table(columns:(1.55fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,),
+[*Path*],[*P50*],[*P95*],[*P99*],[*Worst*],
+[*LP LZ4 + Mbed TLS*],[*700.08*],[*789.25*],[*994.33*],[*1,038.12*],
+[LP LZ4 + OpenSSL],[242.94],[321.06],[545.85],[557.88],
+[C SQLite],[80.33],[88.83],[93.65],[121.25],
+[Lua SQLite],[122.85],[136.04],[142.56],[153.79],
+[LP SQLite],[176.38],[257.29],[488.02],[508.08],
+[LP LMDB],[130.23],[216.40],[432.92],[471.58],
+[LP Native],[160.81],[242.69],[472.58],[510.71],
+[LP LZ4],[207.56],[289.44],[523.35],[568.17],)
 
 == Resources per process
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*RSS MiB*],[*Lua KiB*],[*SQL KiB*],[*Tree KiB*],[*Disk MiB*],
-[*LP LZ4 + AES*],[*7.36*],[*1,082.42*],[*–*],[*226.98*],[*0.70*],
-[C SQLite],[3.42],[–],[186.86],[–],[1.40],
-[Lua SQLite],[4.70],[177.13],[186.86],[–],[1.40],
-[LP SQLite],[6.52],[1,072.34],[156.19],[–],[1.97],
-[LP LMDB],[7.58],[1,047.17],[–],[–],[3.53],
-[LP Native],[5.25],[1,071.88],[–],[154.09],[2.12],
-[LP LZ4],[5.28],[1,026.19],[–],[170.73],[0.74],)
+[*LP LZ4 + Mbed TLS*],[*7.27*],[*1,072.99*],[*–*],[*227.59*],[*0.70*],
+[LP LZ4 + OpenSSL],[7.20],[1,052.55],[–],[226.98],[0.70],
+[C SQLite],[3.33],[–],[186.86],[–],[1.40],
+[Lua SQLite],[4.69],[200.29],[186.86],[–],[1.40],
+[LP SQLite],[6.45],[1,071.66],[156.19],[–],[1.97],
+[LP LMDB],[7.46],[1,040.61],[–],[–],[3.53],
+[LP Native],[5.10],[1,079.35],[–],[154.09],[2.12],
+[LP LZ4],[5.31],[1,051.79],[–],[170.74],[0.74],)
 
 Peaks overlap RSS. Disk is the final logical data file after deletes. A dash marks an unavailable component. The bounded owner reserves 384 KiB. Host RSS includes runtime and library pages. Worst is the maximum over all trials.
 #pagebreak()
@@ -175,31 +213,33 @@ Ratios divide the row’s median latency by encrypted native LuaPersist for the 
 == 100,000 messages
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*Last 20*],[*100 gets*],[*100 batch*],[*Gets/s*],
-[*LP LZ4 + AES*],[*1.00*],[*1.00*],[*1.00*],[*1.00*],[*282,600*],
-[C SQLite],[1.63],[0.93],[1.67],[0.40],[188,065],
-[Lua SQLite],[1.87],[1.63],[1.94],[0.56],[153,292],
-[LP SQLite],[2.12],[4.97],[2.40],[0.84],[127,125],
-[LP LMDB],[1.18],[3.98],[1.02],[0.56],[270,656],
-[LP Native],[0.93],[1.01],[0.88],[0.85],[318,763],
-[LP LZ4],[1.26],[1.01],[1.13],[1.13],[258,859],)
+[*LP LZ4 + Mbed TLS*],[*1.00*],[*1.00*],[*1.00*],[*1.00*],[*118,992*],
+[LP LZ4 + OpenSSL],[0.41],[1.00],[0.39],[0.35],[295,308],
+[C SQLite],[0.58],[0.77],[0.61],[0.14],[207,966],
+[Lua SQLite],[0.75],[1.53],[0.68],[0.20],[160,925],
+[LP SQLite],[0.96],[4.57],[0.80],[0.30],[138,704],
+[LP LMDB],[0.47],[3.88],[0.34],[0.20],[303,839],
+[LP Native],[0.39],[0.98],[0.35],[0.32],[338,516],
+[LP LZ4],[0.51],[0.98],[0.44],[0.41],[266,412],)
 
 == 10,000 messages
 #table(columns:(1.55fr,1fr,1fr,1fr,1fr,1fr,),align:(left,right,right,right,right,right,),
 [*Path*],[*Single*],[*Last 20*],[*100 gets*],[*100 batch*],[*Gets/s*],
-[*LP LZ4 + AES*],[*1.00*],[*1.00*],[*1.00*],[*1.00*],[*316,890*],
-[C SQLite],[1.22],[0.76],[1.30],[0.32],[203,629],
-[Lua SQLite],[1.43],[1.43],[1.67],[0.48],[197,157],
-[LP SQLite],[1.90],[4.54],[2.02],[0.70],[161,732],
-[LP LMDB],[0.82],[3.84],[0.75],[0.49],[394,855],
-[LP Native],[0.65],[0.96],[0.67],[0.64],[456,327],
-[LP LZ4],[0.79],[0.97],[0.82],[0.80],[378,819],)
+[*LP LZ4 + Mbed TLS*],[*1.00*],[*1.00*],[*1.00*],[*1.00*],[*132,960*],
+[LP LZ4 + OpenSSL],[0.37],[0.99],[0.38],[0.35],[340,773],
+[C SQLite],[0.55],[0.71],[0.51],[0.11],[224,580],
+[Lua SQLite],[0.56],[1.41],[0.62],[0.18],[195,669],
+[LP SQLite],[0.88],[4.38],[0.79],[0.25],[147,551],
+[LP LMDB],[0.35],[3.73],[0.30],[0.19],[384,170],
+[LP Native],[0.25],[0.95],[0.26],[0.23],[472,432],
+[LP LZ4],[0.31],[0.97],[0.33],[0.30],[385,460],)
 
 == Additional measurements
 The summary JSON records minimum and maximum whole-phase times, component peaks and counts per second. Native bytes issued include metadata and journal activity. SQL and LMDB write measurements are unavailable on this host path. Absolute file size measures logical extent after deletion.
-Run the independent SDK lifecycle workload to examine forced collection, observation, authorization, bounded compaction and cache purges. Those timings are outside the seven-engine contract.
+Run the independent SDK lifecycle workload to examine forced collection, observation, authorization, bounded compaction and cache purges. Those timings are outside the eight-engine contract.
 #pagebreak()
 = Reading these results
-The full run rotates all seven engines through seven positions at each size. Quick and scale are single-round checks. Fresh processes use private stores and disposable encryption keys. Each phase of the CRUD extension closes and reopens the store for verification outside the timed interval.
+The full run rotates all eight engines through eight positions at each size. Quick and scale are single-round checks. Fresh processes use private stores and disposable encryption keys. Each phase of the CRUD extension closes and reopens the store for verification outside the timed interval.
 Latest 20 measures descending retrieval. Write groups touch new test records. Updates change the read flag. Deletes remove the same IDs. A random-100 batch uses one read transaction. The 1,000-row batch uses four groups of 250.
 A one-sample bulk phase cannot estimate a tail. The raw CSV includes counts, per-process percentiles, elapsed times and measured native writes. The summary adds groups per second. Garbage collector pauses and cross-provider write amplification are unavailable in this contract. See benchmarks/specification.typ for detailed limitations.
-#raw("{\n  \"mode\": \"full\",\n  \"revision\": \"4db6d3d8c8baa197dbbacb872b12d685cd1df0c9\",\n  \"os\": \"macOS-26.6.2-arm64-arm-64bit-Mach-O\",\n  \"cpu\": \"Apple M4 Max\",\n  \"libraries\": {\n    \"lua\": \"5.5.1\",\n    \"sqlite3\": \"3.55.0\",\n    \"libzstd\": \"1.6.0\",\n    \"openssl\": \"3.5.10\"\n  },\n  \"compiler\": \"Apple clang version 21.0.0 (clang-2100.4.1.1)\",\n  \"utc\": \"2026-12-27T06:34:10.446828+00:00\",\n  \"sha256\": \"3178996292c527314117cdd6d380f4e41bd264902872f3590f1b58a893bcb06b\"\n}",block:true)
+#raw("{\n  \"mode\": \"full\",\n  \"revision\": \"ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4\",\n  \"os\": \"macOS-26.6.2-arm64-arm-64bit-Mach-O\",\n  \"cpu\": \"Apple M4 Max\",\n  \"libraries\": {\n    \"lua\": \"5.5.1\",\n    \"sqlite3\": \"3.55.0\",\n    \"libzstd\": \"1.6.0\",\n    \"openssl\": \"3.5.10\"\n  },\n  \"compiler\": \"Apple clang version 21.0.0 (clang-2100.4.1.1)\",\n  \"utc\": \"2026-12-27T07:07:49.251292+00:00\",\n  \"sha256\": \"946b8eb1e13838947530d5227dbad513a8c10d687e2bf003489088d9870aa3ef\"\n}",block:true)

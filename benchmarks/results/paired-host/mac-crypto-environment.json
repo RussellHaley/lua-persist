@@ -1,0 +1,36 @@
+{
+  "contract": "crypto-lps3-v1",
+  "utc": "2026-12-27T07:16:18.956271+00:00",
+  "revision": "ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4",
+  "dirty": false,
+  "os": "macOS-26.6.2-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "mbedtls_revision": "82e69999f91126589a28b70dd75b69fbcabe2711",
+  "compiler": "Apple clang version 21.0.0 (clang-2100.4.1.1)",
+  "openssl": "3.5.10",
+  "lua": "5.5.1",
+  "rows": 10000,
+  "trials": 7,
+  "sources": {
+    "benchmarks/crypto_provider.py": "d484e68fdfdd4b9a328e50da33685d0b5043f379ee619a7b079723c0fc994f47",
+    "benchmarks/crypto_provider.c": "cd29237ac018f5a8261776de488855f50ff6456a5627208849a23dd851b69623",
+    "benchmarks/crypto_workload.lua": "33c303bc2e3cb424b22bab0da4d880a2481c73cac3c8344f7951969628f12550",
+    "benchmarks/crypto_stack_runner.c": "f7b89a10749182c9f78762a416462349a5bf4037cb6642eaf248ddccdaa81d3b",
+    "benchmarks/workloads/runner.c": "f5bcc128807e9c2e9831819633cab46b82570bca6071fa247480f8cf60d8ed31",
+    "benchmarks/workloads/meter.h": "1071ef3b3bc3e620d2adfa82afa9e44055f4080d064be3fe385ce17ba3729094",
+    "native/tree.c": "d9dd6b335acf90b404ba26b3ff683d3fe2d97270488bcc8a2569e98d7e225f1a",
+    "native/frames.inc": "be06b1e0f46c3dd2f0c286ce24ff4617ef0ddb6024e64991facc0e2bb8f70ae3",
+    "native/lp_mbed_config.h": "b60d319ce67d2cc886a79498a2c60af66883a175fbfc0dcd36f40b65cc88f3dd",
+    "platform/host/binding.c": "c683b476b61e8640017a74663baa2b1788bcc41854245d5298abf4df0d1c3b2e"
+  },
+  "stack_usage": {
+    "block_cipher.su": "build/study/deps/mbedtls/library/block_cipher.c:52:mbedtls_block_cipher_free\t32\tstatic\nbuild/study/deps/mbedtls/library/block_cipher.c:86:mbedtls_block_cipher_setup\t16\tstatic\nbuild/study/deps/mbedtls/library/block_cipher.c:126:mbedtls_block_cipher_setkey\t0\tstatic\nbuild/study/deps/mbedtls/library/block_cipher.c:168:mbedtls_block_cipher_encrypt\t0\tstatic\n",
+    "constant_time.su": "build/study/deps/mbedtls/library/constant_time.c:67:mbedtls_ct_memcmp\t0\tstatic\nbuild/study/deps/mbedtls/library/constant_time.c:169:mbedtls_ct_memcpy_if\t0\tstatic\nbuild/study/deps/mbedtls/library/constant_time.c:214:mbedtls_ct_memcpy_offset\t48\tstatic\n",
+    "crypto_provider.su": "benchmarks/crypto_provider.c:102:luaopen_crypto_provider\t32\tstatic\nbenchmarks/crypto_provider.c:69:key\t64\tstatic\nbenchmarks/crypto_provider.c:96:stats\t32\tstatic\nbenchmarks/crypto_provider.c:64:finalize\t32\tstatic\nbenchmarks/crypto_provider.c:23:valid\t0\tstatic\nbenchmarks/crypto_provider.c:27:frame\t128\tstatic\n",
+    "gcm.su": "build/study/deps/mbedtls/library/gcm.c:81:mbedtls_gcm_init\t0\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:192:mbedtls_gcm_setkey\t80\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:409:mbedtls_gcm_starts\t80\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:377:gcm_mult\t0\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:499:mbedtls_gcm_update_ad\t48\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:596:mbedtls_gcm_update\t112\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:566:gcm_mask\t64\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:682:mbedtls_gcm_finish\t64\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:735:mbedtls_gcm_crypt_and_tag\t128\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:770:mbedtls_gcm_auth_decrypt\t96\tstatic\nbuild/study/deps/mbedtls/library/gcm.c:802:mbedtls_gcm_free\t32\tstatic\n",
+    "aes.su": "build/study/deps/mbedtls/library/aes.c:552:mbedtls_aes_init\t0\tstatic\nbuild/study/deps/mbedtls/library/aes.c:557:mbedtls_aes_free\t0\tstatic\nbuild/study/deps/mbedtls/library/aes.c:636:mbedtls_aes_setkey_enc\t0\tstatic\nbuild/study/deps/mbedtls/library/aes.c:749:mbedtls_aes_setkey_dec\t336\tstatic\nbuild/study/deps/mbedtls/library/aes.c:944:mbedtls_internal_aes_encrypt\t48\tstatic\nbuild/study/deps/mbedtls/library/aes.c:1006:mbedtls_internal_aes_decrypt\t48\tstatic\nbuild/study/deps/mbedtls/library/aes.c:1085:mbedtls_aes_crypt_ecb\t16\tstatic\n",
+    "platform_util.su": "build/study/deps/mbedtls/library/platform_util.c:94:mbedtls_platform_zeroize\t32\tstatic\nbuild/study/deps/mbedtls/library/platform_util.c:139:mbedtls_zeroize_and_free\t32\tstatic\n"
+  },
+  "stack_method": "Runtime watermark of a 256 KiB colored pthread stack; includes library calls and profiling.",
+  "static_stack_limit": "Compiler per-function frames for provider/Mbed only; excludes library call chains."
+}

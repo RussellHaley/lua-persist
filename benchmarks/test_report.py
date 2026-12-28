@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory() as work:
         row[i]='0'
         reject([lines[0],','.join(row),*lines[2:]])
     if meta['contract']==3:
+        path.write_bytes((PUBLISHED/path.name).read_bytes())
         altered=dict(meta,dependencies={})
         (folder/'environment.json').write_text(json.dumps(altered))
         try:validate(folder)

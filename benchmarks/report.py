@@ -82,6 +82,9 @@ def tables(data,contract,md=False):
         parts.append(table(title,headers,lambda e:[f"{data[e][o]['p50_ns']/1000:,.2f}" for o in ops],md,contract))
     parts.append(table('Random single reads, µs',['P50','P95','P99','Worst'],lambda e:[
         f"{data[e]['random'][k+'_ns']/1000:,.2f}" for k in ('p50','p95','p99','max')],md,contract))
+    if contract==3:
+        parts.append(table('Random batches of 100, µs',['P50','P95','P99','Worst'],lambda e:[
+            f"{data[e]['many100'][k+'_ns']/1000:,.2f}" for k in ('p50','p95','p99','max')],md,contract))
     def resources(e):
         row=data[e]['get']
         return [f'{row[k]/div:,.2f}' if row[k] else '–' for k,div in (
@@ -93,7 +96,9 @@ def tables(data,contract,md=False):
 def render(meta,results):
     contract=meta['contract']
     origin=f"Contract v{contract} · {meta['utc'][:10]} · {meta['cpu']} · {meta['revision'][:10]}"+(' (modified)' if meta['dirty'] else '')
-    guide=('Times are medians of trial medians per whole group. Single uses dispersed keys. '
+    guide=(('Times are medians of trial medians per whole group. ' if contract==2 else
+            'Times are per whole group. Each percentile is the median of that percentile across trials. ')
+           +'Single uses dispersed keys. '
            'Last 20 retrieves the newest full rows. Both random-100 paths use identical IDs. '
            'Writes of 100 and 1,000 use commits of 25. Serial commits every row. '
            +('Only LP LZ4 + AES is encrypted. ' if contract==2 else

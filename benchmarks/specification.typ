@@ -34,7 +34,7 @@ Each TIME row contains group count, total nanoseconds, nearest-rank p50, p95 and
 Only publish a validated clean full run with `make update-readme`. Compare against the previous published run first with `make benchmark-compare`. A new method needs a new version and baseline. The explicit `publish-new-series` command accepts only the v2 to v3 transition after the prior results have been archived at `benchmarks/results/matched-v2`. Ordinary publication rejects changes to the contract or comparison environment. The v2 archive remains independently validatable. Never combine the ten-phase historical study, the eleven-phase matched32 archive and the thirty-phase contracts into a single time series.
 #pagebreak()
 = Separate SDK lifecycle measurements
-The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes with the bounded pool. It writes `build/benchmarks/sdk/lifecycle.csv`. Each trial processes 1,000 initial rows and measures operations separately from the provider comparison.
+The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes per provider with the bounded pool and alternates provider order. It writes `build/benchmarks/sdk/lifecycle.csv`. Each trial processes 1,000 initial rows and measures operations separately from the provider comparison.
 
 #table(columns:(1fr,2.4fr),
 [*Phase*],[*Meaning*],
@@ -49,13 +49,13 @@ The `make benchmark-sdk` command uses seven fresh encrypted LPS3 processes with 
 
 Heap columns show live Lua bytes before, after and following one forced full collection per phase. Forced collection time is recorded outside timed operations and differs from automatic pauses. Native peak and cumulative issued bytes are per owner and reset at reopen. The policy owner does not expose internal counters. Negative sentinels mark unavailable counters. RSS and process Lua peak repeat across a trial. Lifecycle observations use no SQL equivalent and remain outside the main comparison.
 
-The million-row check separately runs the encrypted thirty-phase workload once. It uses 1,000 contacts and 1,000 jobs. The compact plaintext configurations have lower size ceilings. See `build/benchmarks/scale/million.log` for timing and resource fields. Treat one trial as a capacity check.
+The million-row check separately runs the encrypted thirty-phase workload once per provider. It uses 1,000 contacts and 1,000 jobs. The compact plaintext configurations have lower size ceilings. See `build/benchmarks/scale/million-mbedtls.log` and `million-openssl.log` for timing and resource fields. Treat each trial as a capacity check.
 
 
 == Separate numeric field measurements
 
-Run `make benchmark-types` for the paired integer and float workload. Both arms exercise the same SDK operations and retain the same integer IDs and sort keys. The changed payload field uses either a signed 32-bit integer or a Lua float. This suite measures the cost of that choice in managed records. The matched contract continues to measure the existing inbox workload. See `docs/benchmark-refresh.typ` for the type workload, results and evidence paths.
+Run `make benchmark-types` for the paired integer and float workload. The integer and float cases exercise the same SDK operations and retain the same integer IDs and sort keys. The changed payload field uses either a signed 32-bit integer or a Lua float. This suite measures the cost of that choice in managed records. The matched contract continues to measure the existing inbox workload. See `docs/benchmark-refresh.typ` for the type workload, results and evidence paths.
 
 == Random batch read profiling
 
-Run `make benchmark-read-profile` to profile the encrypted 32-page inbox and the resident compact decoder. This diagnostic builds a separate inbox-only fixture and retains the matched random-100 ID schedule. Compare key construction, raw lookups, resident decoding and the public SDK call as separate measurements. See `docs/read-profile.typ` for methods, paired results and fixture caveats.
+Run `make benchmark-read-profile` to profile the encrypted 32-page inbox and the resident compact decoder. This diagnostic builds a separate inbox-only fixture and retains the matched random-100 ID schedule. Both crypto providers read the same seeded file. Compare key construction, raw lookups, resident decoding and the public SDK call as separate measurements. See `docs/read-profile.typ` for methods, paired results and fixture caveats.

@@ -1,0 +1,28 @@
+{
+  "rows": 10000,
+  "provider": "openssl",
+  "revision": "ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4",
+  "configuration": "encrypted LPS3 AES-256-GCM LZ4 RAM32, 20 rows, journal-free",
+  "downtime_seconds": 6.630840875208378,
+  "initial_bytes": 562176,
+  "final_bytes": 1400832,
+  "sampled_peak_combined_bytes": 1400832,
+  "sampled_scratch_above_initial": 838656,
+  "child_maxrss": 6750208,
+  "maxrss_units": "bytes on macOS; KiB on Linux; includes seed child",
+  "output": [
+    "PHASE copy 2880",
+    "PHASE primary 786910",
+    "PHASE links 1577455",
+    "PHASE extra 2222985",
+    "PHASE index 2734219",
+    "PHASE primary 3725723",
+    "PHASE links 4500132",
+    "PHASE extra 5134516",
+    "PHASE index 5635197",
+    "PHASE verified 6617957",
+    "PHASE verified 6618452",
+    "RESULT steps=5506 native_peak=176824 lua_sample_peak=571010 issued_bytes=58302464 elapsed_us=6618454"
+  ],
+  "limitations": "Single process trial; disk sampled at 50ms; no physical write or hardware barriers measured. Source frozen throughout. No queue or journal workload."
+}

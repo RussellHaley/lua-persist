@@ -41,3 +41,5 @@ Random batch read attribution,read-profile,benchmark-read-profile,Use one-pass b
 Encrypted page fetch,page-fetch,benchmarks/read_profile.py,Reuse the fetched OpenSSL AES-GCM implementation per key-file owner,Paired encrypted RAM32 measurements with identical stores
 Mac and NuttX crypto providers,crypto-provider,benchmark-crypto-mac,Compare matched OpenSSL and Mbed TLS on Mac then exercise the actual NuttX handset callback,Synthetic 10000-row encrypted LPS3 with seven runs per path
 NuttX WolfCrypt and hardware AES,wolfcrypt,benchmark-wolfcrypt,Compare software AES-GCM providers through the same simulator,Seven paired NuttX trials plus U5 HAL compile and chip review
+Paired standalone host,paired-host-benchmarks,benchmark-full,Use Mbed TLS as the encrypted baseline with OpenSSL alongside,128 rotated matched trials plus paired host diagnostics
+Mac Mbed TLS ARM acceleration,mbedtls-arm-page-fetch,benchmarks/mbedtls_arm.py,Adopt for supported Apple Silicon key-file builds,Six rotations per size and an independent 10000-row repeat

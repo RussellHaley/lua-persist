@@ -122,7 +122,7 @@ Call dispatch periodically. Drain to zero before shutdown, then close subscripti
   [`make lmdb`],[Git, C compiler, Lua headers and pkg-config or `LUA_INCLUDE`. Fetch pinned LMDB 0.9.33 into the ignored build directory and run the host suite.],
   [`make nuttx`],[Python with pexpect and a built NuttX simulator with Lua and a working-directory mount at `/data`. Override `PYTHON` and `NUTTX_SIM` for other layouts.],
   [`make sanitize`],[Clang sanitizer support and the phone project’s Lua 5.4 sources. Set `LUA_SRC` for a separate checkout.],
-  [`make docs`, `make verify`],[Compile the guides and research reports. Verify runs host regression, recovery and report checks. See `platform/qualification.typ` for platform checks and `benchmarks/specification.typ` for the current seven-engine workflow.],
+  [`make docs`, `make verify`],[Compile the guides and research reports. Verify runs host regression, recovery and report checks. See `platform/qualification.typ` for platform checks and `benchmarks/specification.typ` for the current eight-engine workflow.],
 )
 
 == Configure limits

@@ -1,0 +1,28 @@
+{
+  "rows": 10000,
+  "provider": "mbedtls",
+  "revision": "ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4",
+  "configuration": "encrypted LPS3 AES-256-GCM LZ4 RAM32, 20 rows, journal-free",
+  "downtime_seconds": 8.966498542111367,
+  "initial_bytes": 562176,
+  "final_bytes": 1395712,
+  "sampled_peak_combined_bytes": 1395712,
+  "sampled_scratch_above_initial": 833536,
+  "child_maxrss": 6815744,
+  "maxrss_units": "bytes on macOS; KiB on Linux; includes seed child",
+  "output": [
+    "PHASE copy 114681",
+    "PHASE primary 1065235",
+    "PHASE links 3237064",
+    "PHASE extra 3944795",
+    "PHASE index 4514739",
+    "PHASE primary 5629020",
+    "PHASE links 6501080",
+    "PHASE extra 7210667",
+    "PHASE index 7774942",
+    "PHASE verified 8904420",
+    "PHASE verified 8904953",
+    "RESULT steps=5506 native_peak=177440 lua_sample_peak=722996 issued_bytes=55753728 elapsed_us=8904955"
+  ],
+  "limitations": "Single process trial; disk sampled at 50ms; no physical write or hardware barriers measured. Source frozen throughout. No queue or journal workload."
+}
