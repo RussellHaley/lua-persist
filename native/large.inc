@@ -81,23 +81,23 @@ static int load_union(Tree *t,unsigned r) {
         }
     }
     for (unsigned j=0;j<v->count;j++) {
-        unsigned id=v->added[j]>>4;
+        unsigned id=v->extents[j]>>4;
         if (id/REGION!=r) continue;
-        for (unsigned i=id%REGION;i<id%REGION+(v->added[j]&15);i++)
+        for (unsigned i=id%REGION;i<id%REGION+(v->extents[j]&15);i++)
             v->map[i/8]|=1u<<(i%8);
     }
     v->loaded=r+1;
     return 0;
 }
-static unsigned large_alloc(Tree *t,unsigned n) {
+/* Return a sector address, zero for no fit, or -1 for a map error. */
+static int find_extent(Tree *t,unsigned n) {
     Large *v=&t->large;
-    if (v->count>=MAXDIRTY || !n || n>META_UNITS) return 0;
     unsigned regions=(t->limit+REGION-1)/REGION;
     for (unsigned j=0;j<regions;j++) {
         unsigned r=(v->start+j)%regions;
         unsigned char *d=descriptor(current_dir(t),r);
         if (d[0] && get16(d+4)<n) continue;
-        if (v->loaded!=r+1 && load_union(t,r)) return 0;
+        if (v->loaded!=r+1 && load_union(t,r)) return -1;
         unsigned run=0;
         for (unsigned id=first_data(r);id<region_end(t,r);id++) {
             unsigned i=id%REGION;
@@ -106,12 +106,11 @@ static unsigned large_alloc(Tree *t,unsigned n) {
             if (++run<n) continue;
             unsigned first=id+1-n;
             for (unsigned k=i+1-n;k<=i;k++) v->map[k/8]|=1u<<(k%8);
-            v->added[v->count++]=(first<<4)|n;
+            v->extents[v->count++]=(first<<4)|n;
             v->start=r;
             return first;
         }
     }
-    t->cause="PERSIST.CAPACITY";
     return 0;
 }
 static int toggle(Tree *t,unsigned extent,int add) {
@@ -152,22 +151,41 @@ static void map_summary(const unsigned char *map,unsigned first,unsigned *high,u
     *high=last;
     *best=longest;
 }
+static int record_removed_extent(Tree *t,unsigned extent) {
+    Large *v=&t->large;
+    /* A transaction-local frame can be retired before its allocation
+     * reaches a staged map. Its sectors were free in both durable maps. */
+    if (t->spillCount) {
+        for (unsigned i=v->count;i>0;i--) {
+            if (v->extents[i-1]!=extent) continue;
+            if (v->loaded==(extent>>4)/REGION+1 && toggle(t,extent,0)) return -1;
+            v->extents[i-1]=v->extents[--v->count];
+            t->stats.spillRewrites++;
+            return 0;
+        }
+    }
+    if (v->count+v->removedCount>=LARGE_EXTENTS) return corrupt(t);
+    v->removedCount++;
+    v->extents[LARGE_EXTENTS-v->removedCount]=extent;
+    return 0;
+}
 static int stage_maps(Tree *t,unsigned char *next,int final) {
     Large *v=&t->large;
     unsigned char changed[REGIONS]={0};
     unsigned live=get32(next+20),retired=0,previous=get32(next+24);
-    for (unsigned i=0;i<v->count;i++) {
-        changed[(v->added[i]>>4)/REGION]=1;
-        live+=v->added[i]&15;
-    }
     if (final) for (unsigned i=0;i<t->nd;i++) {
         Dirty *d=t->dirty[i];
-        if (d->old) v->removed[v->removedCount++]=(d->old<<4)|d->p.units;
+        if (d->old && record_removed_extent(t,(d->old<<4)|d->p.units)) return -1;
     }
-    if (final) for (unsigned i=0;i<t->nr;i++) v->removed[v->removedCount++]=t->retired[i];
+    if (final) for (unsigned i=0;i<t->nr;i++)
+        if (record_removed_extent(t,t->retired[i])) return -1;
+    for (unsigned i=0;i<v->count;i++) {
+        changed[(v->extents[i]>>4)/REGION]=1;
+        live+=v->extents[i]&15;
+    }
     for (unsigned i=0;i<v->removedCount;i++) {
-        changed[(v->removed[i]>>4)/REGION]=1;
-        retired+=v->removed[i]&15;
+        changed[(v->extents[LARGE_EXTENTS-1-i]>>4)/REGION]=1;
+        retired+=v->extents[LARGE_EXTENTS-1-i]&15;
     }
     if (retired>live) return corrupt(t);
     put32(next+20,live-retired);
@@ -176,11 +194,11 @@ static int stage_maps(Tree *t,unsigned char *next,int final) {
         unsigned char *d=descriptor(next,r),*old=descriptor(prior_dir(t),r);
         if (read_map(t,r,d,v->map)) return -1;
         for (unsigned i=0;i<v->count;i++)
-            if ((v->added[i]>>4)/REGION==r && toggle(t,v->added[i],1)) return -1;
+            if ((v->extents[i]>>4)/REGION==r && toggle(t,v->extents[i],1)) return -1;
         unsigned char *committed=descriptor(current_dir(t),r);
         if (t->spillCount && read_map(t,r,committed,v->other)) return -1;
         for (unsigned i=0;i<v->removedCount;i++) {
-            unsigned entry=v->removed[i],start=entry>>4;
+            unsigned entry=v->extents[LARGE_EXTENTS-1-i],start=entry>>4;
             if (start/REGION!=r) continue;
             if (toggle(t,entry,0)) return -1;
             /* Replaced unpublished pages were never in the old root. */
@@ -203,6 +221,19 @@ static int stage_maps(Tree *t,unsigned char *next,int final) {
     v->loaded=v->count=v->removedCount=0;
     return 0;
 }
+static unsigned large_alloc(Tree *t,unsigned n) {
+    Large *v=&t->large;
+    if (v->count+v->removedCount>=LARGE_EXTENTS || !n || n>META_UNITS) return 0;
+    int id=find_extent(t,n);
+    if (!id && t->spillCount && v->removedCount) {
+        /* Materialize pending retirements before reporting capacity. Only
+         * transaction-local extents can become immediately reusable. */
+        if (stage_maps(t,directory(t,t->seq+1),0)) return 0;
+        id=find_extent(t,n);
+    }
+    if (!id) t->cause="PERSIST.CAPACITY";
+    return id>0?(unsigned)id:0;
+}
 /* Reuse the third directory slot and its authenticated map slots while
  * staging. Neither published generation may be overwritten. */
 static int prepare_large_spill(Tree *t,int final) {
@@ -212,7 +243,15 @@ static int prepare_large_spill(Tree *t,int final) {
         memcpy(next,current_dir(t),PS);
         put32(next+24,0);
         v->loaded=v->count=v->removedCount=0;
-    } else if (final || v->count>=MAXDIRTY || v->removedCount>=MAXDIRTY) {
+    } else if (final) {
+        /* If both sets fit, stage the spill and publication edits together.
+         * The buffer also has to hold any dirty frames allocated bottom-up
+         * and every old extent retired during final publication. */
+        unsigned extents=v->count+v->removedCount+t->nr;
+        for (unsigned i=0;i<t->nd;i++)
+            extents+=(t->dirty[i]->id!=0)+(t->dirty[i]->old!=0);
+        if (extents>LARGE_EXTENTS && stage_maps(t,next,0)) return -1;
+    } else if (v->count+v->removedCount>LARGE_EXTENTS-2) {
         if (stage_maps(t,next,0)) return -1;
     }
     return 0;

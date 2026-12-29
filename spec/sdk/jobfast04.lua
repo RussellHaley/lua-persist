@@ -77,13 +77,22 @@ assert(db.revision==rev)
 db:close()
 
 db,c=open("-headroom")
-c:insertMany(4000,fill)
-monitor(db,function(i) return i==10 and 20 or 8,32,false end)
+c:insertMany(10000,fill)
+monitor(db,function(i) return i==10 and 30 or 8,32,false end)
 chunks,progress=collect()
-assert(c:updateMany(c,function(r) return {value=-r.value} end,
-    {job=true,onProgress=progress})==4000)
-assert(chunks[1]==40 and chunks[2]==60 and chunks[8]==500)
-assert(chunks[9]==750 and chunks[10]==1000 and chunks[11]<=500)
+assert(c:updateMany(c,function(r)
+    assert(r.value==r.id)
+    return {value=-r.value}
+end,{job=true,onProgress=progress})==10000)
+expect(chunks,"40,60,90,135,202,303,454,681,1021,1531,1224,1836,2000,423")
+db:close()
+db,c=open("-headroom")
+local verified=0
+c:each(function(r)
+    assert(r.value==-r.id)
+    verified=verified+1
+end)
+assert(verified==10000 and #db:pending()==0)
 db:close()
 
 db,c=open("-explicit")
@@ -92,6 +101,11 @@ chunks,progress=collect()
 assert(c:insertMany(139,fill,{job=true,chunkSize=51,onProgress=progress})==139)
 expect(chunks,"51,51,37")
 assert(counts.puts==1 and counts.deletes==1 and counts.probes==0)
+chunks,progress=collect()
+assert(c:updateMany(c,function(r) return {value=-r.value} end,
+    {job=true,chunkSize=51,onProgress=progress})==139)
+expect(chunks,"51,51,37")
+assert(counts.puts==2 and counts.deletes==2 and counts.probes==0)
 db:close()
 
 db,c=open("-disabled")

@@ -22,6 +22,7 @@ for provider in tree sqlite; do
     "$tmp/runner" spec/sdk/bulk04.lua "$provider" "$tmp/bulk-$provider"
     "$tmp/runner" spec/sdk/compound-window.lua "$provider" "$tmp/compound-window-$provider"
     "$tmp/runner" spec/sdk/id-plan.lua "$provider" "$tmp/primary-$provider" binary
+    "$tmp/runner" spec/sdk/update-id-plan.lua "$provider" "$tmp/update-plan-$provider" binary
     "$tmp/runner" spec/sdk/native-batch.lua "$provider" "$tmp/native-batch-$provider"
     "$tmp/runner" spec/sdk/update07.lua "$provider" "$tmp/patch-$provider"
     "$tmp/runner" spec/sdk/update04.lua "$provider" "$tmp/update-$provider"

@@ -26,6 +26,7 @@ if __name__=="__main__":
             run(work,f"sdk/bulk04.lua {engine} /data/bulk-{engine}")
             run(work,f"sdk/compound-window.lua {engine} /data/compound-window-{engine}")
             run(work,f"sdk/id-plan.lua {engine} /data/primary-{engine} binary")
+            run(work,f"sdk/update-id-plan.lua {engine} /data/update-plan-{engine} binary")
             run(work,f"sdk/native-batch.lua {engine} /data/native-batch-{engine}")
             run(work,f"sdk/update07.lua {engine} /data/patch-{engine}")
             run(work,f"sdk/update04.lua {engine} /data/update-{engine}")

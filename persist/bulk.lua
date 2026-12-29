@@ -97,16 +97,43 @@ function M.insert(c,n,fill,opts,bulk)
 end
 -- The native writer keeps one private encoded row. A nil result means
 -- end of collection, false hands text keys back to the normal scanner.
-local function scanUpdates(c,q,fn,stage,s,limit,source,decodeId)
+local function scanUpdates(c,q,fn,stage,s,limit,source,decodeId,low,high)
     local db,t=c.db,c.db.writer
-    local nextItem,tryPatch,guard <close> = t:updates(c.read,c.prefix,s.lastKey,db.revision+1)
+    -- Resolve the active route after any offline rebuild. Only one uncovered
+    -- index can use native maintenance. The codec checks its field types.
+    local route,first,second
+    if c.directField then
+        first=c.directField
+        route=c:_secondary(first)
+    elseif c.compounds and #c.compounds==1 and not next(c.indexes) and not c.cover then
+        local spec=c.compounds[1]
+        if spec.compact and #spec.fields==2 then
+            route,first,second=spec.prefix,spec.fields[1],spec.fields[2]
+        end
+    end
+    local after,upper=s.lastKey
+    if low then
+        -- The native integer scan seeks strictly after a primary key.
+        -- Resume from the later of the lower boundary and the saved key.
+        local lower=decodeId(low,4)
+        upper=decodeId(high,4)
+        if q.range.includeLow then
+            low=lower>(-2147483647-1) and c.prefix..c.key(lower-1) or nil
+        end
+        if low and (not after or less(after,low)) then after=low end
+    end
+    local nextItem,tryPatch,guard <close> = t:updates(c.read,c.prefix,after,db.revision+1,route,first,second)
     if not nextItem then return limit end
     local examined,before,done=0,db.pendingCount,false
     local maxChanges,capture=db.maxChanges,db.capture
-    local filtered=q.filters or q.range
+    local filtered=q.filters or (not upper and q.range)
     for _=1,limit do
         local data=nextItem()
-        if not data then done=data==nil break end
+        if not data then done=data==nil or upper~=nil break end
+        if upper and (data.id>upper or (data.id==upper and not q.range.includeHigh)) then
+            done=true
+            break
+        end
         examined=examined+1
         if filtered then data=matches(c,q,data) end
         if data then
@@ -130,6 +157,29 @@ local function scanUpdates(c,q,fn,stage,s,limit,source,decodeId)
     s.completed,s.examined=s.completed+(db.pendingCount-before),s.examined+examined
     if not done then return limit-examined end
 end
+local function primaryBounds(c,q)
+    local db=c.db
+    if db.policy or db.privateCollections then return end
+    local id
+    for _,f in ipairs(q.filters or {}) do
+        -- A predicate can see earlier rows or edit the ID used by later
+        -- predicates. Keep the original traversal and evaluation order.
+        if f.fn then return end
+        if f.field=="id" and not id then id=f.key end
+    end
+    if id then
+        local key=c.prefix..id
+        -- Native providers can reject a lookup for an oversized key.
+        -- Keep the original scan for such predicates.
+        if not db.seek or #key<=256 or db.provider=="memory" or db.provider=="file" then
+            return key
+        end
+    end
+    local r=q.range
+    if r and r.field=="id" and not r.prefix then
+        return nil,c.prefix..r.low,c.prefix..r.high
+    end
+end
 function M.update(c,q,fn,opts,stage)
     assert(type(q)=="table" and (q.base or q)==c and type(fn)=="function","PERSIST.PLAN")
     assert(not (q.order or q.anchor or q.ties or q.indexed or q.projection or q.stats or q.budget or q.limit),
@@ -146,11 +196,13 @@ function M.update(c,q,fn,opts,stage)
         local prefix,prefixBytes=c.prefix,#c.prefix
         local decodeId=c.binary and require("persist.packed").id
         local source={row={},merged={}}
-        if db.directChanges and c.read and t.updates and not c.counts then
+        local point,low,high=primaryBounds(c,q)
+        local integers=low and c.binary and low:byte(4)==105
+        if not point and (not low or integers) and db.directChanges and c.read and t.updates and not c.counts then
             -- Unwind the scan guard even if a callback throws inside the
             -- transaction coroutine. A yielded coroutine is closed by atomic.
             db.inBulkCallback=true
-            local ok,remaining=pcall(scanUpdates,c,q,fn,stage,s,limit,source,decodeId)
+            local ok,remaining=pcall(scanUpdates,c,q,fn,stage,s,limit,source,decodeId,low,high)
             db.inBulkCallback=nil
             if not ok then error(remaining,0) end
             if not remaining then return true end
@@ -158,22 +210,39 @@ function M.update(c,q,fn,opts,stage)
         end
         local snapshot=db.directChanges and c.flat and {}
         local reuse=snapshot and c.read and {}
-        if db.provider=="memory" or db.provider=="file" then cursor=t:cursor(prefix,false) end
+        local start,strict=s.lastKey or prefix,s.lastKey~=nil
+        local excludeLow=low and not q.range.includeLow
+        if low and less(start,low) then start,strict=low,excludeLow end
+        if not point and (not t.seek or db.provider=="memory" or db.provider=="file" or
+                (low and #start>256)) then
+            cursor=t:cursor(prefix,false)
+        end
         local function nextRow()
-            if not cursor then return t:seek(s.lastKey or prefix,false,s.lastKey~=nil) end
-            local k,v=cursor()
-            while k and s.lastKey and not less(s.lastKey,k) do k,v=cursor() end
+            local k,v
+            if point then
+                if s.lastKey and not less(s.lastKey,point) then return end
+                k,v=point,t:get(point)
+                if not v then return end
+            elseif cursor then
+                k,v=cursor()
+                while k and (less(k,start) or (strict and k==start)) do k,v=cursor() end
+            else
+                k,v=t:seek(start,false,strict)
+            end
+            if not k or k:sub(1,prefixBytes)~=prefix or
+                (high and (less(high,k) or (not q.range.includeHigh and k==high))) then return end
             return k,v
         end
         for _=1,limit do
             local k,v=nextRow()
-            if not k or k:sub(1,prefixBytes)~=prefix then return true end
+            if not k then return true end
             local id=decodeId and decodeId(k,prefixBytes+1)
             local row=reuse
             if row then row.data,row.rev=c.read(v,id)
             else row=c.decode(v,id) end
             id=row.data.id
             s.lastKey,s.examined=k,s.examined+1
+            start,strict=k,true
             db.inBulkCallback=true
             local input,detached=matches(c,q,row.data,snapshot)
             local patch
@@ -189,8 +258,7 @@ function M.update(c,q,fn,opts,stage)
             end
             db.inBulkCallback=nil
         end
-        local k=nextRow()
-        return not k or k:sub(1,prefixBytes)~=prefix
+        return nextRow()==nil
     end)
 end
 return M

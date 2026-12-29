@@ -21,6 +21,7 @@ static void touch_framed(Tree *t,unsigned slot,int reused) {
     t->dirtyAge[slot]=++t->dirtyClock|(reused?SPILL_REUSED:0);
 }
 static int prepare_large_spill(Tree *,int);
+static int record_removed_extent(Tree *,unsigned);
 /* Evict leaves first. A branch is eligible only after every child has
  * a physical address. Its parent stays resident and receives the nonce. */
 static unsigned char *virtual_link(Tree *t,unsigned id) {
@@ -68,10 +69,7 @@ static int spill_frame_leaf(Tree *t) {
     if (t->wide) {
         if (prepare_large_spill(t,0)) return -1;
         t->spillCount=1;
-        if (d->old) {
-            Large *v=&t->large;
-            v->removed[v->removedCount++]=(d->old<<4)|d->p.units;
-        }
+        if (d->old && record_removed_extent(t,(d->old<<4)|d->p.units)) return -1;
     }
     if (d->id) {
         unsigned loc=VIRTUAL;

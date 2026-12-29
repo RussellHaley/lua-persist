@@ -301,6 +301,14 @@ budget exhaustion and equivalent results across supported providers.
   opening a cursor. Check both filter orders, empty results, failed reads,
   visitor isolation and zero limits. Keep protected plan authorization intact.
   An update touching an index key or a covered field must maintain the index.
+- Check filtered bulk writes in both predicate orders, including misses,
+  rejected rows, exclusive bounds, callback predicates and interrupted jobs.
+  Verify integer key encodings after offline index replacement and rollback.
+  Check encrypted spill traffic, both publication boundaries and the RAM32 pool.
+- For compact integer pairs, keep temporary keys within the existing native
+  allocation. Preserve equal-key order, writer visibility and the active
+  index route. Clear keys on rollback, failed flush and revocation. Compare
+  clustered and scattered groups under both constrained and larger budgets.
 - Block application writes during preflight. Require a matching journal
   and an empty queue before resuming offline maintenance. A completed
   operation remains committed if its progress callback fails.

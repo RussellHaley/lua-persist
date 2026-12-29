@@ -335,6 +335,11 @@ local function configureCollection(db,name,opts)
         end
     end
     if db.policy then db.policy.indexes(c,"declare") end
+    if not db.policy and c.read and not c.cover and db.env.compoundStage and
+        compounds and #compounds==1 and compounds[1].compact and
+        #compounds[1].fields==2 and not next(indexes) then
+        c.directPair=compounds[1]
+    end
     if not db.policy and c.read and not c.cover and not compounds then
         local field=next(indexes)
         if not field or not next(indexes,field) then
@@ -826,11 +831,16 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
     local workspace=scratch or source
     local nextRow=data and (workspace and workspace.row or {data=data,rev=rev})
     if workspace then nextRow.data,nextRow.rev=data,rev end
-    -- A new integer row with at most one integer index needs no temporary
-    -- Lua payload or secondary key. Preserve the normal path on reversion.
-    if mode=="insert" and not before and self.direct and t.stage and math.type(id)=="integer" then
-        local field=self.directField
-        if not field or math.type(data[field])=="integer" then
+    -- The native encoder can also emit a single compact integer pair.
+    -- Resolve its current prefix so offline route changes stay visible.
+    if mode=="insert" and not before and (self.direct or self.directPair) and t.stage and math.type(id)=="integer" then
+        local field,pair=self.directField,self.directPair
+        local first,second
+        if pair and scratch and not db.capture then
+            first,second=rawget(data,pair.fields[1]),rawget(data,pair.fields[2])
+        end
+        if (self.direct and (not field or math.type(data[field])=="integer")) or
+            (pair and math.type(first)=="integer" and math.type(second)=="integer") then
             if not db.bound then db.bound={} end
             if not db.bound[self] then
                 if not t:get("s"..self.tag) then
@@ -840,12 +850,15 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
                 end
                 db.bound[self]=true
             end
-            t:stage(self.encode,nextRow,k,self.directIndexTag or self.indexTags[field],data[field])
+            if pair then t:stage(self.encode,nextRow,k,pair.prefix,first,second)
+            else t:stage(self.encode,nextRow,k,self.directIndexTag or self.indexTags[field],data[field]) end
             if pending.id~=nil then pending.after=true end
             return nextRow.rev
         end
     end
-    if source and self.flat then
+    -- Existing compact rows can compare fields without materializing
+    -- unchanged secondary keys. Keep policy and custom staging intact.
+    if self.flat and (source or (old and data and not db.policy and db.provider~="custom")) then
         if self.read and t.stage and math.type(id)=="integer" and not db.capture then
             t:stage(self.encode,nextRow,k)
         else
@@ -939,6 +952,7 @@ local function bulk(c,n,fill,offset)
         assert(not getmetatable(row),"PERSIST.TREE")
         stage(c,row.id,row,"insert",nil,scratch)
     end
+    if c.directPair then db.writer:flushKeys() end
     return n
 end
 function DB:newJob() return require("persist.jobs").newJob(self) end

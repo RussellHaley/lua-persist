@@ -42,6 +42,26 @@ static void expect_zero(const void *bytes,size_t n) {
     const unsigned char *p=bytes;
     for (size_t i=0;i<n;i++) assert(p[i]==0);
 }
+static int revoked(const LPKeyRef *ref) { (void)ref; return 0; }
+static void pending_keys(void) {
+    Tree *t=setup(GROUP);
+    Frames frames={.sealed=1,.method=LZ4_PAGE};
+    t->wide=t->sealed=t->begun=1;
+    t->frames=&frames;
+    t->dirtyLimit=32;
+    t->spillCount=1;
+    t->stats.spillRewrites=64;
+    Item k={.n=11,.key={'Z',0,1,2,17,18,'i',0,0,0,1}};
+    assert(!tree_pair_change(t,&k,0) && t->large.batch.count==1);
+    /* Denial must remove staged keys even before transaction teardown. */
+    frames.ref.valid=revoked;
+    assert(!tree_authorized(t));
+    expect_zero(&t->large.batch,sizeof t->large.batch);
+    tree_abort(t);
+    t->frames=NULL;
+    purge(t);
+    puts("PASS RAM32 pending key revocation and wipe");
+}
 static void spill_failures(void) {
     Tree *t=setup(GROUP);
     SpillBuffer *buffer=&pool.data.spills;
@@ -113,6 +133,7 @@ static void frame_failures(void) {
 }
 int main(void) {
     frame_failures();
+    pending_keys();
     spill_failures();
     for (unsigned pages=16;pages<=32;pages+=16) {
         Tree *t=setup(pages);

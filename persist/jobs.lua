@@ -119,9 +119,9 @@ local function notify(db,fn,event,s,signature)
         db.atomic(fn,info)
     end
 end
-local function automaticLimit(c,operation,direct,room)
+local function automaticLimit(c,operation,direct)
     local db=c.db
-    local limit=math.min(db.maxChanges,operation=="insertMany" and 128 or (room and 1000 or 500))
+    local limit=math.min(db.maxChanges,operation=="insertMany" and 128 or (direct and 2000 or 500))
     if db.explicitMaxWrites then limit=math.min(limit,db.maxWrites) end
     if not direct then limit=math.min(limit,db.residentChanges) end
     if db.watched[c.name] then
@@ -179,7 +179,6 @@ function J.run(c,operation,signature,opts,step)
             notify(db,opts.onProgress,"resumed",s,signature)
         end
         local adaptive,pressured,cooldown=nil,false,0
-        local room=false
         local function chunk()
             local t=db.writer
             local a=current(t,key,s,raw)
@@ -191,7 +190,7 @@ function J.run(c,operation,signature,opts,step)
             local direct=operation=="updateMany" and not db.watched[c.name]
             local limit
             if adaptive then
-                limit=automaticLimit(c,operation,direct,room)
+                limit=automaticLimit(c,operation,direct)
                 size=math.min(size,limit)
             end
             local before,examined=a.completed,a.examined
@@ -209,10 +208,6 @@ function J.run(c,operation,signature,opts,step)
             if done then t:del(pendingKey) end
             if adaptive and not done then
                 local dirty,dirtyLimit,spilled=t:pressure()
-                -- Grow beyond the old 500-row cap only after a large direct
-                -- patch used at most half its slots. The next sample can
-                -- immediately restore the smaller ceiling. Never retry a row.
-                room=direct and size>=400 and not spilled and dirty<=dirtyLimit//2
                 -- Require repeated spills before reducing the next chunk.
                 if spilled then
                     if pressured then
@@ -220,6 +215,12 @@ function J.run(c,operation,signature,opts,step)
                         cooldown=2
                     end
                 elseif cooldown>0 then cooldown=cooldown-1
+                elseif direct then
+                    -- Estimate the next request from observed page use.
+                    -- Leave room for write preparation and changes in row density.
+                    local target=math.max(1,dirtyLimit*3//4)
+                    local estimate=size*target//math.max(1,dirty)
+                    size=math.max(math.min(40,limit),math.min(limit,estimate,size+math.max(1,size//2)))
                 elseif dirty<=dirtyLimit*85//100 then
                     size=math.min(limit,size+math.max(1,size//2))
                 end

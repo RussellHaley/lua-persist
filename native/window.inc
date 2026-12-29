@@ -121,6 +121,9 @@ static int compound_window(lua_State *L) {
     size_t filters=lua_isnil(L,8)?0:lua_rawlen(L,8);
     lua_settop(L,11);
     lua_createtable(L,(int)count,0);
+    for(int i=1;i<=3;i++)
+        if(!lua_getupvalue(L,6,i)) return luaL_error(L,"PERSIST.FIELDS");
+    CompactLayout layout=compact_layout(L,13,14,15);
     Item r;
     TreeCursor cursor={0};
     memcpy(r.key,reverse?high:low,reverse?highlen:lowlen);
@@ -147,15 +150,14 @@ static int compound_window(lua_State *L) {
         rc=tree_find(s->tree,&r,0,0);
         if(rc!=1) return luaL_error(L,"%s",rc?tree_cause(s->tree,"PERSIST.READ"):"PERSIST.STALE_INDEX");
         decoded+=(lua_Unsigned)r.m;
-        lua_pushvalue(L,6);
-        lua_pushlstring(L,(const char *)r.value,r.m);
         push_primary_id(L,&r);
-        lua_call(L,2,1);
+        decode_row(L,r.value,r.m,NULL,&layout,16,0,0);
+        lua_remove(L,16);
         int match=1;
         for(size_t i=1;i<=filters;i++) {
             lua_rawgeti(L,8,(lua_Integer)i);
             lua_getfield(L,-1,"field");
-            lua_rawget(L,13);
+            lua_rawget(L,16);
             lua_getfield(L,-2,"value");
             match=lua_rawequal(L,-1,-2);
             lua_pop(L,3);
@@ -170,6 +172,7 @@ static int compound_window(lua_State *L) {
         }
         lua_rawseti(L,12,++returned);
     }
+    lua_settop(L,12);
     lua_pushinteger(L,(lua_Integer)visited);
     lua_pushinteger(L,(lua_Integer)decoded);
     return 3;

@@ -41,10 +41,27 @@ enum { MAXDIRTY=34, MAX_CACHE=32 };
 enum { MAXDIRTY=128, MAX_CACHE=2048 };
 #endif
 enum { VIRTUAL=0x40000000, REGION=32768, REGIONS=192, LARGE_MAX=REGION*REGIONS };
+enum { LARGE_EXTENTS=3*MAXDIRTY };
+/* The wide allocator shares storage with the classic sector map. Use
+ * the remainder for short key-only edits, including the drain scratch
+ * row. No extra heap, stack-sized Item or plaintext temporary file. */
+enum { KEY_BATCH=384 };
+typedef struct { unsigned char key[19]; signed char length; } KeyEdit;
+typedef struct {
+    Item row;
+    KeyEdit changes[KEY_BATCH];
+    uint16_t order[KEY_BATCH];
+    unsigned count;
+    int failed;
+} KeyBatch;
 typedef struct {
     unsigned char dir[3][PS],map[PS],other[PS];
-    unsigned added[MAXDIRTY],removed[2*MAXDIRTY];
+    /* Allocations grow from the front and retirements grow from the back. */
+    unsigned extents[LARGE_EXTENTS];
     unsigned start,loaded,count,removedCount;
+    uint32_t baseRewrites;
+    int reverse;
+    KeyBatch batch;
 } Large;
 _Static_assert(sizeof(Large)<=MAXP,"allocation workspace");
 typedef struct { unsigned char b[PS]; unsigned char nonce[12],units; } Page;
@@ -108,12 +125,15 @@ static void *tree_alloc(Tree *t,LPRegion region,size_t bytes) {
     }
     return p;
 }
+/* Load the eraser through a volatile function pointer so the call
+ * survives dead-store elimination, including for released slots. */
+static void wipe(void *ptr,size_t n) {
+    static void *(*volatile erase)(void *,int,size_t)=memset;
+    erase(ptr,0,n);
+}
 static void tree_free(Tree *t,LPRegion region,void *p,size_t bytes) {
 #ifdef LP_FRAMES
-    if (region==LP_DIRTY && t->sealed) {
-        volatile unsigned char *data=p;
-        for (size_t i=0;i<bytes;i++) data[i]=0;
-    }
+    if (region==LP_DIRTY && t->sealed) wipe(p,bytes);
 #endif
     t->stats.nativeBytes-=bytes;
     release(&t->allocator,region,p,bytes);
@@ -164,15 +184,13 @@ static Slot *invalidate(Tree *t,unsigned id) {
     return NULL;
 }
 #ifdef LP_FRAMES
-static void wipe(void *ptr,size_t n);
 static void discard_cached_frame(Tree *t,unsigned id) {
     Slot *slot=invalidate(t,id);
     if (slot && t->sealed) wipe(&slot->page,sizeof slot->page);
 }
 #endif
 static void clear_block(Block *b) {
-    volatile unsigned char *p=(volatile unsigned char *)b;
-    for (size_t i=0;i<sizeof *b;i++) p[i]=0;
+    wipe(b,sizeof *b);
 }
 static void drop_block(Tree *t) {
     unsigned first=t->pages-GROUP;
@@ -366,10 +384,7 @@ static void dirty_put(Tree *t,Dirty *d) {
         tree_free(t,LP_DIRTY,d,sizeof *d);
         return;
     }
-    if (t->sealed) {
-        volatile unsigned char *p=(volatile unsigned char *)d;
-        for (size_t i=0;i<sizeof *d;i++) p[i]=0;
-    }
+    if (t->sealed) wipe(d,sizeof *d);
     memcpy(d->p.b,&t->spare,sizeof t->spare);
     t->spare=d;
     t->spareCount++;
@@ -664,12 +679,17 @@ Tree *tree_open_checked(const char *path,int mapped,const char *method,const cha
 #endif
     return open_impl(path,mapped,method,keyfile,device,0,a,ref,error,0);
 }
+static void clear_keys(Tree *t) {
+    if (t->wide && (t->large.batch.count || t->large.batch.failed))
+        wipe(&t->large.batch,sizeof t->large.batch);
+}
 int tree_authorized(Tree *t) {
     if (!t) return 0;
     if (t->denied) return 0;
 #ifdef LP_FRAMES
     Frames *f=t->frames;
     if (f && f->ref.valid && f->ref.valid(&f->ref)!=1) {
+        clear_keys(t);
         t->denied=1;
         t->cause="PERSIST.DENIED";
 #ifdef LP_INTERNAL_RAM32
@@ -706,6 +726,10 @@ int tree_begin(Tree *t) {
     if (t->dead) return -1;
     t->begun=1;
 #ifdef LP_FRAMES
+    if (t->wide) {
+        t->large.baseRewrites=(uint32_t)t->stats.spillRewrites;
+        t->large.reverse=0;
+    }
     t->dirtyClock=0;
 #endif
     return 0;
@@ -713,6 +737,7 @@ int tree_begin(Tree *t) {
 void tree_abort(Tree *t) {
     if (!t) return;
     t->seekPage=0;
+    clear_keys(t);
     t->begun=0;
     t->nr=t->pendingMerges=0;
 #ifdef LP_INTERNAL_RAM32
@@ -1068,7 +1093,7 @@ static Dirty *sought_leaf(Tree *t,const Item *r) {
         compare(d->p.b+pos,r)) return NULL;
     return d;
 }
-int tree_change(Tree *t,const Item *r,int remove) {
+static int change_now(Tree *t,const Item *r,int remove) {
     if (input_key(t,r) || (unsigned)remove>1) return -1;
     if (!remove && (unsigned)r->m>sizeof r->value) { t->cause="PERSIST.VALUE_LIMIT"; return -1; }
     if (t->legacy) { t->cause="PERSIST.DENIED"; return -1; }
@@ -1106,6 +1131,71 @@ int tree_change(Tree *t,const Item *r,int remove) {
         t->spillDepth++;
 #endif
     }
+    return 0;
+}
+/* Only the native compact-pair writer queues changes. Stop on the
+ * first failure even if a callback catches an error from an indexed
+ * read. Abort clears the remaining plaintext and the failure latch. */
+int tree_flush_keys(Tree *t) {
+    if (!t) return -1;
+    if (!t->wide) return 0;
+    KeyBatch *b=&t->large.batch;
+    if (b->failed) return -1;
+    if (!b->count) return 0;
+    for (unsigned i=0;i<b->count;i++) {
+        KeyEdit *e=&b->changes[b->order[i]];
+        b->row.n=abs(e->length);
+        memcpy(b->row.key,e->key,b->row.n);
+        if (change_now(t,&b->row,e->length<0)) {
+            clear_keys(t);
+            b->failed=1;
+            return -1;
+        }
+    }
+    /* Start the next run near the leaves that are still resident. */
+    t->large.reverse^=1;
+    clear_keys(t);
+    return 0;
+}
+int tree_change(Tree *t,const Item *r,int remove) {
+    /* Primary records occupy a disjoint namespace. Drain before any
+     * other write, including a general patch or job checkpoint. */
+    if (t && t->wide && (t->large.batch.failed ||
+        (t->large.batch.count && r && (r->n<=0 || r->key[0]!='r') && tree_flush_keys(t)))) return -1;
+    return change_now(t,r,remove);
+}
+int tree_pair_change(Tree *t,const Item *r,int remove) {
+    if (input_key(t,r) || (unsigned)remove>1 || r->n<11 || r->n>19 ||
+        (r->key[0]!='z' && r->key[0]!='Z') || (!remove && r->m)) return -1;
+    /* Avoid sorting on single writes and already-local workloads.
+     * Count rewrites within this transaction, never previous activity. */
+    if (!t->wide || !t->spillCount ||
+        (uint32_t)t->stats.spillRewrites-t->large.baseRewrites<2*t->dirtyLimit)
+        return change_now(t,r,remove);
+    KeyBatch *b=&t->large.batch;
+    if (b->failed || !tree_authorized(t)) return -1;
+    if (b->count==KEY_BATCH && tree_flush_keys(t)) return -1;
+    /* Upper bound keeps equal keys in caller order in both directions.
+     * Shift 16-bit offsets only. */
+    /* A packed integer occupies one, two or five bytes. Reverse the
+     * order of groups only. Within each group, ascending keys let a
+     * forward update remove old values before appending larger ones. */
+    unsigned x=r->key[4];
+    unsigned prefix=4+((x==16 || x==97)?5:x>=81?2:1);
+    unsigned lo=0,hi=b->count;
+    while (lo<hi) {
+        unsigned mid=(lo+hi)/2;
+        KeyEdit *e=&b->changes[b->order[mid]];
+        int diff=cmp(e->key,abs(e->length),r->key,r->n);
+        int descending=t->large.reverse && memcmp(e->key,r->key,prefix);
+        if (descending?diff>=0:diff<=0) lo=mid+1;
+        else hi=mid;
+    }
+    KeyEdit *e=&b->changes[b->count];
+    memcpy(e->key,r->key,r->n);
+    e->length=remove?-r->n:r->n;
+    memmove(b->order+lo+1,b->order+lo,(b->count-lo)*sizeof *b->order);
+    b->order[lo]=b->count++;
     return 0;
 }
 #include "read.inc"
@@ -1169,8 +1259,10 @@ static int seek(Tree *t,unsigned id,Item *r,int dir,int strict,int depth,const u
     }
     return found_item(r,found);
 }
-int tree_find(Tree *t,Item *r,int dir,int strict) {
+static int find_now(Tree *t,Item *r,int dir,int strict,int primary) {
     if (input_key(t,r) || dir < -1 || dir>1 || (unsigned)strict>1 || (!dir && strict)) return -1;
+    if (t->wide && (t->large.batch.failed || (!primary && t->large.batch.count &&
+        (dir || !r->n || r->key[0]!='r') && tree_flush_keys(t)))) return -1;
     if (!tree_authorized(t)) return -1;
     if (dir>0 && strict && t->seekPage) {
         Dirty *d=sought_leaf(t,r);
@@ -1185,6 +1277,15 @@ int tree_find(Tree *t,Item *r,int dir,int strict) {
     t->seekPage=0;
     if(!dir && t->root && t->root==t->work && !t->nd) return point(t,r);
     return t->work?seek(t,t->work,r,dir,strict,0,root_nonce(t)):0;
+}
+int tree_find(Tree *t,Item *r,int dir,int strict) {
+    return find_now(t,r,dir,strict,0);
+}
+int tree_primary_next(Tree *t,Item *r,int strict) {
+    if (!r || r->n<1 || r->key[0]!='r') return -1;
+    int rc=find_now(t,r,1,strict,1);
+    if (rc==1 && (r->n<1 || r->key[0]!='r')) return 0;
+    return rc;
 }
 #ifdef LP_FRAMES
 /* Assign physical addresses bottom-up only after child sizes are known.
@@ -1416,6 +1517,7 @@ static int commit_tree(Tree *t) {
 }
 int tree_commit(Tree *t) {
     if (t) t->seekPage=0;
+    if (tree_flush_keys(t)) return -1;
     int rc=commit_tree(t);
     if (!rc) t->begun=0;
     return rc;
