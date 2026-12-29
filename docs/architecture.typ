@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Architecture", version: "0.7.0-beta.1")
+#show: template.with("Architecture", version: "0.7.0")
 = Three Lua mechanisms, one commit boundary
 
 A view asks for the two newest unread messages. A producer writes three records. The view gets one result change on dispatch, regardless of how often the producer edited the records. A separate reaction can maintain a badge without calling the view or recursively invoking another reaction.

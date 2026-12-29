@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Requirements", version: "0.7.0-beta.1")
+#show: template.with("Requirements", version: "0.7.0")
 = What the library guarantees
 
 LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.

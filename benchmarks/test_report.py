@@ -16,6 +16,10 @@ archive=Path('benchmarks/results/matched-v2')
 if archive.exists():
     historical,old_stats=validate(archive)
     check(historical['contract']==2 and len(old_stats['large'])==7,'historical coverage')
+v3_archive=Path('benchmarks/results/matched-v3-ae23c1c')
+historical,old_stats=validate(v3_archive)
+check(historical['contract']==3 and historical['revision']=='ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4'
+      and not historical['dirty'] and historical['mode']=='full','historical v3 coverage')
 with tempfile.TemporaryDirectory() as work:
     folder=Path(work)
     path=folder/'trials.csv'

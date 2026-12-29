@@ -176,12 +176,19 @@ def main(action,folder):
             if (PUBLISHED/'environment.json').exists():
                 previous=json.loads((PUBLISHED/'environment.json').read_text())
                 if action=='publish-new-series':
-                    check(previous['contract']==2 and meta['contract']==3,'only v2 to v3 transition supported')
-                    archive=Path('benchmarks/results/matched-v2')
+                    check(meta['contract']==3,'expected a v3 full run')
+                    if previous['contract']==2:
+                        archive=Path('benchmarks/results/matched-v2')
+                    else:
+                        # The 0.7 release keeps the v3 schedule but changes the SDK and catalog setup.
+                        check(previous['revision']=='ae23c1c1de97d3d9fbff9d841c87b6ddb647d0b4'
+                              and previous['sources']!=meta['sources'],'unsupported series transition')
+                        check(previous['dependencies']==meta['dependencies'],'incompatible transition dependencies')
+                        archive=Path('benchmarks/results/matched-v3-ae23c1c')
                     archived,_=validate(archive)
                     check(archived==previous and digest(archive/'trials.csv')==digest(PUBLISHED/'trials.csv')
                           and digest(archive/'summary.json')==digest(PUBLISHED/'summary.json'),
-                          'archive current v2 evidence before transition')
+                          'archive current evidence before transition')
                     for key in ('mode','fixture','cpu','os','compiler','libraries','python'):
                         check(meta[key]==previous[key],f'incompatible transition {key}')
                 else:
