@@ -554,6 +554,42 @@ status `"recommend"`. These candidates appear first in descending score
 order. The remaining candidates keep their workload evidence order. Evaluate
 each index against the catalog used in its replay.
 
+== Compare a query rewrite with a new index
+
+```lua
+local tuner = require("persist.tuner")
+local q = messages:where("archived", false):where("folder", folder)
+local advice = tuner.queryAdvice(q)
+print(advice.current.plan.index)
+for _, alternative in ipairs(advice.alternatives) do
+    print(alternative.plan.index, table.concat(alternative.filterOrder, ", "))
+end
+```
+
+Call this on an idle trusted Standard handle. Each variant includes a
+runnable `query`, its `plan` and its `filterOrder`. These query objects hold
+the caller's predicates as ordinary Lua queries do. Export the field
+names and plan measurements for reports. The advisor uses the planner
+to check each eligible first predicate, preserving the source query's
+projection, limit and other execution options. It accepts unordered
+equality filters on distinct fields. An exact ID already has priority.
+A proposed compound `newIndex` includes the request fields for
+`persist.index.start`. Replays supply the cost evidence.
+
+For the example, compare the current query with existing-index variants
+on the same catalog. Run their ordinary terminals and collect visits
+from a separate telemetry pass. Build the candidate offline on a
+matching disposable copy and replay the best existing query there.
+Compare complete results in the same order. Use the same write sequence
+for each arm to measure incremental write bytes. Keep offline build
+bytes separate.
+
+`benchmarks/query-advisor.lua` runs this comparison with six trial
+orders. From the SDK root with a matching native module in `LUA_CPATH`,
+pass a fresh disposable path prefix, a disposable key file and the
+loaded crypto provider label (`mbedtls` or `openssl`). Each run emits CSV
+with visits, CPU time and write bytes by operation group.
+
 #pagebreak()
 = Offline index upgrade and rollback
 Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Verify index changes before publishing them. Collection lookup accepts only a name. Test on disposable copies first.

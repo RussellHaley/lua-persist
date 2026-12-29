@@ -76,6 +76,7 @@ function Q:where(field,value)
     return derive(self,"filters",filters)
 end
 Q.filter=Q.where
+function Q:_withFilters(filters) return derive(self,"filters",filters) end
 function Q:select(f)
     if type(f)=="table" then f=codec.names(f,1,"PERSIST.PROJECTION")
     else assert(type(f)=="function" or type(f)=="string") end

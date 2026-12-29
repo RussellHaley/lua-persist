@@ -70,6 +70,72 @@ local function compoundName(c,fields)
     return name
 end
 
+-- Enumerate the distinct plans reached by placing each indexed equality
+-- first. Reuse the planner so providers and compound defaults stay consistent.
+function M.queryAdvice(q)
+    local errorCode="PERSIST.TUNER_QUERY"
+    assert(type(q)=="table" and getmetatable(q)==require("persist.query"),errorCode)
+    local c,db=q.base,q.db
+    assert(not (db.policy or db.privateCollections or db.sensitiveGC or db.legacySource
+        or db.provider=="custom"),errorCode)
+    assert(not (db.closed or db.writer or db.reading or db.dispatching or db.blocked
+        or db.indexRebuilding),"PERSIST.BUSY")
+    assert(q.filters and #q.filters<=32 and not (q.order or q.range or q.anchor or q.ties)
+        and type(q.projection)~="function",errorCode)
+
+    local fields,seen={},{}
+    for i,filter in ipairs(q.filters) do
+        assert(not filter.fn and nameOK(filter.field) and not seen[filter.field],errorCode)
+        fields[i],seen[filter.field]=filter.field,true
+    end
+    local plan=q:explain()
+    local result={current={query=q,plan=plan,filterOrder=fields},alternatives={}}
+    if seen.id or q.limit==0 then return result end
+    local indexes={[plan.index]=true}
+    for position,field in ipairs(fields) do
+        if c.indexes[field] and not indexes[field] then
+            local reordered={q.filters[position]}
+            local order={field}
+            for i,filter in ipairs(q.filters) do
+                if i~=position then
+                    reordered[#reordered+1],order[#order+1]=filter,filter.field
+                end
+            end
+            local alternative=q:_withFilters(reordered)
+            local actual=alternative:explain()
+            if not indexes[actual.index] then
+                indexes[actual.index]=true
+                result.alternatives[#result.alternatives+1]={query=alternative,plan=actual,
+                    filterOrder=order,status="needs replay"}
+            end
+        end
+    end
+    if db.seek and #fields>=2 and #plan.equalityPrefix<#fields then
+        local allowed=c.tunerFields
+        if c.binary and not allowed then
+            local schema=require("persist.catalog").schemaOptions(db,c.tag,c.schema)
+            if schema.fields then
+                allowed={}
+                for _,def in ipairs(schema.fields) do
+                    if not def[3] and def[2]~="float" then allowed[def[1]]=true end
+                end
+            end
+        end
+        local keys={}
+        for i,field in ipairs(fields) do
+            if allowed and not allowed[field] then return result end
+            keys[i]=field
+        end
+        table.sort(keys)
+        local name=compoundName(c,keys)
+        if name then
+            result.newIndex={operation="add",collection=c.name,name=name,
+                definition={fields=keys},status="needs replay"}
+        end
+    end
+    return result
+end
+
 local function candidate(c,shape,sample,seen)
     if shape.predicate or seen.id or shape.limit==0 or shape.path=="countSlot" then return end
     local ordered=#shape.order>0

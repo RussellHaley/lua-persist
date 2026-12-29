@@ -234,4 +234,44 @@ limited:reset()
 snap=limited:snapshot()
 assert(#snap.queries==0 and not next(snap.writes) and snap.droppedQueries==0)
 assert(not pcall(persist.open,nil,{tuner=limited,security="secret"}))
+local advisor=tuner.new()
+db=persist.open(nil,{tuner=advisor,layout="binary"})
+local mailbox=db:create("mailbox",{slot=1,indexes={"archived","folder"},
+    fields={{"archived","boolean"},{"folder","integer"},{"note","bytes","optional"}}})
+db:transaction(function()
+    for id=1,40 do mailbox:insert({id=id,archived=false,folder=id%10}) end
+end)
+local original=mailbox:where("archived",false):where("folder",1):select("id"):take(2):requireIndex()
+local advice=tuner.queryAdvice(original)
+assert(#advisor:snapshot().queries==0 and advice.current.plan.index=="archived")
+assert(advice.current.query==original and advice.current.filterOrder[1]=="archived")
+local alternative=assert(advice.alternatives[1])
+assert(#advice.alternatives==1 and alternative.plan.index=="folder"
+    and alternative.filterOrder[1]=="folder" and alternative.status=="needs replay")
+assert(original:explain().index=="archived")
+assert(table.concat(original:toTable(),",")=="1,11")
+assert(table.concat(alternative.query:toTable(),",")=="1,11")
+assert(table.concat(advice.newIndex.definition.fields,",")=="archived,folder"
+    and advice.newIndex.status=="needs replay")
+local visits={}
+for _,q in ipairs(advisor:snapshot().queries) do visits[q.index]=q.visited end
+assert(visits.archived==11 and visits.folder==2)
+local point=tuner.queryAdvice(mailbox:where("folder",1):where("id",1))
+assert(point.current.plan.index=="id" and #point.alternatives==0 and not point.newIndex)
+assert(not tuner.queryAdvice(mailbox:where("folder",1):where("note","test")).newIndex)
+for _,unsupported in ipairs({
+    original:orderBy("folder"),original:where("folder",2),
+    original:where(function() error("must not execute") end),
+    original:select(function() error("must not execute") end),
+}) do
+    local ok,err=pcall(tuner.queryAdvice,unsupported)
+    assert(not ok and tostring(err):match("PERSIST%.TUNER_QUERY"))
+end
+db:close()
+db=persist.open(nil,{layout="binary"})
+mailbox=db:create("mailbox",{slot=1,indexes={"folder"},
+    fields={{"folder","integer"},{"note","bytes","optional"}}})
+assert(not tuner.queryAdvice(mailbox:where("folder",1):where("note","test")).newIndex)
+db:close()
+print("PASS query advisor plan alternatives and result parity")
 print("PASS bounded workload tuner",provider)
