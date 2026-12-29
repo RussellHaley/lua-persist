@@ -1,6 +1,6 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.5.0")
-See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.5.0.pdf")[release notes] for upgrade instructions.
+#show: template.with("Developer guide", version: "0.6.0")
+See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.6.0.pdf")[release notes] for upgrade instructions.
 
 = First live query
 
@@ -446,7 +446,7 @@ Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call
 
 #pagebreak()
 = Offline index upgrade and rollback
-Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Change index declarations through a verified replacement. Collection lookup accepts only a name. Test on disposable copies first.
+Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Verify index changes before publishing them. Collection lookup accepts only a name. Test on disposable copies first.
 
 Use #link("index-rebuild.pdf")[Offline index maintenance] to add, change,
 drop or rebuild a secondary index in an existing collection. A separate

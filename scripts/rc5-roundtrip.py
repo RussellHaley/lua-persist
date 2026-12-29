@@ -1,4 +1,4 @@
-"""Verify shared RC5, 0.4.0 and 0.5 store formats after `make host`.
+"""Verify shared RC5, 0.4, 0.5 and 0.6 store formats after `make host`.
 
 RC5 cannot resume 0.4 bulk jobs or run streamed reaction rules. The fixture
 uses the legacy reaction journal and keeps 0.4 bulk edits atomic.
@@ -11,7 +11,8 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-HISTORICAL_TAGS = ("v0.3.0rc5", "v0.4.0")
+CURRENT_TAG = "v0.6.0"
+HISTORICAL_TAGS = ("v0.3.0rc5", "v0.4.0", "v0.5.0")
 DEPENDENCIES = ("build/lmdb", "build/study/deps/lz4", "build/study/deps/mbedtls")
 PROFILES = tuple((provider, "regression") for provider in ("file", "tree", "mapped", "sqlite", "lmdb")) + (
     ("tree", "pool"),
@@ -41,8 +42,8 @@ def build_historical(work, tag, env):
 
 
 def roundtrip(work, historical, tag, key, provider, module_dir, layout, first, env):
-    second = "v0.5.0" if first == tag else tag
-    versions = {tag: historical, "v0.5.0": ROOT}
+    second = CURRENT_TAG if first == tag else tag
+    versions = {tag: historical, CURRENT_TAG: ROOT}
     storage = {"regression": provider, "pool": "tree LZ4 OpenSSL", "pool-mbedtls": "tree LZ4 Mbed TLS"}
     label = f"{storage[module_dir]} ({layout}) {first} -> {second} -> {first}"
     path = work / f"{tag}-{provider}-{module_dir}-{layout}-{first}"
@@ -84,7 +85,7 @@ def main():
             historical = build_historical(work, tag, env)
             for provider, module_dir in PROFILES:
                 for layout in ("classic", "binary"):
-                    for first in (tag, "v0.5.0"):
+                    for first in (tag, CURRENT_TAG):
                         roundtrip(work, historical, tag, key, provider, module_dir, layout, first, env)
 
 

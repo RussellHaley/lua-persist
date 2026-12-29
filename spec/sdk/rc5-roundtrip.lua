@@ -18,7 +18,7 @@ if layout=="binary" then
     schema.cover={group={"reading"}}
     auditSchema={slot=2,fields={{"changes","integer"}}}
 end
-local strict=version=="v0.5.0"
+local strict=version=="v0.5.0" or version=="v0.6.0"
 local function collection(name,definition)
     if strict then
         if phase=="seed" then return db:create(name,definition) end

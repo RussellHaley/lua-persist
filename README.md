@@ -2,14 +2,14 @@
 
 LuaPersist is an embedded transactional record store for Lua 5.4 and 5.5. It supports indexed queries, change notifications, atomic bulk writes, and resumable jobs. Choose the native engine, SQLite, LMDB, or the portable Lua providers.
 
-[Install 0.5.0](#install) · [API reference](docs/api-reference.typ) · [Developer guide](docs/developer.typ) · [Migration from 0.4](docs/release-0.5.0.typ)
+[Install 0.6.0](#install) · [API reference](docs/api-reference.typ) · [Developer guide](docs/developer.typ) · [0.6.0 release notes](docs/release-0.6.0.typ)
 
 ## Install
 
 ```sh
-git clone --branch v0.5.0 https://github.com/WinLua/lua-persist.git
+git clone --branch v0.6.0 https://github.com/WinLua/lua-persist.git
 cd lua-persist
-luarocks make lua-persist-0.5.0-1.rockspec
+luarocks make lua-persist-0.6.0-1.rockspec
 ```
 
 LuaRocks installs the Lua modules. For the native adapters, build from the same tag with `make host` and add `./build/host/?.so` to `LUA_CPATH`. See the [host prerequisites](platform/qualification.typ).
@@ -170,7 +170,13 @@ Peak allocator components overlap RSS. Disk is final logical size. [Full trial d
 
 </details>
 
+## Offline index maintenance
+
+Use `persist.index` to add, change, drop, or rebuild a secondary index offline. The job resumes from durable checkpoints and can use a second database for workspace. See the [index maintenance guide](docs/index-rebuild.typ) for capacity limits, recovery, and examples.
+
 ## Upgrading and deployment
+
+Upgrade every reader before starting index maintenance on a store. The first maintenance job records a format marker that older SDKs reject. See the [0.6.0 release notes](docs/release-0.6.0.typ).
 
 Existing 0.4 stores keep their data and stored schemas. Replace declarations in reopen paths with `db:collection(name)` and provision new collections with `db:create(name, opts)`. See the [0.5 migration guide](docs/release-0.5.0.typ), including empty legacy declarations and restricted owners.
 
