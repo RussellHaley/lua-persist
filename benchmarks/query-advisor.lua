@@ -10,6 +10,7 @@ local rowCount,folderCount,readLoops,writeCalls=1000,31,4,20
 local options={provider="tree",layout="binary",compression="lz4",cachePages=32,
     encryption={keyFile=keyFile}}
 local original={"archived","folder"}
+local labels={current="Current query",rewrite="Existing folder index",compound="New compound index"}
 
 local function fresh(path)
     local file=io.open(path,"rb")
@@ -143,25 +144,31 @@ local function trial(arm,repeatNumber)
     local cpuNs=math.floor((os.clock()-started)*1e9+0.5)
     assert(returned==observed.returned*readLoops)
     local writeBytes={}
+    local beforeWrites=db:cacheStats()
     for phase,apply in ipairs(writePhases) do
         local before=db:cacheStats().bytes
         for i=1,writeCalls do apply(c,i) end
         writeBytes[phase]=db:cacheStats().bytes-before
     end
+    local afterWrites=db:cacheStats()
     assert(db:syncAndClose())
     db=persist.open(path,options)
     assert(codec.encode(db:collection("messages"):toTable())==expectedWrites,"write result parity")
     db:close()
     print(table.concat({crypto,repeatNumber,arm,observed.index,observed.measured,observed.visited,
         observed.returned,folderCount*readLoops,cpuNs,writeCalls,writeBytes[1],
-        writeBytes[2],writeBytes[3],writeBytes[4],buildBytes},","))
+        writeBytes[2],writeBytes[3],writeBytes[4],buildBytes,labels[arm],"accepted",
+        "Trusted Standard replay","match",writeCalls*#writePhases,
+        afterWrites.syncs-beforeWrites.syncs,afterWrites.nativePeak,
+        crypto=="mbedtls" and "Mbed TLS" or "OpenSSL"},","))
 end
 
 local rotations={
     {"current","rewrite","compound"},{"rewrite","compound","current"},{"compound","current","rewrite"},
     {"current","compound","rewrite"},{"compound","rewrite","current"},{"rewrite","current","compound"},
 }
-print("crypto,trial,arm,index,probeReads,visits,returned,timedReads,cpuNs,writeCalls,insertBytes,deleteBytes,rekeyBytes,unrelatedBytes,buildBytes")
+print("crypto,trial,arm,index,probeReads,visits,returned,timedReads,cpuNs,writeCalls,insertBytes,deleteBytes,rekeyBytes,unrelatedBytes,buildBytes,"
+    .."armLabel,catalog,catalogScope,parity,writeOps,syncs,peakNativeBytes,group")
 for n,arms in ipairs(rotations) do
     for _,arm in ipairs(arms) do trial(arm,n) end
 end

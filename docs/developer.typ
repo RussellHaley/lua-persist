@@ -590,6 +590,41 @@ pass a fresh disposable path prefix, a disposable key file and the
 loaded crypto provider label (`mbedtls` or `openssl`). Each run emits CSV
 with visits, CPU time and write bytes by operation group.
 
+== Generate a query advisor report
+
+```sh
+lua benchmarks/query-advisor-report.lua \
+  --title="Query advisor replay" --baseline=current \
+  benchmarks/results/query-advisor/synthetic.csv > report.html
+```
+
+The synthetic CSV contains the recorded trials from the example in
+`benchmarks/results/query-advisor/synthetic.html`.
+
+The same renderer accepts CSV from any workload, with one line per
+variant and trial. Quote fields containing commas or double quotes. Use `arm` for the variant and `trial` for its pair ID.
+An optional `group` separates different execution contexts, such as
+providers or cache configurations. The synthetic driver's `crypto`
+column also groups its trials. Use `armLabel` and `index` for display names.
+The default baseline arm is `current`. Optional `--context`, `--decision`
+and `--notes` add plain-text context to the report.
+
+#table(columns:(1fr,2.2fr),inset:5pt,
+  [Evidence],[CSV columns],
+  [Row visits and results], [`probeReads`, `visits`, `returned`. Supply totals for the probe calls.],
+  [Read timing], [`timedReads`, `cpuNs`, `wallNs`. Supply timing totals in nanoseconds. Optional `cpuP95Ns` or `wallP95Ns` is a p95 measured within the trial.],
+  [Write traffic], [`writeOps` and `writeBytes`, or use the complete set of `insertBytes`, `deleteBytes`, `rekeyBytes`, and `unrelatedBytes` to derive total bytes. Supply `buildBytes` separately.],
+  [Resources], [Optional `syncs`, `peakLuaBytes`, and `peakNativeBytes`.],
+  [Catalog compatibility], [`catalog` is `accepted`, `rejected`, or `unchecked`. Use `catalogScope` for the checked environment and `catalogDetail` for an error or supporting observation.],
+  [Result parity], [`parity` is `match`, `mismatch`, or `unchecked`. Compare ordered results against the baseline.],
+)
+
+Leave unavailable values blank, including measurements for a candidate
+rejected before replay. Use zero for a measured zero. Keep operation
+mixes and sample conditions matched across each trial pair. The report
+shows medians and pairs rows by group and trial against the baseline.
+Write deltas require matching write operation counts when supplied.
+
 #pagebreak()
 = Offline index upgrade and rollback
 Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Verify index changes before publishing them. Collection lookup accepts only a name. Test on disposable copies first.

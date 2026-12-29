@@ -268,6 +268,7 @@ update-readme-new-series:
 report-check:
 	python3 benchmarks/report.py check benchmarks/results/latest
 	python3 benchmarks/test_report.py
+	lua spec/sdk/query-advisor-report.lua
 	python3 benchmarks/archive.py
 
 .PHONY: research
