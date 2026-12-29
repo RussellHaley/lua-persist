@@ -1,15 +1,19 @@
 -- Disposable regular-index comparison. See indexed07.c for the SQLite control.
-local engine,path,key,kind,n=table.unpack(arg)
+local engine,path,key,kind,n,mode,profile=table.unpack(arg)
 n=assert(tonumber(n))
+assert(math.type(n)=="integer" and n>=1280 and n<=10000000)
+local filtered=mode=="--filtered"
+local pc=profile=="pc"
+assert(not pc or engine=="openssl")
 package.path="./?.lua;./?/init.lua"
-local module=engine=="mbedtls" and "pool-mbedtls" or engine=="openssl" and "pool" or nil
+local module=engine=="mbedtls" and "pool-mbedtls" or engine=="openssl" and not pc and "pool" or nil
 package.cpath=(module and "./build/host/"..module.."/?.so;" or "").."./build/host/?.so"
 local persist=require("persist")
-local opts={provider="tree",layout="binary",cachePages=32}
-if module then
+local opts={provider="tree",layout="binary",cachePages=pc and 256 or 32}
+if engine~="native" then
     opts.compression="lz4"
     opts.encryption={keyFile=key}
-    opts.dirtyPages=32
+    opts.dirtyPages=pc and 64 or 32
 end
 local fields={{"grp","integer"},{"stamp","integer"},{"value","integer"},{"body","bytes"}}
 local indexes=kind=="scalar" and {"stamp"} or kind=="compound" and
@@ -33,10 +37,10 @@ local function reportIO(name,before)
     end
     print(table.concat(out,","))
 end
-local function measure(name,fn)
+local function measure(name,fn,expected)
     local before=db.env:metrics()
     local start=clock_ns()
-    assert(fn()==n)
+    assert(fn()==(expected or n))
     local elapsed=clock_ns()-start
     reportIO(name,before)
     record_time(1,elapsed)
@@ -81,10 +85,82 @@ end)
 measure("update_key",function()
     return c:updateMany(c,function(r) return {stamp=r.stamp+n} end)
 end)
+
+local expectedRows={}
+local finalRevision
+if filtered then
+    local baseRevision=db.revision
+    local matchId,rejectId,missId=n//4,n//2,n+1
+    local low,high=n*3//4,n*3//4+19
+    local function updateExact(name,id,group,expected)
+        local calls=0
+        measure(name,function()
+            return c:updateMany(c:where("grp",group):where("id",id),function(r)
+                calls=calls+1
+                row(r,id,id+n,1)
+                return {value=2}
+            end)
+        end,expected)
+        assert(calls==expected)
+    end
+    updateExact("update_id_match",matchId,matchId%64,1)
+    assert(db.revision==baseRevision+1)
+    expectedRows[matchId]={value=2,revision=baseRevision+1}
+    expectedRows[rejectId]={value=1,revision=baseRevision}
+    updateExact("update_id_reject",rejectId,(rejectId+1)%64,0)
+    assert(db.revision==baseRevision+1)
+    updateExact("update_id_miss",missId,missId%64,0)
+    assert(db.revision==baseRevision+1)
+
+    local nextId=low
+    measure("update_id_range",function()
+        return c:updateMany(c:between("id",low,high),function(r)
+            row(r,nextId,nextId+n,1)
+            nextId=nextId+1
+            return {value=3}
+        end)
+    end,high-low+1)
+    assert(nextId==high+1 and db.revision==baseRevision+2)
+    for id=low,high do expectedRows[id]={value=3,revision=baseRevision+2} end
+    expectedRows[low-1]={value=1,revision=baseRevision}
+    expectedRows[high+1]={value=1,revision=baseRevision}
+
+    local before=db.env:metrics()
+    for i=1,30 do
+        local id=1+((i-1)*n)//30
+        assert(not expectedRows[id])
+        local start=clock_ns()
+        local revision=c:update(id,{value=4})
+        record_time(i,clock_ns()-start)
+        assert(revision==baseRevision+2+i)
+        expectedRows[id]={value=4,revision=revision}
+    end
+    reportIO("update_single",before)
+    finish_time("update_single",30)
+    finalRevision=baseRevision+32
+end
+
 assert(db:syncAndClose())
 db=persist.open(path,opts)
 c=db:collection("items")
-assert(c:each(function(r,id) row(r,id,id+n,1) end)==n)
+local function checkUpdated(r,id)
+    local expected=expectedRows[id]
+    row(r,id,id+n,expected and expected.value or 1)
+end
+local seen=0
+assert(c:each(function(r,id)
+    seen=seen+1
+    assert(id==seen)
+    checkUpdated(r,id)
+end)==n)
+if filtered then
+    assert(db.revision==finalRevision and not c:getWithRevision(n+1))
+    for id,expected in pairs(expectedRows) do
+        local r,revision=c:getWithRevision(id)
+        checkUpdated(r,id)
+        assert(revision==expected.revision)
+    end
+end
 if kind~="none" then
     -- Verify the new keys through the SDK, including historical releases.
     local seen=0
@@ -94,7 +170,7 @@ if kind~="none" then
         q:requireIndex():each(function(r)
             assert(r.id>last and (kind=="scalar" or r.grp==group))
             last,seen=r.id,seen+1
-            row(r,r.id,r.id+n,1)
+            checkUpdated(r,r.id)
         end)
     end
     assert(seen==n)

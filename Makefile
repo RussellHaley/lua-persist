@@ -315,3 +315,10 @@ tree-only:
 	bash platform/host/tree-only.sh
 benchmark-indexed: host
 	bash -ec 'source platform/host/env.sh; python3 -B benchmarks/compare07.py --output build/benchmarks/indexed-$$(date +%Y%m%d-%H%M%S) $(INDEX_ARGS)'
+
+# Run sequentially. Give each comparison its own persistent results directory.
+.PHONY: benchmark-server benchmark-update100k
+benchmark-server: SERVER_OUT ?= build/benchmarks/server-smoke
+benchmark-update100k: SERVER_OUT ?= build/benchmarks/server-update100k
+benchmark-server benchmark-update100k: host
+	bash -ec 'source platform/host/env.sh; python3 -B benchmarks/server07.py --output "$(SERVER_OUT)" $(SERVER_ARGS) $(if $(filter benchmark-update100k,$@),--suite update100k)'
