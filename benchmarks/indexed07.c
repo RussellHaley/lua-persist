@@ -7,6 +7,7 @@
 #include "sqlite-traffic07.h"
 
 static sqlite3 *db;
+enum { SINGLE_EDITS = 30, RANGE_ROWS = 20 };
 
 static void sql(const char *text) {
     if (sqlite3_exec(db, text, NULL, NULL, NULL) != SQLITE_OK) {
@@ -47,22 +48,84 @@ static void plan(const char *query) {
     sqlite3_finalize(s);
 }
 
+static void filtered_updates(int n) {
+    int match_id = n / 4, reject_id = n / 2, miss_id = n + 1;
+    int low = n * 3 / 4, high = low + RANGE_ROWS - 1;
+    const struct {
+        const char *label;
+        int id, group, affected;
+    } exact[] = {
+        {"update_id_match", match_id, match_id % 64, 1},
+        {"update_id_reject", reject_id, (reject_id + 1) % 64, 0},
+        {"update_id_miss", miss_id, miss_id % 64, 0}
+    };
+    sqlite3_stmt *s = prepare("UPDATE items SET value=2,revision=1 WHERE grp=? AND id=?");
+    for (size_t i = 0; i < sizeof exact / sizeof exact[0]; ++i) {
+        traffic(NULL);
+        uint64_t start = stamp();
+        sql("BEGIN IMMEDIATE");
+        assert(sqlite3_bind_int(s, 1, exact[i].group) == SQLITE_OK);
+        assert(sqlite3_bind_int(s, 2, exact[i].id) == SQLITE_OK);
+        stepped(s);
+        assert(sqlite3_changes(db) == exact[i].affected);
+        sql("COMMIT");
+        samples[0] = stamp() - start;
+        report(exact[i].label, 1);
+        traffic(exact[i].label);
+    }
+    sqlite3_finalize(s);
+
+    s = prepare("UPDATE items SET value=3,revision=2 WHERE id BETWEEN ? AND ?");
+    traffic(NULL);
+    uint64_t start = stamp();
+    sql("BEGIN IMMEDIATE");
+    assert(sqlite3_bind_int(s, 1, low) == SQLITE_OK);
+    assert(sqlite3_bind_int(s, 2, high) == SQLITE_OK);
+    stepped(s);
+    assert(sqlite3_changes(db) == RANGE_ROWS);
+    sql("COMMIT");
+    samples[0] = stamp() - start;
+    report("update_id_range", 1);
+    traffic("update_id_range");
+    sqlite3_finalize(s);
+
+    s = prepare("UPDATE items SET value=4,revision=? WHERE id=?");
+    traffic(NULL);
+    for (int i = 0; i < SINGLE_EDITS; ++i) {
+        int id = 1 + i * n / SINGLE_EDITS;
+        assert(id != match_id && id != reject_id && (id < low - 1 || id > high + 1));
+        start = stamp();
+        assert(sqlite3_bind_int(s, 1, 3 + i) == SQLITE_OK);
+        assert(sqlite3_bind_int(s, 2, id) == SQLITE_OK);
+        stepped(s);
+        assert(sqlite3_changes(db) == 1);
+        samples[i] = stamp() - start;
+    }
+    report("update_single", SINGLE_EDITS);
+    traffic("update_single");
+    sqlite3_finalize(s);
+}
+
 int main(int argc, char **argv) {
-    assert(argc == 4);
-    int n = atoi(argv[3]);
-    assert(n >= 1280);
+    assert(argc == 4 || (argc == 5 && strcmp(argv[4], "--filtered") == 0));
+    int filtered = argc == 5;
+    char *end;
+    long parsed = strtol(argv[3], &end, 10);
+    assert(*end == '\0' && parsed >= 1280 && parsed <= 10000000);
+    int n = (int)parsed;
     int scalar = strcmp(argv[2], "scalar") == 0;
     int compound = strcmp(argv[2], "compound") == 0;
     if (getenv("LP_MEASURE_WRITES")) install_meter();
     sqlite3_hard_heap_limit64(256*1024);
     assert(sqlite3_open(argv[1], &db) == SQLITE_OK);
-    sql("PRAGMA page_size=4096; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL;"
-        "PRAGMA cache_size=-64; CREATE TABLE items(id INTEGER PRIMARY KEY,grp INTEGER,"
-        "stamp INTEGER,value INTEGER,body TEXT)");
+    sql("PRAGMA page_size=4096; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-64");
+    sql(filtered ? "CREATE TABLE items(id INTEGER PRIMARY KEY,grp INTEGER,stamp INTEGER,value INTEGER,body TEXT,"
+                   "revision INTEGER NOT NULL DEFAULT 0)"
+                 : "CREATE TABLE items(id INTEGER PRIMARY KEY,grp INTEGER,stamp INTEGER,value INTEGER,body TEXT)");
     if (scalar) sql("CREATE INDEX by_key ON items(stamp)");
     if (compound) sql("CREATE INDEX by_key ON items(grp,stamp)");
 
-    sqlite3_stmt *s = prepare("INSERT INTO items VALUES(?,?,?,0,?)");
+    sqlite3_stmt *s = prepare("INSERT INTO items(id,grp,stamp,value,body) VALUES(?,?,?,0,?)");
     traffic(NULL);
     uint64_t start = stamp();
     sql("BEGIN IMMEDIATE");
@@ -127,15 +190,33 @@ int main(int argc, char **argv) {
         sqlite3_finalize(s);
     }
 
+    if (filtered) filtered_updates(n);
     uint64_t heap = sqlite3_memory_highwater(0);
     assert(sqlite3_close(db) == SQLITE_OK);
     assert(sqlite3_open(argv[1], &db) == SQLITE_OK);
     sql("PRAGMA cache_size=-64");
-    s = prepare("SELECT id,grp,stamp,value,body FROM items ORDER BY id");
+    s = prepare(filtered ? "SELECT id,grp,stamp,value,body,revision FROM items ORDER BY id"
+                         : "SELECT id,grp,stamp,value,body FROM items ORDER BY id");
+    int single = 0, low = n * 3 / 4;
     for (int id = 1; id <= n; ++id) {
         assert(sqlite3_step(s) == SQLITE_ROW);
-        row(s, id, id + n, 1);
+        int value = 1, revision = 0;
+        if (filtered) {
+            if (id == n / 4) {
+                value = 2;
+                revision = 1;
+            } else if (id >= low && id < low + RANGE_ROWS) {
+                value = 3;
+                revision = 2;
+            } else if (single < SINGLE_EDITS && id == 1 + single * n / SINGLE_EDITS) {
+                value = 4;
+                revision = 3 + single++;
+            }
+            assert(sqlite3_column_int(s, 5) == revision);
+        }
+        row(s, id, id + n, value);
     }
+    assert(!filtered || single == SINGLE_EDITS);
     assert(sqlite3_step(s) == SQLITE_DONE);
     sqlite3_finalize(s);
     s = prepare("PRAGMA integrity_check");

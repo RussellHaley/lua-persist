@@ -982,3 +982,6 @@ Supply repeated `--arm label=/path/to/built/sdk` options through
 results directory below `build/benchmarks`.
 
 #include "deploy07.typ"
+
+== Build-server measurements
+See #link("build-server.pdf")[the build-server guide] for the 100,000-row update, tagged comparisons and restartable large workloads.
