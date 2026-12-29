@@ -77,17 +77,22 @@ int main(int argc,char **argv) {
     assert(n>0 && chunk>0);
     if(extended) assert(sqlite3_config(SQLITE_CONFIG_MEMSTATUS,1)==SQLITE_OK);
     assert(sqlite3_open(path,&db)==SQLITE_OK);
-    sql("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-64;"
-        "CREATE TABLE items(id INTEGER PRIMARY KEY,grp INTEGER,value INTEGER,body TEXT);"
-        "CREATE INDEX group_idx ON items(grp)");
+    const char *seeded=getenv("LP_BENCH_SEEDED");
+    int copied=seeded && !strcmp(seeded,"1");
+    sql("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA cache_size=-64");
+    if (!copied) sql("CREATE TABLE items(id INTEGER PRIMARY KEY,grp INTEGER,value INTEGER,body TEXT);"
+                     "CREATE INDEX group_idx ON items(grp)");
     assert(sqlite3_prepare_v2(db,"INSERT INTO items VALUES(?,?,?,?)",-1,&ins,NULL)==SQLITE_OK);
     assert(sqlite3_prepare_v2(db,"UPDATE items SET value=value+1 WHERE id=?",-1,&upd,NULL)==SQLITE_OK);
     int is_update=!strcmp(op,"update"),progressive=!strcmp(mode,"progressive");
-    assert(is_update || !strcmp(op,"insert"));
+    int seed_only=!strcmp(op,"seed");
+    assert(is_update || seed_only || !strcmp(op,"insert"));
+    assert(!copied || is_update);
     assert(progressive || !strcmp(mode,"atomic"));
     int rc=SQLITE_OK;
-    if(is_update) {
-        uint64_t progress=stamp(CLOCK_MONOTONIC);
+    uint64_t seed_elapsed=0;
+    if(seed_only || (is_update && !copied)) {
+        uint64_t start=stamp(CLOCK_MONOTONIC), progress=start;
         for(int base=0;base<n;base+=25) {
             int last=base+25<n?base+25:n;
             rc=transaction(base+1,last,0);
@@ -100,10 +105,11 @@ int main(int argc,char **argv) {
                 }
             }
         }
+        seed_elapsed=stamp(CLOCK_MONOTONIC)-start;
     }
     int seed_ok=rc==SQLITE_OK;
     uint64_t elapsed=0;
-    if(seed_ok) {
+    if(seed_ok && !seed_only) {
         int step=progressive?chunk:n;
         int total_chunks=(n+step-1)/step;
         int stride=(total_chunks+SAMPLE_LIMIT-1)/SAMPLE_LIMIT;
@@ -150,6 +156,7 @@ int main(int argc,char **argv) {
     }
     const char *code=rc==SQLITE_OK?"OK":rc==SQLITE_FULL?"CAPACITY":rc==SQLITE_NOMEM?"ALLOCATION":"UNCLASSIFIED";
     if(!strcmp(code,"UNCLASSIFIED")) { fprintf(stderr,"SQLite %d: %s\n",rc,sqlite3_errmsg(db)); return 1; }
+    uint64_t verify_start=stamp(CLOCK_MONOTONIC);
     sqlite3_stmt *verify;
     assert(sqlite3_prepare_v2(db,"SELECT id,grp,value,body FROM items ORDER BY id",-1,&verify,NULL)==SQLITE_OK);
     int count=0,changed=0;
@@ -169,7 +176,10 @@ int main(int argc,char **argv) {
         if(is_update) assert(count==n && (progressive || !changed));
         else if(!progressive) assert(count==0);
     }
-    sqlite3_finalize(verify); sqlite3_finalize(ins); sqlite3_finalize(upd);
+    sqlite3_finalize(verify);
+    printf("PHASE,%llu,%llu\n",(unsigned long long)seed_elapsed,
+           (unsigned long long)(stamp(CLOCK_MONOTONIC)-verify_start));
+    sqlite3_finalize(ins); sqlite3_finalize(upd);
     sqlite3_int64 peak=sqlite3_memory_highwater(0);
     assert(sqlite3_close(db)==SQLITE_OK);
     struct rusage r; assert(!getrusage(RUSAGE_SELF,&r));

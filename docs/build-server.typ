@@ -35,6 +35,56 @@ make benchmark-update100k SERVER_ARGS=--metrics \
   SERVER_OUT=build/benchmarks/diagnostics
 ```
 
+== Reuse the 100,000-row fixture
+
+For a faster update-only study, pass `--seed-fixtures` and choose a fresh
+output directory.
+
+```sh
+make benchmark-update100k SERVER_ARGS=--seed-fixtures \
+  SERVER_OUT=build/benchmarks/server-update100k-fixtures
+```
+
+The runner builds, verifies and closes one fixture per backend, then
+copies it before each measured update. Bulk per-case CSVs record
+`seed_ns`, `copy_ns`, `elapsed_ns` (the insert or update), and
+`verification_ns`. The first case that builds a fixture records its
+seed time and `fixture_verification_ns`. Bulk summary rows show the
+total seed and fixture verification time and the median copy and case
+verification time. Compare full wall time separately to include setup
+and process overhead.
+Each case still verifies all rows, and checks job completion where
+applicable. Fixture mode opens an existing store, so analyze its operation
+timings separately from the default seed-and-update series.
+
+Fixtures and synthetic encryption keys stay in a private temporary
+directory on the benchmark host. A resumed process rebuilds any fixtures
+it needs and skips completed rounds.
+
+=== Prepare a dataset separately
+
+Use a dedicated private directory outside the checkout to prepare seeds
+once and reuse them across independent runs. Run `make host` first.
+
+```sh
+fixture_dir=/tmp/luapersist-fixtures-100k
+mkdir -m 700 "$fixture_dir"
+bash -ec 'source platform/host/env.sh; python3 -B benchmarks/transactions.py \
+  --sizes 100000 --providers mbedtls,openssl,c --operations update \
+  --seed-fixtures "$1" --prepare-fixtures --output build/benchmarks/seed-100k' \
+  prepare "$fixture_dir"
+make benchmark-update100k SERVER_ARGS="--fixture-dir '$fixture_dir'" \
+  SERVER_OUT=build/benchmarks/update-from-prepared-100k
+```
+
+Run the last command again with a new output directory to test another
+set of update options on pristine copies. Preparation identifies seeds
+by SDK and driver fingerprint, backend, size and storage settings. Use
+the lower-level transactions launcher with a different `--sizes` value
+to prepare and test a different row count. With `--require-fixtures`,
+the launcher stops if the matching dataset is missing. Remove the private
+directory when it is no longer needed. It contains synthetic test keys.
+
 == Smoke test and large workloads
 
 ```sh
@@ -91,8 +141,10 @@ in `complete.json`. Check the per-task results before comparing engines.
 
 Repeat the same command with `--resume` added to `SERVER_ARGS`. The runner
 checks the machine, configuration, build and driver hashes and completed
-results before skipping tasks. An interrupted task starts with a fresh
-store. Checkpoint recovery of an SDK job is a separate test. Keep the
+results before skipping tasks. A partial bulk task keeps its verified
+cases. Only the interrupted bulk case starts with a fresh store. Other
+partial tasks restart from the beginning. Checkpoint recovery of an SDK
+job is a separate test. Keep the
 output on persistent storage and avoid archiving unfinished workspaces.
 
 Times in the summary are nanoseconds. For sampled operations the summary

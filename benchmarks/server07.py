@@ -1,6 +1,7 @@
 """Sequential, restartable build-server benchmarks. See docs/build-server.typ."""
 import argparse
 import csv
+from contextlib import nullcontext
 import fcntl
 import hashlib
 import json
@@ -96,14 +97,14 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 
-def execute(args, task, sdks, folder):
+def execute(args, task, sdks, folder, fixtures):
     family, arm, size, trial, engine = task
     sdk = sdks[arm]
     profile = args.profile
     py = [sys.executable, "-B"]
     common = ["--profile", profile]
     def command(cmd):
-        with (folder/"log.txt").open("w") as f:
+        with (folder/"log.txt").open("a") as f:
             result = sp.run(cmd, stdout=f, stderr=sp.STDOUT, cwd=ROOT, env=dict(os.environ,TMPDIR=str(folder)))
         if result.returncode not in (0, 75):
             raise RuntimeError(f"See {folder}/log.txt\n"+(folder/"log.txt").read_text()[-800:])
@@ -122,6 +123,10 @@ def execute(args, task, sdks, folder):
             cmd.append("--extended-metrics")
         if args.suite=="update100k":
             cmd += ["--operations", "update", "--modes", "atomic,automatic"]
+        if fixtures is not None:
+            cmd += ["--seed-fixtures", fixtures]
+        if (folder/"tx/environment.json").is_file():
+            cmd.append("--resume")
         if command(cmd):
             raise RuntimeError("Unexpected bulk driver exit")
         result = folder/"tx/cases.csv"
@@ -180,11 +185,13 @@ def summarize(out, done):
             if path.suffix!=".csv" or path.name in ("capacity.csv","footprint.csv"):
                 continue
             for r in read_csv(path):
+                phases=("", "", "", "")
                 if family=="bulk":
                     if r["status"]!="ok":
                         continue
                     engine,op,ns=r["provider"],r["operation"]+"-"+r["mode"],r["elapsed_ns"]
                     issued,syncs=r["native_written_bytes"],r["native_syncs"]
+                    phases=tuple(r[k] for k in ("seed_ns","copy_ns","verification_ns","fixture_verification_ns"))
                     if engine in ("c","lmdb","sqlite"):
                         issued=syncs=""
                 elif family in ("indexed","traffic"):
@@ -196,14 +203,17 @@ def summarize(out, done):
                 else:
                     engine,op,ns=case,"resume",r["resume_ns"]
                     issued=syncs=""
-                groups[family,n,case,op,engine,arm].append((int(ns),issued,syncs))
+                groups[family,n,case,op,engine,arm].append((int(ns),issued,syncs,*phases))
     tmp=out/"summary.tmp"
     with tmp.open("w",newline="") as f:
         w=csv.writer(f)
-        w.writerow("family rows case operation engine arm samples median_ns p95_ns p99_ns bytes syncs baseline_ns delta_percent sqlite_c_ns".split())
+        w.writerow("family rows case operation engine arm samples median_ns p95_ns p99_ns bytes syncs baseline_ns delta_percent sqlite_c_ns seed_total_ns copy_median_ns verification_median_ns fixture_verification_total_ns".split())
         def med(rows,i=0):
             vals=[int(r[i]) for r in rows if r[i]!=""]
             return statistics.median(vals) if vals else ""
+        def total(rows,i):
+            vals=[int(r[i]) for r in rows if r[i]!=""]
+            return sum(vals) if vals else ""
         for key,values in sorted(groups.items()):
             family,n,case,op,engine,arm=key
             times=sorted(r[0] for r in values)
@@ -213,7 +223,8 @@ def summarize(out, done):
             sql=med(groups.get((family,n,case,op,"c",arm),[]))
             w.writerow([*key,len(values),mid,times[math.ceil(.95*len(times))-1] if len(times)>=20 else "",
                         times[math.ceil(.99*len(times))-1] if len(times)>=100 else "",med(values,1),med(values,2),
-                        ref,round((mid/ref-1)*100,3) if ref else "",sql])
+                        ref,round((mid/ref-1)*100,3) if ref else "",sql,
+                        total(values,3),med(values,4),med(values,5),total(values,6)])
     tmp.replace(out/"summary.csv")
 
 
@@ -251,8 +262,15 @@ def main():
     ap.add_argument("--output",type=Path,required=True)
     ap.add_argument("--metrics",action="store_true",help="Collect extra transaction diagnostics in a separate run")
     ap.add_argument("--resume",action="store_true")
+    fixture_mode=ap.add_mutually_exclusive_group()
+    fixture_mode.add_argument("--seed-fixtures",action="store_true",help="Build and reuse temporary seeds in update100k")
+    fixture_mode.add_argument("--fixture-dir",help="Run update100k against already prepared fixtures")
     ap.add_argument("--plan",action="store_true",help="Print the schedule without building or writing")
     args=ap.parse_args()
+    if (args.seed_fixtures or args.fixture_dir) and (args.suite!="update100k" or args.baseline):
+        ap.error("fixture mode requires update100k without a baseline checkout")
+    if args.fixture_dir:
+        args.fixture_dir=str(Path(args.fixture_dir).resolve())
     if args.suite=="update100k" and (args.sizes or args.families):
         ap.error("update100k fixes both size and operation")
     try:
@@ -292,7 +310,7 @@ def main():
     for name in list(os.environ):
         if name.startswith(("LUA_PATH","LUA_CPATH","LUA_INIT")) or name in ("LP_MEASURE_WRITES","PYTHONOPTIMIZE"):
             del os.environ[name]
-    config={k:v for k,v in vars(args).items() if k not in ("output","resume","plan")}
+    config={k:v for k,v in vars(args).items() if k not in ("output","resume","plan") and (k not in ("seed_fixtures","fixture_dir") or v)}
     machine={"host":platform.node(),"platform":platform.platform(),"cpu":platform.processor() or platform.machine(),
              "python":platform.python_version(),"compiler":sp.check_output([os.environ.get("CC","cc"),"--version"],text=True).splitlines()[0],
              "libraries":{lib:sp.check_output(["pkg-config","--modversion",lib],text=True).strip()
@@ -315,20 +333,31 @@ def main():
             ap.error("checkpoint verification failed for "+name)
     if done:
         summarize(out,done)
-    for i,(name,task) in enumerate(expected.items(),1):
-        if name in done:
-            continue
-        need=int(args.reserve_gib*2**30)+task[2]*4096
-        if shutil.disk_usage(out).free<need:
-            raise SystemExit(f"{name} needs {need} bytes including reserve. Free space and use --resume.")
-        print(f"[{i}/{len(tasks)}] {name}",flush=True)
-        folder=Path(tempfile.mkdtemp(prefix=name+"-",dir=out))
-        start=time.monotonic()
-        files,capacity=execute(args,task,sdks,folder)
-        done[name]={"task":task,"seconds":time.monotonic()-start,"capacity":capacity,
-                    "files":{str(p.relative_to(out)):digest(p) for p in files}}
-        save(ledger,done)
-        summarize(out,done)
+    if args.seed_fixtures and args.resume:
+        for abandoned in out.glob("seed-fixtures-*"):
+            if abandoned.is_dir() and not abandoned.is_symlink():
+                shutil.rmtree(abandoned)
+    fixture_scope = tempfile.TemporaryDirectory(prefix="seed-fixtures-", dir=out) if args.seed_fixtures else nullcontext(args.fixture_dir)
+    with fixture_scope as fixtures:
+        for i,(name,task) in enumerate(expected.items(),1):
+            if name in done:
+                continue
+            need=int(args.reserve_gib*2**30)+task[2]*4096
+            if shutil.disk_usage(out).free<need:
+                raise SystemExit(f"{name} needs {need} bytes including reserve. Free space and use --resume.")
+            print(f"[{i}/{len(tasks)}] {name}",flush=True)
+            if task[0]=="bulk":
+                # Reuse the inner ledger after interruption within a bulk task.
+                folder=out/name
+                folder.mkdir(exist_ok=args.resume)
+            else:
+                folder=Path(tempfile.mkdtemp(prefix=name+"-",dir=out))
+            start=time.monotonic()
+            files,capacity=execute(args,task,sdks,folder,fixtures)
+            done[name]={"task":task,"seconds":time.monotonic()-start,"capacity":capacity,
+                        "files":{str(p.relative_to(out)):digest(p) for p in files}}
+            save(ledger,done)
+            summarize(out,done)
     if identity["sdks"]!={a:provenance(r) for a,r in sdks.items()} or identity["drivers"]!={n:digest(HERE/n) for n in TOOLS}:
         raise SystemExit("SDK or driver changed during the run. Discard these results.")
     limits=[n for n,r in done.items() if r["capacity"]]
