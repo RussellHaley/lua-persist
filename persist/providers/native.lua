@@ -93,9 +93,14 @@ function M.open(path,opts)
     local mt={__index=methods}
     local write
     if native.staging and opts.provider~="sqlite" then
-        function methods:stage(encode,row,k,tag,value)
+        env.compoundStage=native.compoundStage
+        function methods:flushKeys()
             assert(active==self and write)
-            encode(row,h,k,tag,value)
+            h:flushKeys()
+        end
+        function methods:stage(encode,row,k,tag,value,second)
+            assert(active==self and write)
+            encode(row,h,k,tag,value,second)
         end
     end
     if opts.provider~="sqlite" and h.updates then

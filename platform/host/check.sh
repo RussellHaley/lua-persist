@@ -19,6 +19,10 @@ if [[ $1 == recovery ]]; then
         -DLP_HOST_TRANSFORMS -DLP_FRAMES -DLZ4_MEMORY_USAGE=12 -Ibuild/study/deps/lz4/lib \
         $(pkg-config --cflags openssl libzstd) native/tree.c spec/sdk/storage04.c \
         build/host/lz4.o $(pkg-config --libs openssl libzstd) -o "$work/build/storage04"
+    "${CC:-cc}" "${checkflags[@]}" -DLP_CRASH_TEST -DLP_HOST_TRANSFORMS -DLP_FRAMES \
+        -DLP_INTERNAL_RAM32 -DLP_RAM32_HOST_TEST -DLZ4_MEMORY_USAGE=12 -Ibuild/study/deps/lz4/lib \
+        $(pkg-config --cflags openssl libzstd) spec/sdk/extent-capacity.c \
+        build/host/lz4.o $(pkg-config --libs openssl libzstd) -o "$work/build/extent-capacity"
 fi
 cd "$work"
 case "$1" in
@@ -37,6 +41,7 @@ case "$1" in
         for layout in classic binary; do
             for provider in memory cursor file tree mapped sqlite lmdb; do
                 lua spec/sdk/id-plan.lua "$provider" "build/primary-$provider-$layout" "$layout"
+                lua spec/sdk/update-id-plan.lua "$provider" "build/update-plan-$provider-$layout" "$layout"
             done
         done
         lua spec/sdk/index-callbacks.lua build/index-callbacks
@@ -84,7 +89,11 @@ case "$1" in
             test "$status" -eq 82
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key recover
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/compound-window.lua tree "build/window-$mod" build/key
+            for phase in prepare batch; do
+                LUA_CPATH="./build/$mod/?.so" lua spec/ram32/spill-locality.lua "build/run-$mod" build/key "$phase"
+            done
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/id-plan.lua tree "build/primary-$mod" binary build/key
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/update-id-plan.lua tree "build/update-plan-$mod" binary build/key
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/native-batch.lua tree "build/batch-$mod" build/key
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/update07.lua tree "build/patch-$mod" build/key
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-callbacks.lua "build/callbacks-$mod" build/key
@@ -108,6 +117,17 @@ case "$1" in
             done
         done
         for boundary in PAGES ROOT; do
+            capacity=(build/extent-capacity "build/extent-capacity-$boundary" build/key)
+            "${capacity[@]}" prepare
+            status=0
+            env "LP_STOP_$boundary=1" "${capacity[@]}" edit || status=$?
+            if [[ $boundary == PAGES ]]; then phase=original; test "$status" -eq 81
+            else phase=published; test "$status" -eq 82; fi
+            "${capacity[@]}" "$phase"
+            if [[ $boundary == PAGES ]]; then
+                "${capacity[@]}" edit
+                "${capacity[@]}" published
+            fi
             file="build/spill-locality-$boundary"
             probe=(build/crash-pool spec/ram32/spill-locality.lua "$file" build/key)
             "${probe[@]}" prepare
@@ -117,6 +137,10 @@ case "$1" in
             if [[ $boundary == PAGES ]]; then phase=original; test "$status" -eq 81
             else phase=published; test "$status" -eq 82; fi
             "${probe[@]}" "$phase"
+            if [[ $boundary == PAGES ]]; then
+                "${probe[@]}" edit
+                "${probe[@]}" published
+            fi
             file="build/index-cutover-$boundary"
             build/crash-runner spec/sdk/index-rebuild.lua tree "$file" binary build/key prepare-cutover
             status=0

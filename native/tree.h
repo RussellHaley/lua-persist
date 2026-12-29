@@ -67,6 +67,11 @@ void tree_merge(Tree *,int);
 int tree_begin(Tree *);
 void tree_abort(Tree *);
 int tree_commit(Tree *);
+/* Internal compact writer. Only empty z/Z entries may be queued. The
+ * r-only iterator can skip them. Finish before leaving the bulk step. */
+int tree_pair_change(Tree *,const Item *,int remove);
+int tree_primary_next(Tree *,Item *,int strict);
+int tree_flush_keys(Tree *);
 /* Key input is 0..256 bytes. Put values are 0..1728 bytes.
  * Deletes ignore m. Boolean flags take 0 or 1. Negative status means
  * failure: abort the transaction before reusing an owner after a failure.

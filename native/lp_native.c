@@ -223,6 +223,7 @@ static int operate(Store *s,int i,Item *r) {
     return rc==SQLITE_ROW?1:rc==SQLITE_DONE?0:-1;
 }
 #endif
+static int edit_component(unsigned char *,uint32_t);
 /* Called only after the compact encoder has validated every field. The
  * existing transaction owns both writes, including recovery on failure. */
 static int store_compact(lua_State *L,const unsigned char *raw,size_t n) {
@@ -234,23 +235,35 @@ static int store_compact(lua_State *L,const unsigned char *raw,size_t n) {
     if(len!=8 || k[0]!='r' || k[3]!='i' || n>sizeof r.value)
         return luaL_error(L,"PERSIST.FORMAT");
     int indexed=!lua_isnil(L,4);
-    uint32_t number=0;
+    uint32_t number=0,second=0;
     const char *tag=NULL;
     char space='x';
     if(indexed){
         tag=luaL_checklstring(L,4,&len);
-        if(len==2 && *tag=='X') space=*tag++;
+        if(len==4 && (*tag=='z' || *tag=='Z') && !memcmp(tag+1,k+1,2)) {
+            space=*tag;
+            second=(uint32_t)integer32(L,6);
+        } else if(len==2 && *tag=='X') space=*tag++;
         else if(len!=1) return luaL_error(L,"PERSIST.INDEX");
-        number=(uint32_t)integer32(L,5)^0x80000000u;
+        number=(uint32_t)integer32(L,5);
     }
     memcpy(r.key,k,8);r.n=8;memcpy(r.value,raw,n);r.m=(int)n;
     if(tree_change(s->tree,&r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
     if(indexed){
-        r.key[0]=space;r.key[3]=(unsigned char)*tag;r.key[4]='i';
-        store_be(r.key+5,number,4);
-        memcpy(r.key+9,k+3,5);r.n=14;
-        memcpy(r.value,k+3,5);r.m=5;
-        if(tree_change(s->tree,&r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
+        if(space=='z' || space=='Z') {
+            memcpy(r.key,tag,4);
+            r.n=4+edit_component(r.key+4,number);
+            r.n+=edit_component(r.key+r.n,second);
+            r.m=0;
+        } else {
+            r.key[0]=space;r.key[3]=(unsigned char)*tag;r.key[4]='i';
+            store_be(r.key+5,number^0x80000000u,4);
+            r.n=9;
+            memcpy(r.value,k+3,5);r.m=5;
+        }
+        memcpy(r.key+r.n,k+3,5);r.n+=5;
+        int rc=(space=='z' || space=='Z')?tree_pair_change(s->tree,&r,0):tree_change(s->tree,&r,0);
+        if(rc) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
     }
     return 0;
 }
@@ -260,7 +273,7 @@ typedef struct {
     Item row;
     unsigned generation, revision;
     uint16_t offset[16];
-    unsigned char last[8];
+    unsigned char last[8], route[4], slots[2];
     int ready;
 } EditScan;
 #define EDIT_SCAN "lp.edit.scan"
@@ -282,11 +295,12 @@ static int edit_next(lua_State *L) {
     Store *s=edit_owner(L,scan);
     Item *r=&scan->row;
     if (lua_toboolean(L,1)) {
+        if (tree_flush_keys(s->tree)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
         lua_pushlstring(L,(const char *)scan->last,8);
         return 1;
     }
     scan->ready=0;
-    int rc=tree_find(s->tree,r,1,r->n!=3);
+    int rc=tree_primary_next(s->tree,r,r->n!=3);
     if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
     if(!rc || r->n<3 || memcmp(r->key,lua_tostring(L,lua_upvalueindex(6)),3)) return 0;
     /* Text keys follow integers. Let the ordinary scanner handle the tail. */
@@ -302,6 +316,65 @@ static int edit_next(lua_State *L) {
     scan->ready=1;
     return 1;
 }
+/* The ordinary slot map deliberately excludes all index dependencies.
+ * Opt in only for a single routed scalar or compact pair of required ints.
+ * Keep one-based slot numbers so zero always means general staging. */
+static void edit_index(lua_State *L,EditScan *scan,const char *prefix) {
+    scan->slots[0]=scan->slots[1]=0;
+    if(lua_type(L,6)!=LUA_TSTRING || lua_rawlen(L,6)!=4) return;
+    const char *route=lua_tostring(L,6);
+    int pair=route[0]=='z' || route[0]=='Z';
+    if((!pair && route[0]!='x' && route[0]!='X') || memcmp(prefix+1,route+1,2)) return;
+    if(!lua_getupvalue(L,2,1) || !lua_getupvalue(L,2,2)) luaL_error(L,"PERSIST.FIELDS");
+    size_t n;
+    const char *types=lua_tolstring(L,-2,&n);
+    unsigned char slots[2]={0,0};
+    for(size_t i=0;i<n;i++) {
+        if(types[i]!='i') continue;
+        lua_rawgeti(L,-1,i+1);
+        if(lua_rawequal(L,-1,7)) slots[0]=(unsigned char)(i+1);
+        if(pair && lua_rawequal(L,-1,8)) slots[1]=(unsigned char)(i+1);
+        lua_pop(L,1);
+    }
+    lua_pop(L,2);
+    if(!slots[0] || (pair && (!slots[1] || slots[0]==slots[1]))) return;
+    memcpy(scan->route,route,4);
+    memcpy(scan->slots,slots,2);
+}
+/* Byte-for-byte equivalent of ranges.squeeze(packed.key(integer)). */
+static int edit_component(unsigned char *p,uint32_t x) {
+    if(x<64) { p[0]=(unsigned char)(17+x); return 1; }
+    if(x<4096) { p[0]=(unsigned char)(81+(x>>8)); p[1]=(unsigned char)x; return 2; }
+    p[0]=(x>>31)?16:97;
+    store_be(p+1,x^0x80000000u,4);
+    return 5;
+}
+static void edit_rekey(lua_State *L,Store *s,EditScan *scan,uint32_t keys[2][2]) {
+    /* The primary write consumed its payload. Reuse its Item to avoid
+     * another 2 KiB stack frame, then restore the primary scan position. */
+    Item *r=&scan->row;
+    memcpy(r->key,scan->route,4);
+    for(int j=0;j<2;j++) {
+        int n=4;
+        if(scan->slots[1]) {
+            n+=edit_component(r->key+n,keys[j][0]);
+            n+=edit_component(r->key+n,keys[j][1]);
+            r->m=0;
+        } else {
+            r->key[n++]='i';
+            store_be(r->key+n,keys[j][0]^0x80000000u,4);
+            n+=4;
+            memcpy(r->value,scan->last+3,5);
+            r->m=5;
+        }
+        memcpy(r->key+n,scan->last+3,5);
+        r->n=n+5;
+        int rc=scan->slots[1]?tree_pair_change(s->tree,r,j==0):tree_change(s->tree,r,j==0);
+        if(rc) luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
+    }
+    memcpy(r->key,scan->last,8);
+    r->n=8;
+}
 /* Changes stay private until every field has passed validation. Defer
  * one resizing byte string until the end so other offsets remain valid.
  * If a patch needs general staging, discard the scratch edits. */
@@ -313,7 +386,8 @@ static int edit_patch(lua_State *L) {
     scan->ready=0;
     lua_settop(L,3);
     if (!lua_istable(L,1)) return luaL_error(L,"PERSIST.PATCH");
-    int dirty=0;
+    int dirty=0,rekey=0;
+    uint32_t keys[2][2];
     if(lua_getmetatable(L,1)) goto fallback;
     size_t count, length=0;
     const unsigned char *types=(const unsigned char *)lua_tolstring(L,lua_upvalueindex(1),&count);
@@ -321,11 +395,20 @@ static int edit_patch(lua_State *L) {
     unsigned char *resize=NULL;
     lua_pushnil(L);
     while(lua_next(L,1)) {
-        /* The schema numbers only non-indexed fields. */
+        /* Unnumbered fields must match an eligible key component. */
         lua_pushvalue(L,-2);
         lua_rawget(L,lua_upvalueindex(6));
         lua_Integer slot=lua_tointeger(L,-1);
         lua_pop(L,1);
+        int component=-1;
+        if(!slot && scan->slots[0]) {
+            for(int j=0;j<2 && scan->slots[j];j++) {
+                lua_rawgeti(L,lua_upvalueindex(2),scan->slots[j]);
+                int match=lua_rawequal(L,-1,-3);
+                lua_pop(L,1);
+                if(match) { component=j; slot=scan->slots[j]; break; }
+            }
+        }
         if (slot<1 || (size_t)slot>count) goto fallback;
         size_t i=(size_t)slot-1;
         if(!scan->offset[i]) goto fallback;
@@ -335,6 +418,16 @@ static int edit_patch(lua_State *L) {
             lua_Integer x=lua_tointeger(L,-1);
             if (x<INT32_MIN || x>INT32_MAX) goto fallback;
             if (load_be(p,4)!=(uint32_t)x) {
+                if(component>=0) {
+                    if(!rekey) {
+                        for(int j=0;j<2 && scan->slots[j];j++) {
+                            unsigned pos=scan->offset[scan->slots[j]-1];
+                            keys[0][j]=keys[1][j]=load_be(r->value+pos,4);
+                        }
+                        rekey=1;
+                    }
+                    keys[1][component]=(uint32_t)x;
+                }
                 store_be(p,(uint32_t)x,4);
                 dirty=1;
             }
@@ -378,6 +471,7 @@ static int edit_patch(lua_State *L) {
         lua_setfield(L,3,"phase");
     }
     if(tree_change(s->tree,r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
+    if(rekey) edit_rekey(L,s,scan,keys);
     lua_pushboolean(L,1);
     return 1;
 fallback:
@@ -399,13 +493,14 @@ static int edit_scan(lua_State *L) {
     luaL_argcheck(L,!memcmp(prefix,key,3),4,"PERSIST.KEY");
     int rev=integer32(L,5);
     luaL_argcheck(L,rev>0,5,"PERSIST.INTEGER");
-    lua_settop(L,5);
+    lua_settop(L,8);
     EditScan *scan=lua_newuserdatauv(L,sizeof *scan,0);
     if(luaL_newmetatable(L,EDIT_SCAN)) {
         lua_pushcfunction(L,edit_close);
         lua_setfield(L,-2,"__close");
     }
     lua_setmetatable(L,-2);
+    edit_index(L,scan,prefix);
     memset(scan->last,0,sizeof scan->last);
     scan->generation=s->generation;
     scan->revision=rev;
@@ -418,13 +513,19 @@ static int edit_scan(lua_State *L) {
         for(int i=1;i<=3;i++)
             if(!lua_getupvalue(L,2,i)) return luaL_error(L,"PERSIST.FIELDS");
         lua_pushvalue(L,1);
-        lua_pushvalue(L,6);
+        lua_pushvalue(L,9);
         if(!f) lua_pushvalue(L,3);
         else if(!lua_getupvalue(L,2,4)) return luaL_error(L,"PERSIST.FIELDS");
         lua_pushcclosure(L,f?edit_patch:edit_next,6);
     }
-    lua_pushvalue(L,6);
+    lua_pushvalue(L,9);
     return 3;
+}
+static int flush_keys(lua_State *L) {
+    Store *s=handle(L);
+    if (s->active!=2 || !s->tree) return luaL_error(L,"PERSIST.READ_ONLY");
+    if (tree_flush_keys(s->tree)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
+    return 0;
 }
 static int put(lua_State *L) {
     Store *s=handle(L);
@@ -652,7 +753,7 @@ static int sensitive_gc(lua_State *L) {
 #endif
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
-        {"window",window},{"compoundWindow",compound_window},{"getMany",get_many},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+        {"window",window},{"compoundWindow",compound_window},{"getMany",get_many},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"flushKeys",flush_keys},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
     luaL_newmetatable(L,HANDLE);
     luaL_setfuncs(L,methods,0);
     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
@@ -668,6 +769,7 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushboolean(L,1); lua_setfield(L,-2,"largeWindows");
     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
     lua_pushboolean(L,1); lua_setfield(L,-2,"indexRoutes");
+    lua_pushboolean(L,1); lua_setfield(L,-2,"compoundStage");
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
     lua_pushboolean(L,1); lua_setfield(L,-2,"compactFloat");
 #ifdef LP_HOST_MBED

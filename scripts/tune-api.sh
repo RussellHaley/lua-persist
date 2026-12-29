@@ -21,5 +21,5 @@ for mode in 0 1; do
         -Inative -I"$ssl/include" -I"$zstd/include" -I"$lz" -DLP_FRAMES -DLP_HOST_TRANSFORMS \
         -DLZ4_MEMORY_USAGE=12 ${flags[@]+"${flags[@]}"} spec/tune/equiv.c "$lz/lz4.c" \
         -L"$ssl/lib" -L"$zstd/lib" -lcrypto -lzstd -o "$temp/codec"
-    UBSAN_OPTIONS=halt_on_error=1 "$temp/codec"
+    UBSAN_OPTIONS=halt_on_error=1 "$temp/codec" "$temp/spill-$mode" "$temp/key"
 done

@@ -320,7 +320,31 @@ Idle compaction follows the child bindings and tests earlier runs in the union o
 See `consolidation.typ` for current performance and `scalability.typ` for the initial large-volume study. The policy layer is described in `access.typ`.
 
 = LPS3 read and write tuning
+
+The native writer can encode one compact pair directly for eligible
+bulk inserts with integer IDs and integer fields. Updates reuse the
+validated compact field slots. Covered, multi-index and other unsupported
+layouts retain general maintenance. A compound read window reuses its
+decoder layout and decodes the primary payload directly.
+
+On a wide encrypted tree, after two dirty-page budgets of spill rewrites
+within a transaction, the pair writer can stage up to 384 short key edits.
+The array, order offsets and scratch record fit in unused space in the
+existing allocator union. The writer changes group direction between runs,
+preserves ascending order inside a group, and applies repeated edits to
+one key in caller order. It drains before index reads, other namespaces,
+the end of the operation and publication. Primary scans use a separate
+iterator confined to record keys. A failed drain prevents commit. The
+writer clears staged data on drain, abort and key revocation.
+
+Only work inside the current transaction moves. No new on-disk format,
+extra durable checkpoint or change to callback order is required.
+
 Adjacent-cell delta encoding can now be selected for branches as well as leaves. The compressor must save a complete sector over the previous choice. Byte-lane addition and subtraction use NEON or SSE2-capable compiler vectors, Cortex-M DSP instructions when available, or scalar arithmetic. LP_SCALAR_DELTA forces the scalar test path. The authenticated frame layout, nonce bindings and commit order are unchanged.
+
+When spilling an LPS3 leaf whose first cell has an empty value, the writer tries delta compression first if the page is eligible. Compact secondary indexes often fit in a single sector this way. A one-sector result ends the search. For larger results the writer also tries ordinary LZ4 and keeps it if it saves a sector. The two attempts reuse the frame buffers. This changes the preferred encoding on ties for these spills, without changing the decoder or the dirty-page budget.
+
+The tree clears released sensitive buffers through a volatile function pointer to the platform memory fill routine. The same byte ranges are cleared before reuse or release. The codec test compares encrypted spill and ordinary frame sizes and contents, checks both ends of an unaligned wipe and exercises short overlapping vector loads against a scalar reference.
 
 The map summarizer skips aligned full and empty 32-bit words, preserves runs across word boundaries and walks mixed words in bitmap order. The stored largest free run still spans the whole region. A temporary file cap is applied when allocating. See `tuning.typ` for independent comparisons and `qualification.typ` for the SDK source handoff.
 
@@ -383,6 +407,10 @@ Framed writes use a bounded array of per-slot recency stamps and a finite bonus 
 Each dirty page caches one known cell boundary in memory. A split copies the right suffix before shifting bytes on the left. Merges invalidate affected hints. Cache misses fill an unlinked slot and publish it after validation. Reads copy the parent nonce before descending and reacquire any borrowed parent before walking siblings. A host must serialize each owner and prevent same-owner reentry from device, key and allocator callbacks.
 
 A compact native update scan keeps one encoded row and up to 16 field offsets private to the writer. Lua receives a fresh table. The scanner validates the complete original record before exposing it. Numbered slots in the schema map identify non-indexed fields. Patches can change several integers, booleans or byte strings and resize one string. Deferring that resize keeps the other offsets valid. If staging needs the general path after the scratch copy has changed, the writer fetches the original again without repeating the callback. The scan guard clears the buffer on completion and error. Each closure checks the active writer generation.
+
+For one uncovered integer index or a compact two-integer key, the scan resolves the current physical index prefix and checks required field types. It saves both key values before resizing a payload. After writing the primary value it borrows that same buffer to delete the old entry and insert its replacement, then restores the primary cursor key. Other key layouts use general staging.
+
+LPS3 allocations and retirements share a bounded array from opposite ends. Detaching an unpublished extent still pending in that array cancels its allocation. An extent protected by either durable generation remains unavailable for reuse. When capacity runs short, pending retirements can be staged in the third map slot before retrying allocation. Final publication combines map changes only when all dirty pages and retirements fit. The two publication barriers remain in place.
 
 The tree remembers a staged leaf ID and cell offset after a forward seek. The next same-width overwrite or strict successor can reuse that position only after checking authorization, slot residency and the exact key. Classic files require the most recent dirty slot. A structural edit, spill, ordinary lookup, cache purge or transaction boundary discards the hint. No pointer to a page crosses the callback.
 

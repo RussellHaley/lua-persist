@@ -17,6 +17,7 @@ HERE = ROOT / "benchmarks"
 IO = "bytes syncs reads frames frame_bytes meta_bytes spills spill_bytes rewrites native_peak peak_pages db_bytes journal_bytes buffered_spills buffered_reads elided_spills".split()
 INDEXED_CASES = {"none", "scalar", "compound"}
 CRUD_CASES = {"base", "large"}
+DISTRIBUTIONS = ("cyclic", "grouped", "random", "skewed")
 FILTERED_PHASES = {"update_id_match", "update_id_reject", "update_id_miss", "update_id_range", "update_single"}
 CAPACITY = re.compile(r"\bPERSIST\.(CAPACITY|DIRTY_LIMIT|SPACE_LIMIT)\b")
 
@@ -37,6 +38,12 @@ def main():
     ap.add_argument("--filtered", action="store_true", help="Add exact-ID, narrow ID range and single-row updates")
     ap.add_argument("--profile", choices=("ram32", "pc"), default="ram32",
                     help="Use pc with the indexed OpenSSL arm for 256 cache and 64 dirty pages")
+    ap.add_argument("--groups", type=int, default=64, help="Number of groups, from 2 to 4096")
+    ap.add_argument("--distribution", choices=DISTRIBUTIONS, default="cyclic",
+                    help="Group assignment for indexed fixtures")
+    ap.add_argument("--extra-index", action="store_true", help="Add a scalar stamp index in the compound case")
+    ap.add_argument("--cache-pages", type=int, help="PC SDK cache pages (default 256)")
+    ap.add_argument("--dirty-pages", type=int, help="PC SDK dirty pages (default 64)")
     ap.add_argument("--output", type=Path, required=True)
     args = ap.parse_args()
     cases, engines = args.cases.split(","), args.engines.split(",")
@@ -52,6 +59,20 @@ def main():
         ap.error("Use distinct nonempty engine names")
     if args.profile == "pc" and (engines != ["openssl"] or not INDEXED_CASES.issuperset(cases)):
         ap.error("--profile pc requires --engines openssl and indexed cases")
+    if not 2 <= args.groups <= 4096:
+        ap.error("--groups must be between 2 and 4096")
+    if INDEXED_CASES.isdisjoint(cases) and (args.groups != 64 or args.distribution != "cyclic"):
+        ap.error("--groups and --distribution apply to indexed fixtures")
+    if args.extra_index and "compound" not in cases:
+        ap.error("--extra-index requires the compound case")
+    if args.profile != "pc" and (args.cache_pages is not None or args.dirty_pages is not None):
+        ap.error("--cache-pages and --dirty-pages require --profile pc")
+    cache_pages = args.cache_pages if args.cache_pages is not None else (256 if args.profile == "pc" else 32)
+    dirty_pages = args.dirty_pages if args.dirty_pages is not None else (64 if args.profile == "pc" else 32)
+    if not 16 <= cache_pages <= 2048 or cache_pages % 16:
+        ap.error("--cache-pages must be a multiple of 16 between 16 and 2048")
+    if not 16 <= dirty_pages <= 128:
+        ap.error("--dirty-pages must be between 16 and 128")
     arms = {}
     for arm in args.arm:
         label, sep, path = arm.partition("=")
@@ -89,6 +110,9 @@ def main():
             "-I", support / "workloads", HERE / "indexed07.c", *flags, "-o", binary], check=True)
     meta = {"traffic": args.traffic, "rounds": args.rounds, "cases": args.cases,
             "engines": args.engines, "rows": args.rows, "filtered": args.filtered, "profile": args.profile,
+            "groups": args.groups, "distribution": args.distribution, "extra_index": args.extra_index,
+            "sdk_cache_pages": cache_pages,
+            "sdk_encrypted_dirty_pages": dirty_pages if set(engines) & {"openssl", "mbedtls"} else None,
             "sqlite_flags": flags,
             "compiler": sp.check_output([os.environ.get("CC","cc"),"--version"],text=True).splitlines()[0], "sqlite": sp.check_output(["pkg-config","--modversion","sqlite3"],text=True).strip(),
             "runner": {p.name: digest(p) for p in (HERE / "indexed07.c", HERE / "indexed07.lua", support / "sqlite-traffic07.h",
@@ -99,7 +123,8 @@ def main():
         meta["arms"][label] = {str(p.relative_to(root)): digest(p) for p in sorted(paths)}
     (out / "environment.json").write_text(json.dumps(meta, indent=2) + "\n")
     capacity_path = out / "capacity.csv"
-    indexed_args = [str(args.rows)] + (["--filtered"] if args.filtered else [])
+    mode = "--filtered" if args.filtered else "--regular"
+    indexed_args = [str(args.rows), mode, str(args.groups), args.distribution]
     with (out / "trials.csv").open("w") as f:
         table = csv.writer(f)
         table.writerow("round order arm engine case phase n total_ns p50_ns p95_ns p99_ns max_ns rss lua_peak sqlite_peak disk".split() + IO)
@@ -120,19 +145,19 @@ def main():
                     players.reverse()
                 for pos,(label,engine) in enumerate(players,1):
                     root = arms.get(label, next(iter(arms.values())))
+                    extra = "--extra-index" if args.extra_index and case == "compound" else "--single-index"
                     with tempfile.TemporaryDirectory(dir=out) as work:
                         db, key = Path(work)/"db", Path(work)/"key"
                         with os.fdopen(os.open(key, os.O_CREAT|os.O_EXCL|os.O_WRONLY, 0o600), "wb") as file:
                             file.write(os.urandom(32))
                         if engine=="c":
-                            cmd = ["build/host/raw",db,case,fixture] if crud else [binary,db,case,*indexed_args]
+                            cmd = ["build/host/raw",db,case,fixture] if crud else [binary,db,case,*indexed_args,extra]
                         elif crud:
                             code = {"native":"compact","openssl":"aes"}.get(engine,engine)
                             cmd = ["build/host/runner",support/"workloads/bulk.lua",code,db,case,key,fixture]
                         else:
-                            mode = "--filtered" if args.filtered else "--regular"
                             cmd = ["build/host/runner",HERE/"indexed07.lua",engine,db,key,case,
-                                   str(args.rows),mode,args.profile]
+                                   *indexed_args,extra,args.profile,str(cache_pages),str(dirty_pages)]
                         print(trial+1,pos,label,engine,case,flush=True)
                         timeout = 1200 if crud else max(1200, args.rows // 1000)
                         result = sp.run(cmd,cwd=root,env=env,text=True,capture_output=True,timeout=timeout)

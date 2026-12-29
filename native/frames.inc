@@ -41,10 +41,6 @@ typedef struct Frames {
 #endif
 } Frames;
 
-static void wipe(void *ptr,size_t n) {
-    volatile unsigned char *p=ptr;
-    while (n--) *p++=0;
-}
 static void frames_free(Tree *t,Frames *f) {
     if (!f) return;
 #ifdef LP_FETCHED_GCM
@@ -255,6 +251,22 @@ static int delta_cells(const unsigned char *src,unsigned char *dst,int n,int inv
 #if !defined(LP_SCALAR_DELTA) && (defined(__ARM_NEON) || defined(__SSE2__))
         /* Adjacent ranges are disjoint even for the in-place inverse.
          * memcpy allows unaligned cells without aliasing assumptions. */
+        /* Two overlapping eight-byte lanes cover short keys. Load
+         * both before storing the in-place inverse. */
+        if (shared>=12 && shared<20) {
+            typedef unsigned char Bytes8 __attribute__((vector_size(8)));
+            Bytes8 a,b,c,d;
+            const unsigned char *base=(inverse?dst:src)+prev;
+            memcpy(&a,src+i+4,8);
+            memcpy(&b,base+4,8);
+            memcpy(&c,src+i+shared-8,8);
+            memcpy(&d,base+shared-8,8);
+            a=inverse?a+b:a-b;
+            c=inverse?c+d:c-d;
+            memcpy(dst+i+4,&a,8);
+            memcpy(dst+i+shared-8,&c,8);
+            j=shared;
+        }
         typedef unsigned char Bytes16 __attribute__((vector_size(16)));
         for (;j+16<=shared;j+=16) {
             Bytes16 a,b;
@@ -309,11 +321,27 @@ static int write_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonc
     unsigned char *h=f->wire;
     memset(h,0,BUFFER);
     put32(page->b,sum(t,page->b));
-    if (!root && f->method!=PACK) {
+    if (!root && f->method==LZ4_PAGE) {
+        int delta=t->wide && sectors(n,unit)>1 && n>=HEAD+3*size(page->b+HEAD);
+        /* Dense key-only leaves often fit a single sector as deltas.
+         * Try that first on spills. Stop at one sector, otherwise give
+         * the other encoding a chance to save at least one more. */
+        int deltaFirst=delta && spill && !branch(page) && !get16(page->b+HEAD+2);
+        for (int pass=0;pass<=delta && sectors(len,unit)>1;pass++) {
+            int useDelta=pass!=deltaFirst;
+            if (useDelta && delta_cells(page->b,f->plain,n,0)) return -1;
+            const unsigned char *input=useDelta?f->plain:page->b;
+            int cap=useDelta?(sectors(len,unit)-1)*unit-HDR:PS;
+            unsigned char *output=pass?h:f->scratch;
+            int z=LZ4_compress_fast_extState(f->lz,(const char *)input,(char *)output,n,cap,1);
+            if (z>0 && sectors(z,unit)<sectors(len,unit)) {
+                if (pass) memcpy(f->scratch,h,z);
+                len=z; compressed=useDelta?2:1;
+            }
+        }
+    } else if (!root && f->method!=PACK) {
         int trial=0;
         if (f->method==PREFIX) trial=prefix_pack(page->b,n,f->scratch);
-        else if (f->method==LZ4_PAGE)
-            trial=LZ4_compress_fast_extState(f->lz,(const char *)page->b,(char *)f->scratch,n,PS,1);
 #ifdef LP_HOST_TRANSFORMS
         else if (f->method==ZSTD_PAGE) {
             size_t z=ZSTD_compressCCtx(f->zc,f->scratch,PS,page->b,n,1);
@@ -321,13 +349,6 @@ static int write_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonc
         }
 #endif
         if (trial>0 && sectors(trial,unit)<sectors(n,unit)) { len=trial; compressed=1; }
-    }
-    if (t->wide && f->method==LZ4_PAGE && sectors(len,unit)>1 &&
-        n>=HEAD+3*size(page->b+HEAD)) {
-        if (delta_cells(page->b,f->plain,n,0)) return -1;
-        int cap=(sectors(len,unit)-1)*unit-HDR;
-        int z=LZ4_compress_fast_extState(f->lz,(const char *)f->plain,(char *)h,n,cap,1);
-        if (z>0) { memcpy(f->scratch,h,z); len=z; compressed=2; }
     }
     unsigned count=sectors(len,unit);
     if (!root) {

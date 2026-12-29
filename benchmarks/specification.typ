@@ -59,3 +59,26 @@ Run `make benchmark-types` for the paired integer and float workload. The intege
 == Random batch read profiling
 
 Run `make benchmark-read-profile` to profile the encrypted 32-page inbox and the resident compact decoder. This diagnostic builds a separate inbox-only fixture and retains the matched random-100 ID schedule. Both crypto providers read the same seeded file. Compare key construction, raw lookups, resident decoding and the public SDK call as separate measurements. See `docs/read-profile.typ` for methods, paired results and fixture caveats.
+
+== Compound index diagnostics
+
+Use `make benchmark-indexed` with `INDEX_ARGS`. Each invocation writes
+an environment record and fresh trials. Compare arms within the same
+invocation and retain the group distribution and both memory limits.
+The default compound test rotates across 64 groups. Select 2 to 4,096
+with `--groups`. Use `--distribution cyclic` for round-robin order,
+`grouped` for contiguous groups, `random` for a deterministic hash
+or `skewed` for approximately four in five rows in group zero.
+`--extra-index` adds a scalar timestamp index to the compound case.
+
+```sh
+make benchmark-indexed INDEX_ARGS="--cases compound --engines mbedtls,openssl --distribution random --traffic"
+make benchmark-indexed INDEX_ARGS="--cases compound --engines openssl --profile pc --cache-pages 256 --dirty-pages 128"
+```
+
+Repeat PC runs at 32, 64 and 128 dirty pages to isolate that variable.
+The SQLite control retains its 64 KiB cache, rollback journal, full syncs
+and plain prepared statements. Repeat latency runs without `--traffic`.
+The newest-20 fixture checks up to 20 rows per group, including sparse
+and empty groups. Its expected-row tables are outside the read timer but
+can affect process memory measurements. Report native allocation separately.
