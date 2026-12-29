@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LuaPersist query advisor replay</title>
+<style>
+:root { color-scheme: light; --ink: #152d35; --muted: #466169; --line: #d4e0e3; --accent: #006753; }
+* { box-sizing: border-box; }
+body { margin: 0; background: #f6f9fa; color: var(--ink); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 1100px; margin: auto; padding: clamp(22px, 5vw, 60px) clamp(14px, 4vw, 44px); }
+h1, h2, h3 { line-height: 1.2; letter-spacing: -.025em; margin: 0; }
+h1 { font-size: clamp(28px, 5vw, 44px); }
+h2 { font-size: 24px; }
+h3 { font-size: 17px; margin-top: 20px; }
+p { margin: .65rem 0 0; }
+.note, header p, small { color: var(--muted); }
+section, details { margin-top: 22px; padding: clamp(14px, 3vw, 24px); background: white; border: 1px solid var(--line); border-radius: 12px; }
+.decision { background: #eaf7f1; border-color: #b9dace; }
+.decision h2 { color: var(--accent); }
+.scroll { overflow: auto; margin-top: 8px; }
+table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); }
+tr > :first-child { text-align: left; }
+thead { background: #edf4f5; }
+tr.base, .track { background: #eff5f6; }
+.bars { display: grid; gap: 9px; margin-top: 12px; }
+.bar { display: grid; grid-template-columns: minmax(116px, 1.2fr) 2.4fr minmax(46px, auto); gap: 8px; align-items: center; }
+.bar strong { text-align: right; }
+.track { height: 12px; border-radius: 8px; }
+.fill { display: block; height: 100%; background: #007963; border-radius: inherit; }
+small { display: block; white-space: normal; min-width: 160px; }
+summary { cursor: pointer; font-weight: 650; }
+code { color: #164962; }
+</style>
+</head>
+<body><main>
+<header><h1>LuaPersist query advisor replay</h1><p>Synthetic example · 1,000 messages · encrypted native tree · 32-page cache</p></header>
+<section class="decision"><h2>Replay decision</h2><p>Use the existing folder index for this workload. Reordering saved read CPU without increasing write bytes. The compound index visited slightly fewer rows but cost more read CPU than the rewrite and added writes.</p></section>
+<section><h2>Mbed TLS</h2>
+<h3>Visits per read</h3><div class="bars">
+<div class="bar"><span>Current query</span><span class="track" aria-hidden="true"><span class="fill" style="width:100.0000%"></span></span><strong>900</strong></div>
+<div class="bar"><span>Existing folder index</span><span class="track" aria-hidden="true"><span class="fill" style="width:3.5842%"></span></span><strong>32.26</strong></div>
+<div class="bar"><span>New compound index</span><span class="track" aria-hidden="true"><span class="fill" style="width:3.2258%"></span></span><strong>29.03</strong></div>
+</div>
+<h3>Query and write measurements</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Index</th><th scope="col">Trials</th><th scope="col">Visits / read</th><th scope="col">Rows / read</th><th scope="col">CPU / read</th><th scope="col">CPU saved / read</th><th scope="col">Write bytes</th><th scope="col">Extra write bytes</th></tr></thead><tbody>
+<tr class="base"><th scope="row">Current query</th><td>archived</td><td>6</td><td>900</td><td>29.03</td><td>947.47 µs</td><td title="6 trials with this measurement">-0.00 µs</td><td>361984 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">Existing folder index</th><td>folder</td><td>6</td><td>32.26</td><td>29.03</td><td>77.27 µs</td><td title="6 trials with this measurement">870.26 µs</td><td>361984 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">New compound index</th><td>tune_archived_folder</td><td>6</td><td>29.03</td><td>29.03</td><td>233.60 µs</td><td title="6 trials with this measurement">714.19 µs</td><td>442368 B</td><td title="6 trials with this measurement">80384 B</td></tr>
+</tbody></table></div>
+<h3>Catalog compatibility and result parity</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Catalog</th><th scope="col">Evidence</th><th scope="col">Result parity</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td>Accepted</td><td><small>Accepted · Trusted Standard replay</small></td><td>Match</td></tr>
+<tr><th scope="row">Existing folder index</th><td>Accepted</td><td><small>Accepted · Trusted Standard replay</small></td><td>Match</td></tr>
+<tr><th scope="row">New compound index</th><td>Accepted</td><td><small>Accepted · Trusted Standard replay</small></td><td>Match</td></tr>
+</tbody></table></div>
+<h3>Additional measurements</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Build writes</th><th scope="col">Write syncs</th><th scope="col">Peak native memory</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td>0 B</td><td>160</td><td>208528 B</td></tr>
+<tr><th scope="row">Existing folder index</th><td>0 B</td><td>160</td><td>208528 B</td></tr>
+<tr><th scope="row">New compound index</th><td>284160 B</td><td>160</td><td>216768 B</td></tr>
+</tbody></table></div>
+<h3>Extra bytes by write cohort</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Inserts</th><th scope="col">Deletes</th><th scope="col">Indexed-key edits</th><th scope="col">Unrelated edits</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">Existing folder index</th><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">New compound index</th><td title="6 trials with this measurement">20480 B</td><td title="6 trials with this measurement">24576 B</td><td title="6 trials with this measurement">25088 B</td><td title="6 trials with this measurement">10240 B</td></tr>
+</tbody></table></div>
+</section><details><summary>Trial data for Mbed TLS</summary><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Trial</th><th scope="col">Visit probes</th><th scope="col">Timed reads</th><th scope="col">Visits / read</th><th scope="col">CPU / read</th><th scope="col">Write operations</th><th scope="col">Write bytes</th><th scope="col">Catalog</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td>1</td><td>31</td><td>124</td><td>900</td><td>943.06 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>2</td><td>31</td><td>124</td><td>900</td><td>946.98 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>3</td><td>31</td><td>124</td><td>900</td><td>952.04 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>4</td><td>31</td><td>124</td><td>900</td><td>947.95 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>5</td><td>31</td><td>124</td><td>900</td><td>944.79 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>6</td><td>31</td><td>124</td><td>900</td><td>951.06 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>1</td><td>31</td><td>124</td><td>32.26</td><td>78.02 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>2</td><td>31</td><td>124</td><td>32.26</td><td>77.27 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>3</td><td>31</td><td>124</td><td>32.26</td><td>77.27 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>4</td><td>31</td><td>124</td><td>32.26</td><td>77.15 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>5</td><td>31</td><td>124</td><td>32.26</td><td>76.31 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>6</td><td>31</td><td>124</td><td>32.26</td><td>78.91 µs</td><td>80</td><td>361984 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>1</td><td>31</td><td>124</td><td>29.03</td><td>236.17 µs</td><td>80</td><td>442368 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>2</td><td>31</td><td>124</td><td>29.03</td><td>231.18 µs</td><td>80</td><td>442368 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>3</td><td>31</td><td>124</td><td>29.03</td><td>233.38 µs</td><td>80</td><td>442368 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>4</td><td>31</td><td>124</td><td>29.03</td><td>235.37 µs</td><td>80</td><td>442368 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>5</td><td>31</td><td>124</td><td>29.03</td><td>233.81 µs</td><td>80</td><td>442368 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>6</td><td>31</td><td>124</td><td>29.03</td><td>233.34 µs</td><td>80</td><td>442368 B</td><td>Accepted</td></tr>
+</tbody></table></div></details>
+<section><h2>OpenSSL</h2>
+<h3>Visits per read</h3><div class="bars">
+<div class="bar"><span>Current query</span><span class="track" aria-hidden="true"><span class="fill" style="width:100.0000%"></span></span><strong>900</strong></div>
+<div class="bar"><span>Existing folder index</span><span class="track" aria-hidden="true"><span class="fill" style="width:3.5842%"></span></span><strong>32.26</strong></div>
+<div class="bar"><span>New compound index</span><span class="track" aria-hidden="true"><span class="fill" style="width:3.2258%"></span></span><strong>29.03</strong></div>
+</div>
+<h3>Query and write measurements</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Index</th><th scope="col">Trials</th><th scope="col">Visits / read</th><th scope="col">Rows / read</th><th scope="col">CPU / read</th><th scope="col">CPU saved / read</th><th scope="col">Write bytes</th><th scope="col">Extra write bytes</th></tr></thead><tbody>
+<tr class="base"><th scope="row">Current query</th><td>archived</td><td>6</td><td>900</td><td>29.03</td><td>962.09 µs</td><td title="6 trials with this measurement">-0.00 µs</td><td>361472 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">Existing folder index</th><td>folder</td><td>6</td><td>32.26</td><td>29.03</td><td>82.29 µs</td><td title="6 trials with this measurement">880.36 µs</td><td>361472 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">New compound index</th><td>tune_archived_folder</td><td>6</td><td>29.03</td><td>29.03</td><td>241.76 µs</td><td title="6 trials with this measurement">721.10 µs</td><td>443392 B</td><td title="6 trials with this measurement">81920 B</td></tr>
+</tbody></table></div>
+<h3>Catalog compatibility and result parity</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Catalog</th><th scope="col">Evidence</th><th scope="col">Result parity</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td>Accepted</td><td><small>Accepted · Trusted Standard replay</small></td><td>Match</td></tr>
+<tr><th scope="row">Existing folder index</th><td>Accepted</td><td><small>Accepted · Trusted Standard replay</small></td><td>Match</td></tr>
+<tr><th scope="row">New compound index</th><td>Accepted</td><td><small>Accepted · Trusted Standard replay</small></td><td>Match</td></tr>
+</tbody></table></div>
+<h3>Additional measurements</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Build writes</th><th scope="col">Write syncs</th><th scope="col">Peak native memory</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td>0 B</td><td>160</td><td>207912 B</td></tr>
+<tr><th scope="row">Existing folder index</th><td>0 B</td><td>160</td><td>207912 B</td></tr>
+<tr><th scope="row">New compound index</th><td>278016 B</td><td>160</td><td>216152 B</td></tr>
+</tbody></table></div>
+<h3>Extra bytes by write cohort</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Inserts</th><th scope="col">Deletes</th><th scope="col">Indexed-key edits</th><th scope="col">Unrelated edits</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">Existing folder index</th><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td><td title="6 trials with this measurement">0 B</td></tr>
+<tr><th scope="row">New compound index</th><td title="6 trials with this measurement">20480 B</td><td title="6 trials with this measurement">24576 B</td><td title="6 trials with this measurement">26624 B</td><td title="6 trials with this measurement">10240 B</td></tr>
+</tbody></table></div>
+</section><details><summary>Trial data for OpenSSL</summary><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Trial</th><th scope="col">Visit probes</th><th scope="col">Timed reads</th><th scope="col">Visits / read</th><th scope="col">CPU / read</th><th scope="col">Write operations</th><th scope="col">Write bytes</th><th scope="col">Catalog</th></tr></thead><tbody>
+<tr><th scope="row">Current query</th><td>1</td><td>31</td><td>124</td><td>900</td><td>962.19 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>2</td><td>31</td><td>124</td><td>900</td><td>961.79 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>3</td><td>31</td><td>124</td><td>900</td><td>960.40 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>4</td><td>31</td><td>124</td><td>900</td><td>961.98 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>5</td><td>31</td><td>124</td><td>900</td><td>968.12 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Current query</th><td>6</td><td>31</td><td>124</td><td>900</td><td>966.65 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>1</td><td>31</td><td>124</td><td>32.26</td><td>82.54 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>2</td><td>31</td><td>124</td><td>32.26</td><td>80.73 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>3</td><td>31</td><td>124</td><td>32.26</td><td>82.23 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>4</td><td>31</td><td>124</td><td>32.26</td><td>82.35 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>5</td><td>31</td><td>124</td><td>32.26</td><td>82.79 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">Existing folder index</th><td>6</td><td>31</td><td>124</td><td>32.26</td><td>81.76 µs</td><td>80</td><td>361472 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>1</td><td>31</td><td>124</td><td>29.03</td><td>241.82 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>2</td><td>31</td><td>124</td><td>29.03</td><td>241.69 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>3</td><td>31</td><td>124</td><td>29.03</td><td>242.52 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>4</td><td>31</td><td>124</td><td>29.03</td><td>240.16 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>5</td><td>31</td><td>124</td><td>29.03</td><td>244.10 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
+<tr><th scope="row">New compound index</th><td>6</td><td>31</td><td>124</td><td>29.03</td><td>238.51 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
+</tbody></table></div></details>
+<details><summary>How these figures are calculated</summary>
+<p>Each summary cell is a median across trials with that measurement. Visits, returned rows and timing are divided by their respective read counts first. Any p95 is supplied by the replay and summarized across trials.</p>
+<p>Savings and extra writes are median paired differences against arm <code>current</code> within each group. Pairing uses trial IDs. Extra writes are signed and require equal write operation counts when supplied. Mouse over a paired result to see its trial count.</p>
+<p>A dash means the measurement or comparison is unavailable. Bytes describe the counters supplied by the workload. The catalog section identifies the check and its scope separately from timing results.</p>
+<p>The example used six paired arm rotations per crypto build and 31 folder probes per trial. Timing used 124 warm, prebuilt toTable calls with telemetry disabled. Each write replay used 80 single-row transactions, and all arms matched after reopening. Build writes are separate. Catalog evidence is for the trusted Standard replay. Engine write counters are submitted bytes.</p>
+<p>Generate a report from another matched replay with <code>lua benchmarks/query-advisor-report.lua replay.csv &gt; report.html</code>. The LuaPersist developer guide describes the CSV columns.</p>
+</details></main></body></html>

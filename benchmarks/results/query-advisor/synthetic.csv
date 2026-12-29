@@ -1,0 +1,37 @@
+crypto,trial,arm,index,probeReads,visits,returned,timedReads,cpuNs,writeCalls,insertBytes,deleteBytes,rekeyBytes,unrelatedBytes,buildBytes,armLabel,catalog,catalogScope,parity,writeOps,syncs,peakNativeBytes,group
+mbedtls,1,current,archived,31,27900,900,124,116940000,20,92160,92160,95744,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,1,rewrite,folder,31,1000,900,124,9675000,20,92160,92160,95744,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,1,compound,tune_archived_folder,31,900,900,124,29285000,20,112640,116736,120832,92160,284160,New compound index,accepted,Trusted Standard replay,match,80,160,216768,Mbed TLS
+mbedtls,2,rewrite,folder,31,1000,900,124,9581000,20,92160,92160,95744,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,2,compound,tune_archived_folder,31,900,900,124,28666000,20,112640,116736,120832,92160,284160,New compound index,accepted,Trusted Standard replay,match,80,160,216768,Mbed TLS
+mbedtls,2,current,archived,31,27900,900,124,117426000,20,92160,92160,95744,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,3,compound,tune_archived_folder,31,900,900,124,28939000,20,112640,116736,120832,92160,284160,New compound index,accepted,Trusted Standard replay,match,80,160,216768,Mbed TLS
+mbedtls,3,current,archived,31,27900,900,124,118053000,20,92160,92160,95744,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,3,rewrite,folder,31,1000,900,124,9581000,20,92160,92160,95744,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,4,current,archived,31,27900,900,124,117546000,20,92160,92160,95744,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,4,compound,tune_archived_folder,31,900,900,124,29186000,20,112640,116736,120832,92160,284160,New compound index,accepted,Trusted Standard replay,match,80,160,216768,Mbed TLS
+mbedtls,4,rewrite,folder,31,1000,900,124,9566000,20,92160,92160,95744,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,5,compound,tune_archived_folder,31,900,900,124,28993000,20,112640,116736,120832,92160,284160,New compound index,accepted,Trusted Standard replay,match,80,160,216768,Mbed TLS
+mbedtls,5,rewrite,folder,31,1000,900,124,9463000,20,92160,92160,95744,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,5,current,archived,31,27900,900,124,117154000,20,92160,92160,95744,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,6,rewrite,folder,31,1000,900,124,9785000,20,92160,92160,95744,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,6,current,archived,31,27900,900,124,117932000,20,92160,92160,95744,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,208528,Mbed TLS
+mbedtls,6,compound,tune_archived_folder,31,900,900,124,28934000,20,112640,116736,120832,92160,284160,New compound index,accepted,Trusted Standard replay,match,80,160,216768,Mbed TLS
+openssl,1,current,archived,31,27900,900,124,119312000,20,92160,92160,95232,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,1,rewrite,folder,31,1000,900,124,10235000,20,92160,92160,95232,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,1,compound,tune_archived_folder,31,900,900,124,29986000,20,112640,116736,121856,92160,278016,New compound index,accepted,Trusted Standard replay,match,80,160,216152,OpenSSL
+openssl,2,rewrite,folder,31,1000,900,124,10010000,20,92160,92160,95232,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,2,compound,tune_archived_folder,31,900,900,124,29970000,20,112640,116736,121856,92160,278016,New compound index,accepted,Trusted Standard replay,match,80,160,216152,OpenSSL
+openssl,2,current,archived,31,27900,900,124,119262000,20,92160,92160,95232,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,3,compound,tune_archived_folder,31,900,900,124,30073000,20,112640,116736,121856,92160,278016,New compound index,accepted,Trusted Standard replay,match,80,160,216152,OpenSSL
+openssl,3,current,archived,31,27900,900,124,119090000,20,92160,92160,95232,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,3,rewrite,folder,31,1000,900,124,10197000,20,92160,92160,95232,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,4,current,archived,31,27900,900,124,119286000,20,92160,92160,95232,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,4,compound,tune_archived_folder,31,900,900,124,29780000,20,112640,116736,121856,92160,278016,New compound index,accepted,Trusted Standard replay,match,80,160,216152,OpenSSL
+openssl,4,rewrite,folder,31,1000,900,124,10211000,20,92160,92160,95232,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,5,compound,tune_archived_folder,31,900,900,124,30268000,20,112640,116736,121856,92160,278016,New compound index,accepted,Trusted Standard replay,match,80,160,216152,OpenSSL
+openssl,5,rewrite,folder,31,1000,900,124,10266000,20,92160,92160,95232,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,5,current,archived,31,27900,900,124,120047000,20,92160,92160,95232,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,6,rewrite,folder,31,1000,900,124,10138000,20,92160,92160,95232,81920,0,Existing folder index,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,6,current,archived,31,27900,900,124,119865000,20,92160,92160,95232,81920,0,Current query,accepted,Trusted Standard replay,match,80,160,207912,OpenSSL
+openssl,6,compound,tune_archived_folder,31,900,900,124,29575000,20,112640,116736,121856,92160,278016,New compound index,accepted,Trusted Standard replay,match,80,160,216152,OpenSSL
