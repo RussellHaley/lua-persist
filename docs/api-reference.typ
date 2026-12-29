@@ -93,6 +93,7 @@ Use `require("persist.tuner")` from the base package. Pass a tuner in
 #methods(
   [`tuner.new(opts)`], [Creates a bounded in-memory workload collector. Defaults are 128 query shapes, 32 write collections and 3 executions per recommendation. Configure them with `maxShapes`, `maxCollections` and `minExecutions`.],
   [`tuner:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters.],
+  [`tuner.queryAdvice(q)`], [Inspects a valid unordered declarative equality query. Returns the current plan, distinct existing-index alternatives and an eligible compound candidate. Replay the queries to compare costs.],
   [`tuner:recommend(opts)`], [Returns ranked secondary-index candidates. Candidates start with status `"needs replay"`. Optional `policy` and `replay` inputs score matched read and write trials and report the write-budget decision.],
   [`tuner:reset()`], [Starts a new collection window with the same limits.],
 )

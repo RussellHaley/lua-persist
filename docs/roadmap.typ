@@ -19,7 +19,8 @@ continuation under exclusive host ownership. Use offline rebuild to repair
 discrepancies.
 
 The optional Lua workload tuner captures bounded query and transaction summaries
-and finds secondary-index candidates. A matched replay can rank candidates
+and finds secondary-index candidates. The query advisor can compare existing index
+choices before evaluating a new index. A matched replay can rank candidates
 by projected read savings within a write budget. See
 #link("developer.pdf")[the developer guide].
 
