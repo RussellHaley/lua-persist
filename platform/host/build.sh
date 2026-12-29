@@ -37,7 +37,8 @@ if [[ $(uname) == Darwin ]]; then shared=(-bundle -undefined dynamic_lookup); fi
 "$cc" "${flags[@]}" -c "$lz/lz4.c" -o "$out/lz4.o"
 native=(native/tree.c platform/host/binding.c "${libs[@]}")
 "$cc" "${flags[@]}" "${shared[@]}" "${native[@]}" -o "$out/regression/lp_native.so"
-"$cc" "${flags[@]}" -DLP_NATIVE -DLP_CRASH_TEST spec/runner.c "${native[@]}" "${lua[@]}" -o build/crash-runner
+"$cc" "${flags[@]}" -DLP_NATIVE -DLP_CRASH_TEST -DLP_FRAMES -DLP_HOST_TRANSFORMS \
+    spec/runner.c "$out/lz4.o" "${native[@]}" "${lua[@]}" -o build/crash-runner
 for mode in regular pool; do
     dest=$out
     extra=(-DLP_FRAMES -DLP_HOST_TRANSFORMS)

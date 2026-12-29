@@ -448,6 +448,12 @@ Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call
 = Offline index upgrade and rollback
 Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Change index declarations through a verified replacement. Collection lookup accepts only a name. Test on disposable copies first.
 
+Use #link("index-rebuild.pdf")[Offline index maintenance] to add, change,
+drop or rebuild a secondary index in an existing collection. A separate
+workspace can stage the candidate, and the installed index lives in the
+source store. The generation workflow below supports primary schema
+changes and storage relocation.
+
 For a single collection, open a separate empty destination without a journal, observers or rules. Look up the source collection by name. Create the candidate with the same name and the desired schema on the initial setup, then look it up on resume. Use an immutable, unique, nonsecret source-generation identifier. Persist it with the deployment plan. Keep the source frozen across restarts.
 
 ```lua

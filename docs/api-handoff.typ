@@ -51,13 +51,13 @@ On bare metal, the linker or board configuration supplies memory bounds and the 
 
 #pagebreak()
 
-= Secondary index schema work is parked
+= Secondary indexes and schema changes
 
 Ordinary inserts, updates and deletes maintain secondary KV entries in the same transaction as their primary records. Only affected index entries change. Covering index values can refresh when their projected fields change. A Lua predicate runs during query execution. Index declarations use stored fields, so an application can compute a derived field in Lua and write it atomically with the fields it depends on.
 
 The existing offline workflow freezes the source and builds a separate candidate with the desired schema. Copying primary rows into the candidate creates all its index entries. After verification the host switches to the candidate and retains the original for rollback. It does not copy the candidate back. The verified maintenance helper is single-collection only. A whole-store replacement for a database with many collections must include every collection. Recopying hundreds of collections for an index change is too costly as a routine workflow.
 
-For future discussion, prefer *offline, index-only maintenance*. If a collection has four indexes and one is changed and one removed, keep the two unchanged indexes in place. Build the replacement in a separate key range while writers are frozen, verify it against primary records, and publish the replacement and catalog change atomically. Reclaim retired entries in bounded steps after publication. Preserve stable identifiers for unchanged indexes, including compound index identities. Before publication, an interrupted build must leave the old schema usable. This is a design direction. Defer both implementation and online rebuild work.
+The development SDK groups offline add, change, drop and rebuild in one package. It publishes one verified definition and route at a time, then reclaims entries in bounded steps. An optional workspace stages candidate entries on another drive. See #link("index-rebuild.pdf")[Offline index maintenance].
 
 = Verification and evidence
 

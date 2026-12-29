@@ -152,6 +152,7 @@ function DB:_initEvents(opts)
     self.serial,self.lastObserver=0,0
 end
 function DB:_subscribe(q,fn,opts)
+    assert(not self.indexRebuilding,"PERSIST.INDEX_MAINTENANCE")
     assert(not self.closed and not self.writer and not self.reading and not self.dispatching,
         "PERSIST.BUSY")
     assert(not q.anchor,"PERSIST.PAGE")
@@ -212,6 +213,7 @@ local function verifyGraph(rules)
 end
 
 function DB:reaction(name,spec)
+    assert(not self.indexRebuilding,"PERSIST.INDEX_MAINTENANCE")
     assert(not self.writer and not self.closed and not self.reading and not self.dispatching,
         "PERSIST.BUSY")
     assert(type(name)=="string" and type(spec.run)=="function" and
@@ -343,6 +345,7 @@ local function report(db,err,job,sub)
         reaction=job and job.rule.name,chain=job and job.chain.root}
 end
 function DB:dispatch(limit)
+    assert(not self.indexRebuilding,"PERSIST.INDEX_MAINTENANCE")
     if self.env.checkKey then self.env:checkKey() end
     assert(not self.dispatching and not self.writer and not self.reading and not self.closed,
         "PERSIST.BUSY")

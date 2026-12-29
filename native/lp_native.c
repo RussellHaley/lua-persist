@@ -210,15 +210,17 @@ static int store_compact(lua_State *L,const unsigned char *raw,size_t n) {
     int indexed=!lua_isnil(L,4);
     uint32_t number=0;
     const char *tag=NULL;
+    char space='x';
     if(indexed){
         tag=luaL_checklstring(L,4,&len);
-        if(len!=1) return luaL_error(L,"PERSIST.INDEX");
+        if(len==2 && *tag=='X') space=*tag++;
+        else if(len!=1) return luaL_error(L,"PERSIST.INDEX");
         number=(uint32_t)integer32(L,5)^0x80000000u;
     }
     memcpy(r.key,k,8);r.n=8;memcpy(r.value,raw,n);r.m=(int)n;
     if(tree_change(s->tree,&r,0)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
     if(indexed){
-        r.key[0]='x';r.key[3]=(unsigned char)*tag;r.key[4]='i';
+        r.key[0]=space;r.key[3]=(unsigned char)*tag;r.key[4]='i';
         store_be(r.key+5,number,4);
         memcpy(r.key+9,k+3,5);r.n=14;
         memcpy(r.value,k+3,5);r.m=5;
@@ -510,6 +512,22 @@ static int space(lua_State *L) {
 #undef FIELD
     return 1;
 }
+static int index_free(lua_State *L) {
+    Store *s=handle(L);
+    unsigned bytes;
+    if (s->active || tree_filesystem_free(s->tree,&bytes)) return 0;
+    push_bytes(L,bytes);
+    return 1;
+}
+static int index_limit(lua_State *L) {
+    Store *s=handle(L);
+    double bytes=luaL_checknumber(L,2), trim=luaL_checknumber(L,3);
+    if (!s->tree || s->active || !(bytes>=0 && bytes<=UINT32_MAX) ||
+        !(trim>=0 && trim<=UINT32_MAX) || bytes!=(unsigned)bytes || trim!=(unsigned)trim ||
+        tree_limit(s->tree,(unsigned)bytes,(unsigned)trim))
+        return luaL_error(L,"PERSIST.SPACE_LIMIT");
+    return 0;
+}
 static int pressure(lua_State *L) {
     Store *s=handle(L);
     if (!s->tree || s->active!=2) return luaL_error(L,"PERSIST.EXPIRED");
@@ -585,7 +603,7 @@ static int sensitive_gc(lua_State *L) {
 #endif
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
-        {"window",window},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"compactStep",compact_step},{"limits",limits},{"space",space},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+        {"window",window},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
     luaL_newmetatable(L,HANDLE);
     luaL_setfuncs(L,methods,0);
     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
@@ -600,6 +618,7 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushboolean(L,1); lua_setfield(L,-2,"staging");
     lua_pushboolean(L,1); lua_setfield(L,-2,"largeWindows");
     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
+    lua_pushboolean(L,1); lua_setfield(L,-2,"indexRoutes");
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
     lua_pushboolean(L,1); lua_setfield(L,-2,"compactFloat");
 #ifdef LP_HOST_MBED

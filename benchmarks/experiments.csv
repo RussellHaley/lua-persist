@@ -52,3 +52,4 @@ Bulk security matrix,security04,security04,Check profile restrictions and encryp
 Sensitive arena and collector pacing,sensitive04,sensitive-qualify,Keep 16-byte host headers and collect near the arena limit,Two providers and two collectors with combined revocation and sustained encrypted requests
 RC1 single-record notifications,transactions04,benchmark-sdk,Skip reaction list setup for one unwatched change,Encrypted balanced host trials and isolated insert CPU checks
 RC5 and RC1 storage compatibility,requirements,rc5-roundtrip,Test both write directions with shared journal rules,Five durable providers plus encrypted OpenSSL and Mbed TLS with both layouts
+Offline index-only rebuild,index-rebuild,benchmark-index-rebuild,Default to direct insertion and tune checkpoint size,Encrypted LPS3 files and a simulated NOR translation layer

@@ -298,3 +298,10 @@ benchmark-flash:
 benchmark-footprint: host
 	python3 benchmarks/footprint04.py
 benchmark-recovery: recovery
+
+.PHONY: benchmark-index-rebuild
+benchmark-index-rebuild: host
+	bash scripts/index-nor-build.sh
+	$(PYTHON) benchmarks/index-rebuild.py --profile ram32 --rows 10000 --output build/benchmarks/index-ram32.csv
+	$(PYTHON) benchmarks/index-rebuild.py --profile nor --rows 10000 --output build/benchmarks/index-nor.csv
+	$(PYTHON) benchmarks/index-rebuild.py --profile pc --rows 100000 --output build/benchmarks/index-pc.csv

@@ -33,6 +33,18 @@ For Lua 5.4 and 5.5. Load the SDK with `local persist = require("persist")`. In 
 
 Documented open options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.5.0/docs/developer.typ")[developer guide]. For an encrypted native tree use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
 
+== Offline secondary index maintenance (development)
+
+Load `require("persist.index")` in an exclusive Standard maintenance
+process. See #link("index-rebuild.pdf")[Offline index maintenance].
+
+#methods(
+  [`index.start(db, request)`], [Starts one durable operation. Supply `operation`, `collection` and `name`. Add and change also take a `definition`. Optional `workspace` is an empty native database handle or a function that opens it. `maxGrowthBytes` and `workspaceMaxGrowthBytes` limit file growth. Supply optional `onProgress` and `onError` callbacks.],
+  [`index.status(db)`], [Returns durable progress or `nil`.],
+  [`index.step(db, budget, opts)`], [Advances one durable checkpoint. Set `rows` and `bytes` in the budget. On reopen supply the workspace and callbacks in `opts`. Check `done` and `paused`.],
+  [`index.cancel(db, opts)`], [Schedules candidate cleanup before publication. Continue stepping until `done`.],
+)
+
 == Records and drafts
 
 IDs are strings or signed 32-bit integers. Records are plain tables. Declare secondary indexes with `indexes = {"field"}`. Binary collections may use `slot`, `fields`, `codec`, and covering indexes. Indexed fields require valid scalar values. Create collections before entering a transaction. Existing collections can be looked up inside the transaction.

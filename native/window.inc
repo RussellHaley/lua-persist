@@ -6,7 +6,7 @@ static int window(lua_State *L) {
     size_t len;
     const char *prefix=luaL_checklstring(L,2,&len);
     int packed=lua_toboolean(L,7),covered=lua_toboolean(L,8),single=lua_toboolean(L,9);
-    luaL_argcheck(L,(single?(len>4 && len<=256):len==4) && prefix[0]=='x' && (unsigned char)prefix[3]!=255,2,"index");
+    luaL_argcheck(L,(single?(len>4 && len<=256):len==4) && (prefix[0]=='x' || prefix[0]=='X') && (unsigned char)prefix[3]!=255,2,"index");
     int reverse=lua_toboolean(L,3);
     lua_Integer count=luaL_checkinteger(L,4);
     luaL_argcheck(L,count>=0 && count<=INT32_MAX,4,"window size");
