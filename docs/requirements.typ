@@ -6,6 +6,10 @@ LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queri
 
 #note[*Acceptance scenario.* Insert messages in one transaction, render the latest unread messages and update a badge in a later transaction. If the badge calculation fails, the original messages must remain available and the failure must be visible.]
 
+== PQuery 0.8 development acceptance
+
+Run `spec/sdk/pquery.lua` in both layouts on all six host providers. Require one outer result per qualifying record, correct absence after missing keys, query rejection before unbounded related scans, and continuation through tied and rejected candidates. Verify stale tokens after a related write, cancellation and reader cleanup on failure. Compare first-screen IDs against batched reads in `benchmarks/pquery.lua`. Device memory and latency qualification remain separate.
+
 == Functional requirements
 #table(columns:(0.13fr,0.62fr,0.25fr),
   [*ID*],[*Required outcome*],[*Evidence*],
@@ -100,6 +104,7 @@ The accompanying seven-path report records host results. Its largest remaining r
   [T3],[Build the recommended indexes offline on a disposable native store. Reopen and verify identical results with fewer visits. Exercise capacity and reset on the portable provider.],
   [T4],[Classify unmeasured candidates as needing replay. Use paired read and write costs to rank candidates within a write budget. Verify the inclusive byte cutoff with measured writes on matching disposable stores.],
   [T5],[Show distinct existing-index plans for unordered declarative equality queries. Verify result parity and compare the original query, the best existing-index variant and an offline compound candidate on matching disposable stores.],
+  [T6],[Measure PQuery outer visits and related work separately. Report a missing scalar or compound index on the related collection. Build both on a disposable native store and verify that zero-result bounded pages with continuation are counted and can resume.],
 )
 
 = Indexed lookup acceptance

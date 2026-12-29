@@ -75,6 +75,49 @@ Use string or signed 32-bit integer IDs. Every indexed field must contain a supp
   [`first()`, `any()`, `count()`],[Execute a fresh query. First returns nil on an empty result.],
 )
 Query clauses describe a single plan. For an unordered equality on one `id`, the engine can fetch that record directly and check every remaining condition. A rejected record produces the same empty result as a missing ID. The tuner reports `point` for direct reads. Other plans filter, order, project and limit through the selected access path. Repeated projections or orderings replace the prior choice. Repeated limits keep the smaller value.
+== Persist Query (PQuery or pq) in 0.8 development
+
+Find unread messages from Calgary contacts on enabled accounts. Each message appears once. The database checks both relationships inside the same reader.
+
+```lua
+local persist = require("persist")
+local db = persist.open()
+local contacts = db:create("contacts")
+local accounts = db:create("accounts")
+local messages = db:create("messages", {
+    indexes = {"timestamp", "contactId",
+        {name="inbox", fields={"contactId", "unread"}}}
+})
+contacts:insert{id=42, city="Calgary"}
+contacts:insert{id=43, city="Edmonton"}
+accounts:insert{id=1, enabled=true}
+messages:insert{id=101, contactId=42, accountId=1,
+    timestamp=90, unread=true}
+messages:insert{id=102, contactId=43, accountId=1,
+    timestamp=95, unread=false}
+
+local inbox = messages:where("unread", true)
+    :where("contactId", contacts:where("city", "Calgary"))
+    :where("accountId", accounts:where("enabled", true))
+    :orderByDescending("timestamp"):withStats()
+
+local page = inbox:page(20, {maxCandidates=1})
+assert(#page.rows == 0 and page.next)
+page = inbox:after(page.next):page(20, {maxCandidates=1})
+assert(page.rows[1].id == 101)
+print(page.stats.relatedProbes, page.stats.relatedCacheHits)
+
+-- Who has messages but none left unread?
+local caughtUp = contacts:where("id", messages, "contactId")
+    :whereNot("id", messages:where("unread", true), "contactId")
+assert(caughtUp:first().id == 43)
+db:close()
+```
+
+The first request spends its one visit on message 102. Follow `next` even when the page is empty. Stop when the token disappears. A full page can require one final empty request. Restart at the beginning on `PERSIST.STALE`.
+
+For an ID lookup, any extra equalities run on the one related record. For a reverse lookup, the index must start with all constrained fields in any order. Here `contactId` and `unread` together let the engine answer with one seek. Inspect `caughtUp:explain().related` for the chosen indexes. An uncovered reverse lookup raises `PERSIST.NO_INDEX` during execution.
+
 #pagebreak()
 = Observers, streams and reactions
 
@@ -505,15 +548,31 @@ missing-index failures count as evidence. Function predicates are opaque to
 the advisor. Telemetry retains schema names and counters in memory. It
 omits row IDs, predicate values, range endpoints, row contents and tokens.
 
+PQuery shapes retain predicate order and record each relationship's local
+field, related collection and field, fixed equality field names, negation,
+and selected probe index. `relatedProbes` counts exact related lookups
+including misses. `relatedCacheHits` counts reused decisions. Both are
+separate from outer visits. Bitmap counts also report `bitmapRows` and
+`bitmapBytes` for the rows read and the bytes in the bitmap words. Bounded page shapes include
+`maxCandidates`, `boundedPages` and `emptyContinuationPages`. A final empty
+page without a continuation only increments `boundedPages`.
+
+For a reverse lookup blocked by a missing index, `missingRelatedIndex`
+counts the failure and visits remain unavailable. The tuner proposes a scalar
+index for a related key alone, or a compound index beginning with that key
+followed by the fixed equality fields. The candidate targets the related
+collection, whose committed writes supply the workload count. A candidate
+starts with status `"needs replay"`.
+
 The snapshot includes committed row changes per collection and counts of
 committed, empty, aborted and uncertain application write transactions.
 A failure during provider commit is conservatively classified as uncertain.
 Schema and maintenance operations are outside the workload counts.
 `droppedQueries` counts executions beyond the shape or metadata limits.
 `unattributedRows` counts committed row changes beyond the collection or
-metadata limits. Names are limited to 128 bytes and each shape admits up
-to 32 equality predicates and up to 32 sort fields. Existing counters
-continue to accumulate when the configured capacities fill.
+metadata limits. Names are limited to 128 bytes. Each shape admits up to
+32 predicates, including fixed related conditions, and up to 32 sort fields.
+Existing counters continue to accumulate when the configured capacities fill.
 Call `tuner:reset()` to start a new window, including after a schema change.
 
 Each candidate has an `operation`, `collection`, `name` and `definition`
@@ -627,11 +686,15 @@ with visits, CPU time and write bytes by operation group.
 ```sh
 lua benchmarks/query-advisor-report.lua \
   --title="Query advisor replay" --baseline=current \
-  benchmarks/results/query-advisor/synthetic.csv > report.html
+  benchmarks/results/query-advisor/synthetic.csv \
+  benchmarks/results/query-advisor/synthetic-pquery.csv > report.html
 ```
 
-The synthetic CSV contains the recorded trials from the example in
-`benchmarks/results/query-advisor/synthetic.html`.
+The synthetic CSVs contain recorded trials from the examples in
+`benchmarks/results/query-advisor/synthetic.html`. To regenerate the
+relationship CSV, run `lua spec/sdk/pquery-tuner.lua tree STORE binary CSV`
+with a fresh disposable store path, a CSV output path and the host native
+module available.
 
 The same renderer accepts CSV from any workload, with one line per
 variant and trial. Quote fields containing commas or double quotes. Use `arm` for the variant and `trial` for its pair ID.
@@ -644,6 +707,7 @@ and `--notes` add plain-text context to the report.
 #table(columns:(1fr,2.2fr),inset:5pt,
   [Evidence],[CSV columns],
   [Row visits and results], [`probeReads`, `visits`, `returned`. Supply totals for the probe calls.],
+  [Relationship work and paging], [`relatedProbes`, `relatedCacheHits`, `bitmapRows`, `bitmapBytes`, `boundedPages`, `emptyContinuationPages` and `missingRelatedIndex` are optional totals.],
   [Read timing], [`timedReads`, `cpuNs`, `wallNs`. Supply timing totals in nanoseconds. Optional `cpuP95Ns` or `wallP95Ns` is a p95 measured within the trial.],
   [Write traffic], [`writeOps` and `writeBytes`, or use the complete set of `insertBytes`, `deleteBytes`, `rekeyBytes`, and `unrelatedBytes` to derive total bytes. Supply `buildBytes` separately.],
   [Resources], [Optional `syncs`, `peakLuaBytes`, and `peakNativeBytes`.],

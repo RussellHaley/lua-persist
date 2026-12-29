@@ -75,6 +75,57 @@ local function covered(c,index,q)
     for _,field in ipairs(proj) do if not spec.names[field] then return false end end
     return true
 end
+-- Match a whole equality prefix with one seek. Unconstrained suffixes
+-- are fine, but a residual filter would require scanning duplicate keys.
+local function probePlan(c,f,sample)
+    if f.right=="id" then return {index="id",prefix=c.prefix,suffix=""} end
+    local fixed,n={},1
+    for _,item in ipairs(f.conditions or {}) do
+        assert(item.field~=f.right and not fixed[item.field],"PERSIST.PLAN")
+        fixed[item.field]=item.key
+        n=n+1
+    end
+    if n==1 and c.indexes[f.right] then
+        return {index=f.right,prefix=c:_secondary(f.right),suffix=""}
+    end
+    for _,spec in ipairs(c.compounds or {}) do
+        local prefix,part=spec.prefix,""
+        for i=1,n do
+            local field=spec.fields[i]
+            if field==f.right then prefix,part=prefix..part,""
+            elseif fixed[field] then
+                part=part..(spec.compact and M.squeeze(fixed[field]) or fixed[field])
+            else break end
+            if i==n then
+                return {index=spec.name,prefix=prefix,suffix=part,compact=spec.compact}
+            end
+        end
+    end
+    if sample then sample.missingRelated=f end
+    error("PERSIST.NO_INDEX")
+end
+
+local function prepare(q,p,sample)
+    if not q.extendedFilters then return end
+    local db=q.db
+    local probes
+    for _,f in ipairs(q.filters) do
+        if f.related then
+            probes=probes or {entries=0,bytes=0}
+            assert(db.seek and not db.writer,"PERSIST.PLAN")
+            local c=assert(db.collections[f.related],"PERSIST.PLAN")
+            local probe=probePlan(c,f,sample)
+            probe.collection,probe.cache=c,{}
+            probes[f]=probe
+            p.related=p.related or {}
+            p.related[#p.related+1]={index=probe.index,negative=f.negative or false,
+                strategy=f.right=="id" and "get" or "seek"}
+            if sample then sample.related=p.related end
+        end
+    end
+    return probes
+end
+
 local function plan(q,sample)
     local c=q.base or q
     if not c.db.seek then
@@ -179,7 +230,11 @@ local function nativeWindow(c,q,p)
         and (q.projection==nil or type(q.projection)=="string")
 end
 function M.explain(q,fusedFirst)
-    local ok,x=pcall(plan,q)
+    local ok,x=pcall(function()
+        local p=plan(q)
+        prepare(q,p)
+        return p
+    end)
     if not ok then
         return {index=false,reverse=q.order and q.order.rev or false,limit=q.limit,scan=false,
             fusedFirst=false,covering=false,seek=(q.base or q).db.seek,budget=q.budget,
@@ -202,18 +257,124 @@ local function project(row,projection)
     assert(v~=nil,"PERSIST.NIL_RESULT")
     return v
 end
-local function match(row,filters)
+-- Limit dense bitmap words across the whole count. A word's Lua
+-- representation and table overhead depend on the VM and allocator.
+local wordBits=math.maxinteger==2147483647 and 32 or 64
+local maxWords=4096//(wordBits//8)
+
+local function countBitmaps(tx,filters,probes,stats)
+    local remaining=maxWords
+    local packedId=require("persist.packed").id
+    for _,f in ipairs(filters) do
+        local probe=probes[f]
+        if probe and f.right=="id" and probe.collection.binary then
+            local c=probe.collection
+            local prefix=c.prefix
+            local first=tx:seek(prefix,false,false)
+            local last=tx:seek(successor(prefix),true,true)
+            -- Packed integer keys sort ahead of every string key. Both
+            -- endpoints must be integers to cover the collection exactly.
+            if first and last and first:sub(1,#prefix+1)==prefix.."i"
+                    and last:sub(1,#prefix+1)==prefix.."i" then
+                local low,high=packedId(first,#prefix+1),packedId(last,#prefix+1)
+                local maxSpan=remaining*wordBits-1
+                -- Subtract only after checking the span without overflow
+                -- on a Lua build with 32-bit integers.
+                if remaining>0 and low<=high and
+                        (low>math.maxinteger-maxSpan or high<=low+maxSpan) then
+                    local n=(high-low)//wordBits+1
+                    if n<=remaining then
+                        local words={}
+                        for i=1,n do words[i]=0 end
+                        for key,raw in tx:cursor(prefix,false) do
+                            local id=packedId(key,#prefix+1)
+                            stats.bitmapRows=stats.bitmapRows+1
+                            local included=true
+                            if f.conditions then
+                                stats.decodedBytes=stats.decodedBytes+#raw
+                                local row=c.decode(raw,id).data
+                                for _,condition in ipairs(f.conditions) do
+                                    if row[condition.field]~=condition.value then included=false break end
+                                end
+                            end
+                            if included then
+                                local offset=id-low
+                                local index=offset//wordBits+1
+                                words[index]=words[index] | (1<<(offset%wordBits))
+                            end
+                        end
+                        probe.bitmap={low=low,high=high,words=words}
+                        remaining=remaining-n
+                        stats.bitmapBytes=stats.bitmapBytes+n*(wordBits//8)
+                    end
+                end
+            end
+        end
+    end
+end
+
+-- The cache is per reader. Share both limits across all predicates, and
+-- keep probing after saturation without growing the retained key set.
+local function related(tx,row,f,probes,stats)
+    local value=row[f.localField]
+    if value==nil then return false end
+    local probe=probes[f]
+    local bitmap=probe.bitmap
+    if bitmap and math.type(value)=="integer" and value>=-2147483647-1 and value<=2147483647 then
+        if value<bitmap.low or value>bitmap.high then return false end
+        local offset=value-bitmap.low
+        return (bitmap.words[offset//wordBits+1] & (1<<(offset%wordBits)))~=0
+    end
+    local c=probe.collection
+    assert(f.right~="id" or type(value)~="boolean","PERSIST.ID")
+    local key=c.key(value)
+    local hit=probe.cache[key]
+    if hit~=nil then
+        stats.relatedCacheHits=stats.relatedCacheHits+1
+        return hit
+    end
+    local at=probe.prefix..(probe.compact and M.squeeze(key) or key)..probe.suffix
+    assert(#at<=256,"PERSIST.KEY_LIMIT")
+    stats.relatedProbes=stats.relatedProbes+1
+    if f.right=="id" then
+        local raw=tx:get(at)
+        hit=raw~=nil
+        if hit and f.conditions then
+            stats.decodedBytes=stats.decodedBytes+#raw
+            local other=c.decode(raw,value).data
+            for _,condition in ipairs(f.conditions) do
+                if other[condition.field]~=condition.value then hit=false break end
+            end
+        end
+    else
+        local first=tx:seek(at,false,false)
+        hit=first~=nil and first:sub(1,#at)==at
+    end
+    if probes.entries<64 and probes.bytes+#key<=2048 then
+        probe.cache[key]=hit
+        probes.entries,probes.bytes=probes.entries+1,probes.bytes+#key
+    end
+    return hit
+end
+local function match(row,filters,tx,probes,stats)
     for _,f in ipairs(filters) do
         if f.fn then
-            if not f.fn(row) then return false end
+            local accepted=not not f.fn(row)
+            if accepted==(f.negative or false) then return false end
+        elseif f.related then
+            if related(tx,row,f,probes,stats)==(f.negative or false) then return false end
+        elseif f.unequal then
+            if row[f.unequal]==f.value then return false end
         elseif row[f.field]~=f.value then return false end
     end
     return true
 end
-local function run(q,sample,fn,page,collect)
+local function run(q,sample,fn,page,collect,bitmapCount)
     local c=q.base or q
     local db=c.db
-    if sample and not page then sample.path=db.seek and "seek" or "cursor" end
+    if sample and not page then
+        sample.path=bitmapCount and "bitmapCount" or (db.seek and "seek" or "cursor")
+    end
     -- A full primary key needs no successor bound or candidate scoring.
     -- Keep the same key limit as a seek plan. Pages still validate tokens
     -- and writers still pass the ordinary plan admission checks below.
@@ -224,6 +385,8 @@ local function run(q,sample,fn,page,collect)
         assert(not db.seek or #key<=256,"PERSIST.KEY_LIMIT")
         p={lo=key,index="id",equalityPrefix={"id"},reverse=false,seek=db.seek}
     else p=plan(q,sample) end
+    if sample then sample.index,sample.equalityCount=p.index,#p.equalityPrefix end
+    local probes=prepare(q,p,sample)
     if db.writer then
         -- No continuation tokens or arbitrary callbacks across staged revisions.
         assert(not page and not q.anchor and not q.order and not q.range and not q.ties
@@ -234,6 +397,7 @@ local function run(q,sample,fn,page,collect)
         if db.provider=="memory" or db.provider=="file" then p.seek=false end
     end
     local stats={visited=0,returned=0,primaryFetches=0,decodedBytes=0,physicalBytes=false}
+    if probes then stats.relatedProbes,stats.relatedCacheHits=0,0 end
     if q.stats and db.capture then db.capture.stats=stats end
     local anchor=q.anchor
     assert(not anchor or page,"PERSIST.PAGE")
@@ -247,11 +411,13 @@ local function run(q,sample,fn,page,collect)
     local at=reverse and p.hi or p.lo
     local strict=reverse
     local signature
+    local bounded=q.maxCandidates
     if page then
+        assert(not bounded or not backwards,"PERSIST.PAGE")
         assert(type(q.projection)~="function","PERSIST.PLAN")
         for _,f in ipairs(q.filters or {}) do assert(not f.fn,"PERSIST.PLAN") end
         signature=codec.encode({order=q.order,ties=q.ties,filters=q.filters,range=q.range,
-            projection=q.projection,index=p.index,scope=db.scope})
+            projection=q.projection,index=p.index,scope=db.scope,bounded=bounded and true})
         if anchor then
             local token=tokens[anchor.token]
             assert(token and token.binding==db.binding and token.c==c and token.signature==signature and token.before==backwards,"PERSIST.TOKEN")
@@ -259,7 +425,7 @@ local function run(q,sample,fn,page,collect)
             at,strict=token.key,true
         end
     end
-    local limit=page and page+1 or q.limit
+    local limit=page and (bounded and page or page+1) or q.limit
     if collect and limit and limit<=128 and nativeWindow(c,q,p) then
         local result=db:_read(function()
             local rows,visited,decoded=db.env:compoundWindow(p.lo,p.hi,reverse,limit,c.read,q.projection,
@@ -268,7 +434,7 @@ local function run(q,sample,fn,page,collect)
             return rows
         end)
         if sample then
-            sample.path,sample.index,sample.equalityCount="window",p.index,#p.equalityPrefix
+            sample.path="window"
             sample.visited,sample.returned=stats.visited,stats.returned
         end
         if q.stats then return result,stats end
@@ -283,7 +449,12 @@ local function run(q,sample,fn,page,collect)
     local visitor=not (direct and collect)
     local rows,keys,more={},{},false
     local filters=q.filters or {}
+    if bitmapCount then
+        stats.bitmapRows,stats.bitmapBytes=0,0
+        bitmapCount=not direct and p.index~="id"
+    end
     db:_read(function(tx)
+        if bitmapCount then countBitmaps(tx,filters,probes,stats) end
         local cursor=not direct and not p.seek and tx:cursor(p.lo,false)
         if direct and sample then sample.path="point" end
         while not limit or stats.returned<limit do
@@ -323,7 +494,7 @@ local function run(q,sample,fn,page,collect)
             local id=c.binary and require("persist.packed").id(k:sub(4))
             local decode=p.covering and c.cover[p.index].decode or c.decode
             local row=decode(v,id).data
-            if match(row,filters) then
+            if match(row,filters,tx,probes,stats) then
                 if page and stats.returned==page then more=true break end
                 stats.returned=stats.returned+1
                 local value=project(row,q.projection)
@@ -331,15 +502,24 @@ local function run(q,sample,fn,page,collect)
                     rows[#rows+1]=value
                     keys[#keys+1]=at
                 elseif collect then rows[#rows+1]=value
-                elseif fn(value,row.id)==false then break end
+                elseif fn and fn(value,row.id)==false then break end
             end
             if point then break end
+            -- Bounded pages never look ahead. Even a rejected candidate
+            -- advances the continuation, including on a zero-result page.
+            if bounded and (stats.visited>=bounded or stats.returned==page) then
+                more=true
+                break
+            end
         end
     end,visitor)
     if sample then
-        sample.index,sample.equalityCount=p.index,#p.equalityPrefix
         sample.visited,sample.returned=stats.visited,stats.returned
-        sample.extraMatch=more and 1 or 0
+        sample.relatedProbes,sample.relatedCacheHits=stats.relatedProbes,stats.relatedCacheHits
+        sample.bitmapRows,sample.bitmapBytes=stats.bitmapRows,stats.bitmapBytes
+        sample.boundedPage=page and bounded~=nil
+        sample.emptyContinuation=sample.boundedPage and more and stats.returned==0
+        sample.extraMatch=more and not bounded and 1 or 0
     end
     if not page then
         local result=collect and rows or stats.returned
@@ -361,6 +541,10 @@ local function run(q,sample,fn,page,collect)
         end
     end
     local result={rows=rows,stats=q.stats and stats or nil}
+    if bounded then
+        if more then result.next=issue(at,false) end
+        return result
+    end
     if (backwards and more) or (not backwards and anchor) then result.previous=issue(keys[1],true) end
     if backwards or more then result.next=issue(keys[#keys],false) end
     return result
@@ -381,6 +565,14 @@ function M.visit(q,fn,sample,collect)
         error(n,0)
     end
     return n,stats
+end
+local function count(q,sample)
+    return run(q,sample,nil,nil,nil,true)
+end
+function M.count(q)
+    local db=q.db
+    if db.tuner then return db.tuner:_query(q,"bitmapCount",nil,count) end
+    return count(q)
 end
 local function collect(q,sample)
     local rows,stats=M.visit(q,nil,sample,true)

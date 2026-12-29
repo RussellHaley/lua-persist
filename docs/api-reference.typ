@@ -85,6 +85,19 @@ Query methods compose without fetching rows. A terminal method evaluates the que
   [`q:after(token)` / `q:before(token)`], [Continues the same query at a page boundary. Rebuild a page after the underlying revision changes.],
 )
 
+== Persist Query 0.8 development additions
+
+These read operations target trusted Standard handles. A related collection must belong to the same handle. A related query may add field equalities. Callbacks, projections, sorting, limits and nested relationships on the related side raise `PERSIST.PLAN`. Keep these new filters out of subscriptions, streams, writers and bulk operations.
+
+#methods(
+  [`q:where(field, related, right)`], [Keep each outer record with at least one match. Omit `right` to match the related ID. Other keys require a fully constrained index prefix.],
+  [`q:whereNot(field, related, right)`], [Keep records with no matching related row. Missing local fields qualify. Invalid keys and read errors propagate. Integer and string keys remain distinct.],
+  [`q:whereNot(field, value)` / `q:whereNot(fn)`], [Keep a different or missing value, or a row for which the predicate returns false or nil. Callback predicates cannot be paged.],
+  [`q:toArray()`], [Alias for `toTable()`. Both materialize all matches unless the query has a limit.],
+  [`q:page(n, {maxCandidates=k})`], [Forward only. Stop after n matches or k candidate visits, whichever comes first. Use positive integers and resume with `after` and another bounded page. An empty page can have a next token.],
+)
+The plan lists each related index, strategy (`get` or `seek`) and negation flag in `related`. With `withStats()`, inspect `visited`, `returned`, `relatedProbes` (including misses) and `relatedCacheHits`. A visit budget limits logical candidates. It does not cap physical I/O or result bytes.
+
 == Workload tuner
 
 Use `require("persist.tuner")` from the base package. Pass a tuner in
@@ -92,9 +105,9 @@ Use `require("persist.tuner")` from the base package. Pass a tuner in
 
 #methods(
   [`tuner.new(opts)`], [Creates a bounded in-memory workload collector. Defaults are 128 query shapes, 32 write collections and 3 executions per recommendation. Configure them with `maxShapes`, `maxCollections` and `minExecutions`.],
-  [`tuner:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters.],
+  [`tuner:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters. PQuery adds related lookup, bounded page and missing related-index counters.],
   [`tuner.queryAdvice(q)`], [Inspects a valid unordered declarative equality query. Returns the current plan, distinct existing-index alternatives and an eligible compound candidate. Replay the queries to compare costs.],
-  [`tuner:recommend(opts)`], [Returns ranked secondary-index candidates. Candidates start with status `"needs replay"`. Optional `policy` and `replay` inputs score matched read and write trials and report the write-budget decision.],
+  [`tuner:recommend(opts)`], [Returns ranked secondary-index candidates. Missing relationship indexes are proposed on the related collection. Candidates start with status `"needs replay"`. Optional `policy` and `replay` inputs score matched read and write trials and report the write-budget decision.],
   [`tuner:reset()`], [Starts a new collection window with the same limits.],
 )
 

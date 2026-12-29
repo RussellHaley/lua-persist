@@ -324,3 +324,28 @@ benchmark-server: SERVER_OUT ?= build/benchmarks/server-smoke
 benchmark-update100k: SERVER_OUT ?= build/benchmarks/server-update100k
 benchmark-server benchmark-update100k: host
 	bash -ec 'source platform/host/env.sh; python3 -B benchmarks/server07.py --output "$(SERVER_OUT)" $(SERVER_ARGS) $(if $(filter benchmark-update100k,$@),--suite update100k)'
+
+# Three separate suites. Existing CRUD contracts and historical output remain in place.
+.PHONY: benchmark-pquery-crud benchmark-pquery-syntax benchmark-pquery-sqlite benchmark-pquery-fixtures
+PQUERY_BUNDLE ?= build/pquery-fixtures
+PQUERY_SQLITE_FIXTURES ?= build/pquery-sqlite-fixtures
+PQUERY_CRUD_OUT ?= build/benchmarks/pquery-crud
+PQUERY_SYNTAX_OUT ?= build/benchmarks/pquery-syntax
+PQUERY_SQLITE_OUT ?= build/benchmarks/pquery-sqlite
+PQUERY_SYNTAX_ARGS ?=
+PQUERY_SQLITE_ARGS ?=
+benchmark-pquery-crud: benchmark-quick benchmark-full
+	python3 -B benchmarks/pquery-suites/capture-crud.py --source build/benchmarks --out "$(PQUERY_CRUD_OUT)"
+benchmark-pquery-fixtures:
+	python3 -B benchmarks/pquery-suites/advanced.py --bundle "$(PQUERY_BUNDLE)" --sqlite "$(PQUERY_SQLITE_FIXTURES)" --prepare
+benchmark-pquery-syntax:
+	python3 -B benchmarks/pquery-suites/syntax.py --bundle "$(PQUERY_BUNDLE)" --out "$(PQUERY_SYNTAX_OUT)" $(PQUERY_SYNTAX_ARGS)
+benchmark-pquery-sqlite: host
+	bash -ec 'source platform/host/env.sh; python3 -B benchmarks/pquery-suites/advanced.py --bundle "$(PQUERY_BUNDLE)" --sqlite "$(PQUERY_SQLITE_FIXTURES)" --out "$(PQUERY_SQLITE_OUT)" $(PQUERY_SQLITE_ARGS)'
+
+.PHONY: benchmark-pquery-manual benchmark-pquery-all
+PQUERY_MANUAL ?= build/pquery-0.8-review.md
+PQUERY_MANUAL_OUT ?= build/benchmarks/pquery-manual-check.json
+benchmark-pquery-manual:
+	python3 -B benchmarks/pquery-suites/manual.py --bundle "$(PQUERY_BUNDLE)" --manual "$(PQUERY_MANUAL)" --out "$(PQUERY_MANUAL_OUT)"
+benchmark-pquery-all: benchmark-pquery-crud benchmark-pquery-syntax benchmark-pquery-sqlite

@@ -10,6 +10,9 @@ for backend in "$@"; do
         lua spec/cost/count.lua "$backend" "$temp/count-$backend-$layout" "$layout"
         lua spec/sdk/catalog05.lua "$backend" "$temp/catalog-$backend-$layout" "$layout"
         lua spec/sdk/contract.lua "$backend" "$temp/sdk-$backend-$layout" "$layout"
+        lua spec/sdk/pquery.lua "$backend" "$temp/pquery-$backend-$layout" "$layout"
+        lua spec/sdk/pquery-tuner.lua "$backend" "$temp/pquery-tuner-$backend-$layout" "$layout"
+        if [ "$layout" = binary ]; then lua spec/sdk/pquery-bitmap.lua "$backend" "$temp/pquery-bitmap-$backend"; fi
         lua spec/sdk/floats.lua "$backend" "$temp/floats-$backend-$layout" "$layout"
     done
     lua spec/cost/layout.lua "$backend" "$temp/dense-$backend"

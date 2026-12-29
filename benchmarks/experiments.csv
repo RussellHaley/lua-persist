@@ -78,3 +78,5 @@ Sealed tree buffer clearing,architecture,benchmark-quick,Use a volatile call to 
 Compact pair bulk inserts,architecture,benchmark-indexed,Encode two integer keys in the native writer,Check new and rebuilt prefixes and text ID fallback
 Bounded compound edit runs,architecture,benchmark-indexed,Alternate group direction after repeated spill rewrites,Reject unconditional ascending runs for excess random traffic and compare 32 64 and 128 dirty pages
 Compound page decoding,architecture,benchmark-indexed,Decode compact window rows in place using one layout,Check projection and filters and reject the reverse cursor variant after paired trials
+PQuery relationship reads,architecture,benchmarks/pquery.lua,Use one exact related probe with capped decision caching,Compare encrypted first-screen IDs and CPU time against getMany over 100000 messages on both host crypto builds
+PQuery tuner telemetry,developer,spec/sdk/pquery-tuner.lua,Record related reads and bounded continuations and suggest missing related indexes,Build scalar and compound indexes on a disposable tree store and reopen to verify query results

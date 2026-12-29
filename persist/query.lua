@@ -17,7 +17,7 @@ local function derive(q,field,value)
         if field~="indexed" and q.indexed then n.indexed=true end
     end
     if q.extra then
-        for _,k in ipairs({"budget","stats","range","ties","anchor"}) do
+        for _,k in ipairs({"budget","stats","range","ties","anchor","extendedFilters"}) do
             if k~=field and not (k=="ties" and field=="order") then n[k]=q[k] end
         end
         n.extra=true
@@ -59,22 +59,57 @@ end
 function Q:withStats() return extra(self,"stats",true) end
 function Q:after(t) assert(not self.anchor and t,"PERSIST.TOKEN") return extra(self,"anchor",{token=t,before=false}) end
 function Q:before(t) assert(not self.anchor and t,"PERSIST.TOKEN") return extra(self,"anchor",{token=t,before=true}) end
-function Q:page(n) return require("persist.ranges").page(self,n) end
-function Q:where(field,value)
-    local f
-    if type(field)=="function" then f={fn=field}
-    else
-        local c=self.base or self
-        local key=c.key(value)
-        f={field=field,value=value,key=key}
+function Q:page(n,opts)
+    local q=self
+    if opts~=nil then
+        assert(type(opts)=="table" and not getmetatable(opts),"PERSIST.PAGE")
+        for k in pairs(opts) do assert(k=="maxCandidates","PERSIST.PAGE") end
+        local max=opts.maxCandidates
+        assert(math.type(max)=="integer" and max>0,"PERSIST.PAGE")
+        q=extra(self,"maxCandidates",max)
     end
+    return require("persist.ranges").page(q,n)
+end
+
+-- Store only declarative data in filters. Page signatures must never serialize
+-- handles, closures, transaction state or a previous request's decision cache.
+local function predicate(self,field,value,right,negative)
+    local c=self.base or self
+    local f
+    if right~=nil or (type(value)=="table" and type(field)~="function") then
+        local db=c.db
+        assert(not db.policy and not db.privateCollections and not db.sensitiveGC,"PERSIST.DENIED")
+        assert(type(value)=="table" and (getmetatable(value)==Q or
+            getmetatable(value)==getmetatable(c)),"PERSIST.KEY")
+        local other=value.base or value
+        assert(other.db==db and db.collections[other.name]==other,"PERSIST.PLAN")
+        assert(type(field)=="string" and #field>0 and (right==nil or
+            (type(right)=="string" and #right>0)),"PERSIST.KEY")
+        assert(not (value.extra or value.order or value.limit or value.projection),"PERSIST.PLAN")
+        for _,item in ipairs(value.filters or empty) do
+            assert(type(item.field)=="string" and item.key,"PERSIST.PLAN")
+        end
+        f={related=other.name,localField=field,right=right or "id",conditions=value.filters}
+    elseif type(field)=="function" then f={fn=field}
+    elseif negative then
+        assert(type(field)=="string" and #field>0,"PERSIST.KEY")
+        c.key(value)
+        f={unequal=field,value=value}
+    else
+        f={field=field,value=value,key=c.key(value)}
+    end
+    if negative then f.negative=true end
     local filters
     if self.filters then
         filters={table.unpack(self.filters)}
         filters[#filters+1]=f
     else filters={f} end
-    return derive(self,"filters",filters)
+    local q=derive(self,"filters",filters)
+    if negative or f.related then q.extra,q.extendedFilters=true,true end
+    return q
 end
+function Q:where(field,value,right) return predicate(self,field,value,right,false) end
+function Q:whereNot(field,value,right) return predicate(self,field,value,right,true) end
 Q.filter=Q.where
 function Q:_withFilters(filters) return derive(self,"filters",filters) end
 function Q:select(f)
@@ -297,6 +332,7 @@ function Q:toTable()
     if stats then return rows,stats end
     return rows
 end
+Q.toArray=Q.toTable
 local function lookup(self,sample,c)
     local f=self.filters[1]
     local index=f.field
@@ -367,13 +403,30 @@ function Q:count()
             return counts.read(c,i)
         end
     end
+    local db=c.db
+    if self.extendedFilters and db.seek and not db.writer and not db.policy and not db.privateCollections
+            and not (self.limit or self.projection or self.order or self.range or self.anchor or self.budget) then
+        local eligible=false
+        for _,filter in ipairs(self.filters) do
+            if filter.fn then
+                eligible=false
+                break
+            end
+            if filter.related and filter.right=="id" and db.collections[filter.related].binary then
+                eligible=true
+            end
+        end
+        if eligible then return require("persist.ranges").count(self) end
+    end
     return self:_visit(function() end)
 end
 function Q:any() return self:take(1):count()==1 end
 function Q:subscribe(fn,opts)
+    assert(not self.extendedFilters,"PERSIST.PLAN")
     return self.db:_subscribe(self,fn,opts or {})
 end
 function Q:stream(fn,opts)
+    assert(not self.extendedFilters,"PERSIST.PLAN")
     return self.db:_stream(self,fn,opts or {})
 end
 function Q:_snapshot(max,previous)

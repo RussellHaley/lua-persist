@@ -32,6 +32,20 @@ One Lua runtime owns a database. A collection describes its key space and indexe
 
 #note[Read-only observation is a cooperative API rule for one database handle. A Lua script with unrestricted native access is a trusted caller. The operating system remains responsible for isolation.]
 #pagebreak()
+= PQuery relationship reads in 0.8 development
+
+Keep declarative relationship descriptions in the immutable query. Bind them to the owner's collection registry before opening one reader. For each outer row, evaluate predicates in order and stop on rejection. A related ID uses a primary get with optional row checks. For any other key, split a fully constrained index prefix around the varying field. Encode the field with the index codec and check the first key at or after that prefix. Reject plans needing a residual scan. Apply projection and result limits after filtering.
+
+Each predicate caches positive and negative decisions by typed key. All predicates share limits of 64 entries and 2,048 encoded key bytes per execution. On saturation, probe uncached keys directly. These are initial host settings. Lua object overhead and provider buffers require separate measurement.
+
+A bounded page ends without lookahead. Its token points to the last examined outer key and binds the owner, collection, declarative filters including related names and equalities, ordering, projection, paging mode and database revision. Any committed revision change invalidates it. Each request creates a new reader and cache. Ordinary pages retain their previous and next navigation.
+
+== Experimental bitmap counts
+
+An unrestricted, declarative full count can prepare related ID membership maps inside the same reader as the outer traversal. Each map represents a contiguous range of packed integer IDs. A range with holes still represents those missing IDs as absent. All maps share a 4 KiB limit on the payload of their words. The Lua table structure uses additional heap, including any unused array capacity. Profile the whole request with allocation tracking.
+
+Lookups fall back to the existing bounded probe cache when the related collection uses another layout, has string IDs, or spans more integer IDs than the remaining bitmap budget. The prototype keeps the existing paths for short-circuit terminals, ordered queries, projections and explicit visit budgets. It builds maps again at each count so a related commit is visible on the next request.
+
 = From edits to observable results
 
 == Transaction algorithm

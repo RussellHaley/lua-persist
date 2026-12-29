@@ -182,7 +182,7 @@ local function primaryBounds(c,q)
 end
 function M.update(c,q,fn,opts,stage)
     assert(type(q)=="table" and (q.base or q)==c and type(fn)=="function","PERSIST.PLAN")
-    assert(not (q.order or q.anchor or q.ties or q.indexed or q.projection or q.stats or q.budget or q.limit),
+    assert(not (q.extendedFilters or q.order or q.anchor or q.ties or q.indexed or q.projection or q.stats or q.budget or q.limit),
         "PERSIST.PLAN")
     local sig={filters={},range=q.range}
     for _,f in ipairs(q.filters or {}) do

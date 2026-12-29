@@ -165,6 +165,78 @@ local function candidate(c,shape,sample,seen)
     end
 end
 
+local function describeRelationship(f,plan,blocked)
+    if not (nameOK(f.related) and nameOK(f.localField) and nameOK(f.right)) then return end
+    local conditions={}
+    for i,condition in ipairs(f.conditions or empty) do
+        if not nameOK(condition.field) then return end
+        conditions[i]=condition.field
+    end
+    table.sort(conditions)
+    local index=plan and plan.index
+    if index and not nameOK(index) then return end
+    return {collection=f.related,localField=f.localField,relatedField=f.right,
+        conditions=conditions,negative=f.negative or false,index=index or false,
+        strategy=f.right=="id" and "get" or "seek",missingIndex=blocked}
+end
+
+local function describeFilters(q,sample)
+    local equality,seen={},{}
+    local extended=q.extendedFilters
+    local related,unequal,sequence
+    if extended then related,unequal,sequence={},{},{} end
+    local predicate=false
+    local fields=#(q.filters or empty)
+    for i,filter in ipairs(q.filters or empty) do
+        if filter.related then
+            fields=fields+#(filter.conditions or empty)
+            if fields>32 then return end
+            local n=#related+1
+            local shape=describeRelationship(filter,sample.related and sample.related[n],sample.missingRelated==filter)
+            if not shape then return end
+            related[n]=shape
+            sequence[i]="r"..keyPart(shape.collection)..keyPart(shape.localField)..keyPart(shape.relatedField)
+                ..fieldsKey(shape.conditions)..keyPart(shape.index or "")
+                ..string.char(shape.negative and 1 or 0,shape.missingIndex and 1 or 0)
+        elseif filter.unequal then
+            if not nameOK(filter.unequal) then return end
+            unequal[#unequal+1]=filter.unequal
+            sequence[i]="n"..keyPart(filter.unequal)
+        elseif filter.fn then
+            predicate=true
+            if sequence then sequence[i]=filter.negative and "N" or "F" end
+        else
+            local field=filter.field
+            if not nameOK(field) then return end
+            if not seen[field] then equality[#equality+1],seen[field]=field,true end
+            if sequence then sequence[i]="e"..keyPart(field) end
+        end
+    end
+    table.sort(equality)
+    local signature=sequence and string.char(#sequence)..table.concat(sequence) or ""
+    return equality,seen,predicate,related,unequal,signature
+end
+
+local function relatedCandidate(c,f)
+    local target=c.db.collections[f.related]
+    local fields={f.right}
+    local fixed={}
+    for i,condition in ipairs(f.conditions or empty) do fixed[i]=condition.field end
+    table.sort(fixed)
+    for _,field in ipairs(fixed) do fields[#fields+1]=field end
+    for _,field in ipairs(fields) do
+        if field=="id" or (target.tunerFields and not target.tunerFields[field]) then return end
+    end
+    if #fields==1 then
+        for _,spec in ipairs(target.compounds or empty) do
+            if spec.name==f.right then return end
+        end
+        return {collection=target.name,name=f.right,definition={field=f.right}}
+    end
+    local name=compoundName(target,fields)
+    if name then return {collection=target.name,name=name,definition={fields=fields}} end
+end
+
 local function record(state,q,c,sample)
     local path=sample.path
     local index=sample.index or false
@@ -173,21 +245,12 @@ local function record(state,q,c,sample)
         state.droppedQueries=add(state.droppedQueries,1)
         return
     end
-    local equality,seen,order={},{},{}
-    local predicate=false
-    for _,filter in ipairs(q.filters or empty) do
-        local field=filter.field
-        if not nameOK(field) then
-            if not filter.fn then
-                state.droppedQueries=add(state.droppedQueries,1)
-                return
-            end
-            predicate=true
-        elseif not seen[field] then
-            equality[#equality+1],seen[field]=field,true
-        end
+    local equality,seen,predicate,related,unequal,filterSignature=describeFilters(q,sample)
+    if not equality then
+        state.droppedQueries=add(state.droppedQueries,1)
+        return
     end
-    table.sort(equality)
+    local order={}
     local orderField=q.order and q.order.field or (q.range and q.range.field)
     if q.order or q.range then
         if not nameOK(orderField) then
@@ -208,6 +271,7 @@ local function record(state,q,c,sample)
     local signature=keyPart(c.name)..fieldsKey(equality)..fieldsKey(order)..keyPart(range or "")
         ..keyPart(path)..keyPart(index or "")..keyPart(tostring(sample.limit))
         ..string.char(reverse and 1 or 0,predicate and 1 or 0,sample.equalityCount)
+        ..keyPart(tostring(q.maxCandidates))..filterSignature
     local item=state.queries[signature]
     if not item then
         if state.shapes==state.maxShapes then
@@ -216,12 +280,28 @@ local function record(state,q,c,sample)
         end
         item={collection=c.name,equality=equality,order=order,reverse=reverse,range=range,
             limit=sample.limit,path=path,index=index,predicate=predicate,equalityCount=sample.equalityCount,
+            related=related,unequal=unequal,maxCandidates=q.maxCandidates,
             executions=0,missingIndex=0,measured=0,visited=0,returnedSamples=0,returned=0,discarded=0}
         state.queries[signature]=item
         state.shapes=state.shapes+1
     end
     item.executions=add(item.executions,1)
-    if sample.missing then item.missingIndex=add(item.missingIndex,1) end
+    if sample.missing or sample.missingRelated then item.missingIndex=add(item.missingIndex,1) end
+    if sample.missingRelated then
+        item.missingRelatedIndex=add(item.missingRelatedIndex or 0,1)
+    end
+    if sample.relatedProbes~=nil then
+        item.relatedProbes=add(item.relatedProbes or 0,sample.relatedProbes)
+        item.relatedCacheHits=add(item.relatedCacheHits or 0,sample.relatedCacheHits)
+    end
+    if sample.bitmapRows~=nil then
+        item.bitmapRows=add(item.bitmapRows or 0,sample.bitmapRows)
+        item.bitmapBytes=add(item.bitmapBytes or 0,sample.bitmapBytes)
+    end
+    if sample.boundedPage then
+        item.boundedPages=add(item.boundedPages or 0,1)
+        item.emptyContinuationPages=add(item.emptyContinuationPages or 0,sample.emptyContinuation and 1 or 0)
+    end
     if sample.returned then
         item.returnedSamples=add(item.returnedSamples,1)
         item.returned=add(item.returned,sample.returned)
@@ -231,7 +311,10 @@ local function record(state,q,c,sample)
         item.visited=add(item.visited,sample.visited)
         item.discarded=add(item.discarded,sample.visited-sample.returned-(sample.extraMatch or 0))
     end
-    if not item.candidate then item.candidate=candidate(c,item,sample,seen) end
+    if not item.candidate then
+        if sample.missingRelated then item.candidate=relatedCandidate(c,sample.missingRelated)
+        else item.candidate=candidate(c,item,sample,seen) end
+    end
 end
 
 function T:_query(q,path,limit,run,...)
@@ -239,7 +322,7 @@ function T:_query(q,path,limit,run,...)
     if c.db.writer or c.db.indexRebuilding then return run(q,nil,...) end
     local sample={path=path,limit=limit,equalityCount=0}
     local result=table.pack(pcall(run,q,sample,...))
-    if result[1] or sample.missing then pcall(record,states[self],q,c,sample) end
+    if result[1] or sample.missing or sample.missingRelated then pcall(record,states[self],q,c,sample) end
     if not result[1] then error(result[2],0) end
     return table.unpack(result,2,result.n)
 end
@@ -382,17 +465,21 @@ function T:recommend(options)
     for _,item in pairs(state.queries) do
         local spec=item.candidate
         if spec and (item.discarded>0 or item.missingIndex>0) then
-            local key=candidateKey(item.collection,spec.definition)
+            local collection=spec.collection or item.collection
+            local key=candidateKey(collection,spec.definition)
             local r=grouped[key]
             if not r then
-                r={operation="add",collection=item.collection,name=spec.name,definition=copy(spec.definition),
+                r={operation="add",collection=collection,name=spec.name,definition=copy(spec.definition),
                     executions=0,missingIndex=0,measured=0,visited=0,discarded=0,
-                    committedRows=state.writes[item.collection] or 0,
+                    committedRows=state.writes[collection] or 0,
                     writeCountsComplete=state.unattributedRows==0,status="needs replay"}
                 grouped[key]=r
             end
             r.executions=add(r.executions,item.executions)
             r.missingIndex=add(r.missingIndex,item.missingIndex)
+            if item.missingRelatedIndex then
+                r.missingRelatedIndex=add(r.missingRelatedIndex or 0,item.missingRelatedIndex)
+            end
             r.measured=add(r.measured,item.measured)
             r.visited=add(r.visited,item.visited)
             r.discarded=add(r.discarded,item.discarded)

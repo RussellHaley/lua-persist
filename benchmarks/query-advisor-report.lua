@@ -56,6 +56,10 @@ local extras={
     {"Build writes","buildBytes","bytes"},{"Write syncs","syncs"},
     {"Peak Lua memory","peakLuaBytes","bytes"},{"Peak native memory","peakNativeBytes","bytes"},
     {"Read CPU p95","cpuP95Ns","time"},{"Read wall p95","wallP95Ns","time"},
+    {"Related probes","relatedProbes"},{"Related cache hits","relatedCacheHits"},
+    {"Related bitmap rows","bitmapRows"},{"Related bitmap bytes","bitmapBytes","bytes"},
+    {"Bounded pages","boundedPages"},{"Empty pages with continuation","emptyContinuationPages"},
+    {"Missing related-index errors","missingRelatedIndex"},
 }
 local numbers={"probeReads","visits","returned","timedReads","cpuNs","wallNs","writeOps","writeBytes"}
 for _,columns in ipairs({byteCohorts,extras}) do
