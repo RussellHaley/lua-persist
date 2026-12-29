@@ -1,9 +1,11 @@
 #import "style.typ": *
-#show: template.with("SDK roadmap", version:"0.6.0")
+#show: template.with("SDK roadmap", version:"0.7.0-beta.1")
 = LuaPersist development priorities
 #note[*Current baseline.* The working SDK includes explicit catalog creation, lookup-only collection access, observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
 
 See #link("transactions04.pdf")[bulk transactions and recovery] for the 0.4.0 API. See `release-0.5.0.typ` for the strict catalog migration. For historical API discussion and the earlier index design, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
+
+See #link("release-0.7.0.pdf")[the 0.7 development notes] for the new read paths, RAM32 spill buffering and maintenance options. Remaining work includes reducing allocation-map writes on repeated rekeys and testing controller-level wear and power cuts on the intended device.
 
 == 1. Read performance and memory
 Measure random p95 alongside median reads, cache misses and elapsed time for the whole sequence. Separate index traversal, decryption, decompression, Lua materialization and result validation. Compare latest-20 windows, projections, indexed lookups and bulk reads at several sizes. Report retained memory and collection costs. Keep provider semantics and authorization checks intact.
@@ -11,8 +13,14 @@ Measure random p95 alongside median reads, cache misses and elapsed time for the
 == 2. Index management
 LuaPersist supports resumable offline add, change, drop and rebuild for secondary indexes, with an optional workspace. See #link("index-rebuild.pdf")[Offline index maintenance]. Frozen-source generation replacement supports primary schema changes and relocation. The host owns exclusive access, activation and retirement. Online index changes need a write-coordination contract.
 
+Regular index definitions can be listed on all six stock providers.
+Read-only checks on tree, mapped, SQLite and LMDB support bounded
+continuation under exclusive host ownership. Use offline rebuild to repair
+discrepancies.
+
 The optional Lua workload tuner captures bounded query and transaction summaries
-and ranks secondary-index candidates for offline validation. See
+and finds secondary-index candidates. A matched replay can rank candidates
+by projected read savings within a write budget. See
 #link("developer.pdf")[the developer guide].
 
 == 3. Memory hardening

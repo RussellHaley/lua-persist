@@ -32,8 +32,11 @@ static int meta_io(Tree *t,unsigned pos,unsigned char *buf,unsigned n,int write,
         if (nonce) memcpy(nonce,h+16,12);
         if (storage_write(&t->io,h,bytes,off)) { t->cause="PERSIST.IO"; return -1; }
         t->stats.written+=bytes;
+        t->stats.metadataWrites++;
+        t->stats.metadataBytes+=bytes;
     } else {
         t->stats.reads++;
+        t->stats.metadataReads++;
         if (storage_read(&t->io,h,bytes,off)) { t->cause="PERSIST.IO"; return -1; }
         len=get32(h+8);
         if (memcmp(h,"LPS3",4) || get32(h+4)!=pos || !len ||
@@ -182,6 +185,7 @@ static int stage_maps(Tree *t,unsigned char *next,int final) {
             if (toggle(t,entry,0)) return -1;
             /* Replaced unpublished pages were never in the old root. */
             if (!t->spillCount || used(v->other,start%REGION)) previous+=entry&15;
+            else t->stats.spillRewrites++;
         }
         unsigned slot=1;
         while (slot==committed[0] || slot==old[0]) slot++;

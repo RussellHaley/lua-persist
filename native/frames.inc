@@ -17,12 +17,18 @@ extern int lp_stm32_frame(unsigned char *,unsigned char *,const unsigned char *,
 #if defined(LP_HOST_TRANSFORMS) && !defined(LP_HOST_MBED) && defined(OPENSSL_VERSION_MAJOR) && OPENSSL_VERSION_MAJOR>=3 && !defined(LIBRESSL_VERSION_NUMBER)
 #define LP_FETCHED_GCM 1
 #endif
+#ifdef LP_INTERNAL_RAM32
+typedef struct SpillBuffer SpillBuffer;
+#endif
 typedef struct Frames {
     unsigned method;
     int sealed;
     LPKeyRef ref;
     unsigned char wire[BUFFER],plain[PS],scratch[PS],key[32];
     void *lz;
+#ifdef LP_INTERNAL_RAM32
+    SpillBuffer *spills;
+#endif
 #ifdef LP_FETCHED_GCM
     EVP_CIPHER *cipher;
 #endif
@@ -279,7 +285,21 @@ static int delta_cells(const unsigned char *src,unsigned char *dst,int n,int inv
     }
     return 0;
 }
-static int write_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
+static int store_frame(Tree *t,unsigned id,const unsigned char *wire,size_t bytes,unsigned unit,int spill) {
+    if (storage_write(&t->io,wire,bytes,(size_t)id*unit)) { t->cause="PERSIST.IO"; return -1; }
+    t->stats.written+=bytes;
+    t->stats.frameWrites++;
+    t->stats.frameBytes+=bytes;
+    if (spill) {
+        t->stats.dirtySpills++;
+        t->stats.spillBytes+=bytes;
+    }
+    return 0;
+}
+#ifdef LP_INTERNAL_RAM32
+#include "spill_buffer.inc"
+#endif
+static int write_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonce,int spill) {
     unsigned unit=frame_unit(t);
     Frames *f=t->frames;
     int root=*location<2;
@@ -326,25 +346,45 @@ static int write_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonc
         if (nonce) memcpy(nonce,h+16,12);
     } else memcpy(h+HDR,f->plain,len);
     discard_cached_frame(t,id);
+#ifdef LP_INTERNAL_RAM32
+    if (spill && f->spills) return spill_buffer_frame(t,f->spills,id,h,count);
+#endif
     size_t bytes=count*unit;
-    if (storage_write(&t->io,h,bytes,(size_t)id*unit)) { t->cause="PERSIST.IO"; return -1; }
+    if (store_frame(t,id,h,bytes,unit,spill)) return -1;
 #ifdef LP_WRITE_TRACE
     fprintf(stderr,"FRAME,%s,%d,%d,%zu\n",root?"root":branch(page)?"branch":"leaf",n,len,bytes);
 #endif
-    t->stats.written+=bytes;
     return 0;
 }
-static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
-    int result=write_frame(t,location,page,nonce);
+static int emit_frame(Tree *t,unsigned *location,Page *page,unsigned char *nonce,int spill) {
+    int result=write_frame(t,location,page,nonce,spill);
     if (result && t->sealed) clear_workspace(t);
     return result;
+}
+static int frame_write(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
+    return emit_frame(t,location,page,nonce,0);
+}
+static int frame_spill(Tree *t,unsigned *location,Page *page,unsigned char *nonce) {
+    return emit_frame(t,location,page,nonce,1);
 }
 static int frame_read(Tree *t,unsigned id,Page *page) {
     Frames *f=t->frames;
     unsigned char *h=f->wire;
     unsigned unit=frame_unit(t);
     size_t off=(size_t)id*unit;
-    if (storage_read(&t->io,h,unit,off)) { t->cause="PERSIST.IO"; return -1; }
+    unsigned buffered=0;
+#ifdef LP_INTERNAL_RAM32
+    int slot=spill_find(f->spills,id);
+    if (slot>=0) {
+        buffered=f->spills->slots[slot].units;
+        memcpy(h,f->spills->wire+(size_t)slot*SPILL_UNIT,buffered*SPILL_UNIT);
+        t->stats.bufferedReads++;
+    }
+#endif
+    if (!buffered) {
+        t->stats.reads++;
+        if (storage_read(&t->io,h,unit,off)) { t->cause="PERSIST.IO"; return -1; }
+    }
     if (memcmp(h,t->wide?"LPD3":unit==512?"LPB2":"LPF1",4) || get32(h+4)!=id ||
         h[8]!=f->method || h[9]!=f->sealed || h[10]>(t->wide && f->method==LZ4_PAGE?2:1) || h[11]) return -1;
     int n=get16(h+12),len=get16(h+14);
@@ -352,7 +392,8 @@ static int frame_read(Tree *t,unsigned id,Page *page) {
     unsigned count=sectors(len,unit);
     if (id+count>t->limit || (t->wide && id/REGION!=(id+count-1)/REGION)) return -1;
     size_t tail=(count-1)*unit;
-    if (tail && storage_read(&t->io,h+unit,tail,off+unit)) { t->cause="PERSIST.IO"; return -1; }
+    if (buffered && count!=buffered) return -1;
+    if (!buffered && tail && storage_read(&t->io,h+unit,tail,off+unit)) { t->cause="PERSIST.IO"; return -1; }
     if (f->sealed) {
         int rc=protect(f,0,len);
         if (rc) {

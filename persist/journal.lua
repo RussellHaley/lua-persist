@@ -18,12 +18,13 @@ function DB:_openJournal(t)
     self.manifest=t:get("J")
     if self.manifest then
         assert(self.journal,"PERSIST.JOURNAL_REQUIRED")
-        self.blocked=true
+        self.blocked,self.journalOpening=true,true
     end
 end
 function DB:resumeReactions()
     assert(self.journal and not self.writer and not self.closed and not self.reading
         and not self.dispatching and self.blocked,"PERSIST.JOURNAL_STATE")
+    assert(not self.indexRebuilding or self.journalOpening,"PERSIST.INDEX_MAINTENANCE")
     assert(signature(self)==self.manifest,"PERSIST.RULE_MISMATCH")
     local restored=self:_read(function(t)
         local queue,chains,names,counts={},{},{},{}
@@ -33,6 +34,7 @@ function DB:resumeReactions()
             names[r.name]=r
         end
         for k,raw in t:cursor("Q",false) do
+            assert(not self.indexRebuilding,"PERSIST.PENDING")
             assert(#queue<self.maxPending,"PERSIST.QUEUE_FULL")
             local j=decode(raw,"Q")
             local chain=chains[j.root]
@@ -55,7 +57,7 @@ function DB:resumeReactions()
         for root,n in pairs(counts) do assert(n==chains[root].pending,"PERSIST.CHAIN") end
         return queue
     end)
-    self.queue,self.blocked=restored,false
+    self.queue,self.blocked,self.journalOpening=restored,false,nil
     return #restored
 end
 function DB:_journalBatch(t,batch,parent)

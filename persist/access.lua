@@ -95,7 +95,7 @@ local function privateService(db,check)
             getMany=function(_,ids,opts)
                 check()
                 assert(opts==nil,"PERSIST.DENIED")
-                local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+                local n=require("persist.codec").array(ids,0,256,"PERSIST.BATCH")
                 -- Do not reread the caller's array after invoking a guard.
                 local chosen={table.unpack(ids,1,n)}
                 for i=1,n do authorizeProjection(chosen[i]) end

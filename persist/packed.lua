@@ -36,7 +36,7 @@ local function array(t)
     end
     assert(n==#t,"PERSIST.FIELDS")
 end
-local function compact(fields,version,indexes,env)
+local function compact(fields,version,indexes,env,cover)
     array(fields)
     assert(#fields>=1 and #fields<=16,"PERSIST.FIELDS")
     local allowed={id=true}
@@ -62,6 +62,17 @@ local function compact(fields,version,indexes,env)
             names[i]=f[1]
             local code=({boolean=98,integer=105,bytes=115,float=100})[f[2]]
             types[i]=string.char(code+(f[3] and 128 or 0))
+        end
+        -- Only numbered slots may bypass staging. Cover payloads can include
+        -- optional fields and floats, so do this after key validation.
+        if cover then
+            assert(type(cover)=="table","PERSIST.COVER")
+            for _,extra in pairs(cover) do
+                array(extra)
+                for _,field in ipairs(extra) do
+                    if allowed[field] then allowed[field]=true end
+                end
+            end
         end
         local write,read=env.compact(table.concat(types),names,version,allowed)
         return write,function(raw,id)
@@ -163,6 +174,11 @@ function M.configure(db,name,opts,indexes,compounds,counts)
     assert(math.type(version)=="integer" and version>=1 and version<=255,"PERSIST.VERSION")
     local kind=opts.codec or "compact"
     local encode,decode,read
+    local cover,coverTags,spec
+    if opts.cover~=nil then
+        assert(kind=="compact","PERSIST.COVER_CODEC")
+        spec=codec.copy(opts.cover)
+    end
     if kind=="compact" then
         local keyFields=indexes
         if compounds then
@@ -172,7 +188,7 @@ function M.configure(db,name,opts,indexes,compounds,counts)
                 for _,field in ipairs(spec.fields) do keyFields[field]=true end
             end
         end
-        encode,decode,read=compact(fields,version,keyFields,db.env)
+        encode,decode,read=compact(fields,version,keyFields,db.env,spec)
     elseif kind=="legacy" then encode,decode=codec.encode,codec.decode
     else encode,decode=require("persist.interchange").new(kind) end
     local sorted,tags={},{}
@@ -180,10 +196,7 @@ function M.configure(db,name,opts,indexes,compounds,counts)
     table.sort(sorted)
     assert(#sorted<=254,"PERSIST.INDEX")
     for i,field in ipairs(sorted) do tags[field]=string.char(i) end
-    local cover,coverTags,spec
     if opts.cover~=nil then
-        assert(kind=="compact","PERSIST.COVER_CODEC")
-        spec=codec.copy(opts.cover)
         cover,coverTags=covers(spec,fields,indexes,tags,version,db.env)
     end
     local schema=codec.encode({name=name,version=version,codec=kind,indexes=indexes,fields=fields,cover=spec,compoundV1=compounds,countsV1=counts})

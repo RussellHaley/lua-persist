@@ -3,6 +3,28 @@ local M = {}
 local pack, unpack = string.pack, string.unpack
 local narrow = string.packsize("n") < 8
 
+-- Validate dense arrays and field lists without loading the range planner.
+function M.array(t,min,max,code)
+    assert(type(t)=="table" and not getmetatable(t),code)
+    local n=0
+    for i in pairs(t) do
+        assert(math.type(i)=="integer" and i>=1 and i<=max,code)
+        n=n+1
+    end
+    assert(n>=min and n<=max,code)
+    for i=1,n do assert(t[i]~=nil,code) end
+    return n
+end
+function M.names(fields,min,code)
+    M.array(fields,min,32,code)
+    local seen,out={},{}
+    for i,f in ipairs(fields) do
+        assert(type(f)=="string" and #f>0 and not seen[f],code)
+        seen[f],out[i]=true,f
+    end
+    return out
+end
+
 function M.encodeFloat(v)
     assert(math.type(v)=="float","PERSIST.FLOAT")
     return pack(">d",v)

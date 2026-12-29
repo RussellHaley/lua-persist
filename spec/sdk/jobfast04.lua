@@ -76,6 +76,16 @@ assert(c:insertMany(440,function() error("completed job replayed") end,{job=id})
 assert(db.revision==rev)
 db:close()
 
+db,c=open("-headroom")
+c:insertMany(4000,fill)
+monitor(db,function(i) return i==10 and 20 or 8,32,false end)
+chunks,progress=collect()
+assert(c:updateMany(c,function(r) return {value=-r.value} end,
+    {job=true,onProgress=progress})==4000)
+assert(chunks[1]==40 and chunks[2]==60 and chunks[8]==500)
+assert(chunks[9]==750 and chunks[10]==1000 and chunks[11]<=500)
+db:close()
+
 db,c=open("-explicit")
 counts=monitor(db,function() error("explicit chunk sampled pressure") end)
 chunks,progress=collect()

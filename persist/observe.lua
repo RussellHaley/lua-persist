@@ -213,7 +213,7 @@ local function verifyGraph(rules)
 end
 
 function DB:reaction(name,spec)
-    assert(not self.indexRebuilding,"PERSIST.INDEX_MAINTENANCE")
+    assert(not self.indexRebuilding or self.journalOpening,"PERSIST.INDEX_MAINTENANCE")
     assert(not self.writer and not self.closed and not self.reading and not self.dispatching,
         "PERSIST.BUSY")
     assert(type(name)=="string" and type(spec.run)=="function" and

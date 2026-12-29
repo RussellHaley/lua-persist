@@ -30,8 +30,11 @@ local function extra(q,k,v)
     n.extra=true
     return n
 end
+local function extended(q)
+    return q.extra or type(q.projection)=="table"
+end
 local function advanced(q)
-    return q.extra or (q.base or q).compounds or type(q.projection)=="table"
+    return extended(q) or (q.base or q).compounds
 end
 local function tie(q,f,rev)
     assert(q.order and type(f)=="string","PERSIST.PLAN")
@@ -74,7 +77,7 @@ function Q:where(field,value)
 end
 Q.filter=Q.where
 function Q:select(f)
-    if type(f)=="table" then f=require("persist.ranges").names(f,1,"PERSIST.PROJECTION")
+    if type(f)=="table" then f=codec.names(f,1,"PERSIST.PROJECTION")
     else assert(type(f)=="function" or type(f)=="string") end
     return derive(self,"projection",f)
 end
@@ -86,6 +89,42 @@ function Q:take(n)
     return derive(self,"limit",math.min(n,self.limit or n))
 end
 function Q:requireIndex() return derive(self,"indexed",true) end
+
+-- Preserve the first usable index for callback queries. For pure
+-- equalities, an exact primary key wins regardless of clause order.
+local function equalityIndex(c,filters)
+    local first,id,callback
+    for _,f in ipairs(filters or empty) do
+        if f.fn then callback=true
+        elseif f.field=="id" then
+            id=id or f
+            first=first or f
+        elseif not first and c.indexes[f.field] then first=f end
+    end
+    local f=not callback and id or first
+    if not f then return c.prefix end
+    local prefix=f.field=="id" and c.prefix or c:_secondary(f.field)
+    return prefix..f.key,f.field
+end
+Q._equalityIndex=equalityIndex
+
+-- Only a plain exact ID can use get. Protected providers may authorize
+-- equality cursors independently of point reads or use opaque addresses.
+local function primaryFilter(c,q)
+    local db=c.db
+    if not q.filters or q.order or q.range or q.anchor or db.policy or db.privateCollections
+        or db.writer or type(q.projection)=="function" then return end
+    local id
+    for _,f in ipairs(q.filters) do
+        if f.fn then return end
+        if f.field=="id" then
+            if id then return end -- retain the planner's duplicate-key semantics
+            id=f
+        end
+    end
+    return id
+end
+Q._primaryFilter=primaryFilter
 
 local function plan(q,sample)
     local c=q.base or q
@@ -99,17 +138,7 @@ local function plan(q,sample)
             prefix=c:_secondary(index)
         end
     else
-        for _,f in ipairs(q.filters or empty) do
-            if f.field=="id" then
-                index="id"
-                prefix=c.prefix..f.key
-                break
-            elseif c.indexes[f.field] then
-                index=f.field
-                prefix=c:_secondary(index)..f.key
-                break
-            end
-        end
+        prefix,index=equalityIndex(c,q.filters)
     end
     if sample and q.indexed and not index then sample.missing=true end
     assert(not q.indexed or index,"PERSIST.NO_INDEX")
@@ -135,9 +164,12 @@ local function fast(q,c)
 end
 
 local function explain(self)
-    if advanced(self) then return require("persist.ranges").explain(self) end
-    local _,index,reverse=plan(self)
     local c=self.base or self
+    if advanced(self) then
+        return require("persist.ranges").explain(self,
+            not extended(self) and self.limit~=0 and not not fast(self,c))
+    end
+    local _,index,reverse=plan(self)
     local _,covered=coverage(c,index,self.projection)
     return {index=index or false,reverse=reverse,limit=self.limit,scan=not index,
         seek=c.db.seek,equalityPrefix=index and not self.order and {index} or {},
@@ -165,11 +197,20 @@ local function visit(self,sample,fn,rawSnapshot)
     local spec,covered=coverage(c,index,self.projection)
     if self.filters and not equality(self,c) then covered=false end
     return c.db:_read(function(tx)
-        local nextRow=tx:cursor(prefix,reverse)
+        local point=index=="id" and primaryFilter(c,self)
+        local nextRow
+        if not point then nextRow=tx:cursor(prefix,reverse)
+        elseif sample then sample.path="point" end
         local emitted=0
         while not self.limit or emitted<self.limit do
-            local k,v=nextRow()
-            if not k then break end
+            local k,v
+            if point then
+                k,v=prefix,tx:get(prefix)
+                if not v then break end
+            else
+                k,v=nextRow()
+                if not k then break end
+            end
             if sample then sample.visited=sample.visited+1 end
             if index and index~="id" then
                 local ref=v
@@ -213,6 +254,7 @@ local function visit(self,sample,fn,rawSnapshot)
                 if rawSnapshot then fn(result,id,v)
                 elseif fn(result,id)==false then break end
             end
+            if point then break end
         end
         if sample then sample.returned=emitted end
         return emitted
@@ -240,13 +282,15 @@ local function window(self,sample,c)
 end
 function Q:toTable()
     local c=self.base or self
-    if not c.db.policy and not advanced(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
+    if not c.db.policy and not extended(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
         and nativeIndex(c) and not self.filters and self.order and self.order.field~="id"
+        and (not c.compounds or c.indexes[self.order.field])
         and (not self.projection or type(self.projection)=="string") then
         local tuner=c.db.tuner
         if tuner then return tuner:_query(self,"window",self.limit,window,c) end
         return window(self,nil,c)
     end
+    if advanced(self) then return require("persist.ranges").toTable(self) end
     local rows={}
     local _,stats=self:_visit(function(r) rows[#rows+1]=r end)
     if stats then return rows,stats end
@@ -265,12 +309,39 @@ local function lookup(self,sample,c)
     if sample then sample.returned=row~=nil and 1 or 0 end
     return row
 end
+-- A declarative first() needs neither a derived take(1) query nor a
+-- result array. C:get keeps the normal reader lifetime and row decoder.
+local function firstPoint(q,sample,c,f)
+    local row=c:get(f.value)
+    if sample then
+        sample.index,sample.equalityCount="id",1
+        sample.visited,sample.returned=row and 1 or 0,0
+    end
+    if not row then return nil end
+    for _,filter in ipairs(q.filters) do
+        if row[filter.field]~=filter.value then return nil end
+    end
+    if sample then sample.returned=1 end
+    if not q.projection then return row end
+    local value=row[q.projection]
+    assert(value~=nil,"PERSIST.NIL_RESULT")
+    return value
+end
 function Q:first()
     local c=self.base or self
-    if not advanced(self) and self.limit~=0 and fast(self,c) then
+    if not extended(self) and self.limit~=0 and fast(self,c) then
         local tuner=c.db.tuner
         if tuner then return tuner:_query(self,"lookup",1,lookup,c) end
         return lookup(self,nil,c)
+    end
+    if self.filters and self.limit~=0 and not advanced(self) then
+        local f=primaryFilter(c,self)
+        -- Boolean filter keys are legal but cannot be record IDs.
+        if f and type(f.value)~="boolean" then
+            local tuner=c.db.tuner
+            if tuner then return tuner:_query(self,"point",1,firstPoint,c,f) end
+            return firstPoint(self,nil,c,f)
+        end
     end
     return self:take(1):toTable()[1]
 end

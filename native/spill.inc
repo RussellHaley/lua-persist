@@ -75,7 +75,7 @@ static int spill_frame_leaf(Tree *t) {
     }
     if (d->id) {
         unsigned loc=VIRTUAL;
-        if (frame_write(t,&loc,&d->p,t->wide?link+4:NULL)) return -1;
+        if (frame_spill(t,&loc,&d->p,t->wide?link+4:NULL)) return -1;
         put32(link,loc);
         if (!t->wide) t->spillCount++;
     }
@@ -127,20 +127,35 @@ static int spill_pages(Tree *t,int remove) {
         if (d->id) {
             if (write_page(t,d->id,&d->p)) return -1;
             t->spillCount++;
+            t->stats.dirtySpills++;
+            t->stats.spillBytes+=PS;
         }
         memmove(t->dirty,t->dirty+1,(--t->nd)*sizeof *t->dirty);
         dirty_put(t,d);
     }
     return 0;
 }
-int tree_dirty_limit(Tree *t,unsigned pages) {
-    if (!t || t->begun || t->nd || t->spillCount || fixed(&t->io) || t->legacy || (t->sealed && !t->wide) ||
-        (pages && (pages<16 || pages>MAXDIRTY))) return -1;
+static int spill_supported(Tree *t) {
+    if (!t || fixed(&t->io) || t->legacy || (t->sealed && !t->wide)) return 0;
 #ifdef LP_FRAMES
-    if (!t->wide && t->frames && t->frames->method==PACK) return -1;
+    if (!t->wide && t->frames && t->frames->method==PACK) return 0;
 #endif
 #ifdef LP_INTERNAL_RAM32
-    if (pages && !t->wide) return -1;
+    if (!t->wide) return 0;
+#endif
+    return 1;
+}
+int tree_dirty_limit(Tree *t,unsigned pages) {
+    if (!spill_supported(t) || t->begun || t->nd || t->spillCount ||
+        (pages && (pages<16 || pages>MAXDIRTY))) return -1;
+#ifdef LP_INTERNAL_RAM32
+    if (pages && !t->frames->spills) {
+        t->frames->spills=tree_alloc(t,LP_TRANSFORM,sizeof(SpillBuffer));
+        if (!t->frames->spills) return -1;
+    } else if (!pages && t->frames->spills) {
+        tree_free(t,LP_TRANSFORM,t->frames->spills,sizeof(SpillBuffer));
+        t->frames->spills=NULL;
+    }
 #endif
     t->dirtyLimit=pages;
     return 0;

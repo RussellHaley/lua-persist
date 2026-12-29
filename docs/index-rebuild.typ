@@ -1,13 +1,21 @@
 #import "style.typ": *
-#show: template.with("Offline secondary index maintenance", version: "0.6.0")
+#show: template.with("Offline secondary index maintenance", version: "0.7.0-beta.1")
 
 = Operate on a secondary index
 
-Close the application database, drain observers, reactions and bulk jobs,
-and give a trusted maintenance process exclusive access to the source and
-any workspace. Maintain that exclusivity across reopen and power loss.
+Drain reactions and bulk jobs, close observer subscriptions, and give a
+trusted maintenance process exclusive access to the source and any
+workspace. Maintain that exclusivity across reopen and power loss.
 Take a backup before changing the catalog. There is one durable maintenance
 slot per database.
+
+A journalled owner can maintain an index after draining its queue.
+Reopen with `journal = true` (and the usual journal configuration), load
+the original ordered, versioned rules, and call `resumeReactions()` before
+using the index APIs. Follow the same sequence when resuming a saved
+index job after reopen. Maintenance preserves the rule manifest and
+requires the reaction queue to be empty. Dispatch is suspended until
+the index job finishes.
 
 ```lua
 local index = require("persist.index")
@@ -81,8 +89,10 @@ Callbacks are optional and connection-local. Progress reports `started`,
 `running`, `paused`, or `completed`. Events include the phase, operation,
 job ID, build and verification counts, and publication state. Progress for
 completed work arrives after its source checkpoint commits. Errors report
-a code, certainty and whether the job is resumable. A callback exception
-can occur after a durable checkpoint. Use `status` to reconcile it.
+a code, certainty and whether the job is resumable, along with the known
+job ID and publication state. A callback exception after final cleanup
+reports the completed job with `certainty = "committed"` even though
+`status` returns `nil`.
 Record observers receive no row events for index maintenance.
 
 == Capacity, RAM and compatibility
@@ -91,6 +101,21 @@ Before starting, the SDK scans the source index inputs with bounded RAM
 and estimates encoded entries and page overhead. It checks the estimate
 and recovery headroom against the provider capacity of each volume.
 The estimate is conservative around page packing and fragmentation.
+
+Set `preflight = true` in a native request to run this scan incrementally.
+`start` returns a state with `phase = "preflight"`. Call `step` with the
+desired row and byte budgets and yield to the scheduler between calls.
+Progress includes `scanned` and `estimatedBytes`. Each scan step charges
+primary keys and values and the encoded candidate entries against its byte
+budget. After the scan and capacity checks, the same job ID enters its
+durable build phase, or its publish phase for a drop. A failed capacity
+check leaves preflight available for retry with updated growth limits.
+The source and workspace receive no writes during the scan. The source
+owner holds the maintenance slot and blocks application writes. During
+preflight, `cancel` immediately releases the slot. Closing the owner
+discards the scan progress. A reopened owner can resume once the durable
+job exists.
+
 The native file allocator enforces the lower of its configured ceiling
 and the optional `maxGrowthBytes` ceiling measured from the initial file
 size. Use `workspaceMaxGrowthBytes` for the same limit on a workspace.
@@ -111,6 +136,17 @@ are separate costs. On a definite dirty-limit abort, a standalone step
 retries with fewer rows. Use `mode = "sorted"` to sort each bounded build
 batch. The default is direct insertion.
 
+Set `adaptive = true` in a native request to adjust the row target between
+durable checkpoints using the provider's dirty-page and spill feedback.
+Each phase starts at up to 20 rows. After a full checkpoint the target
+can grow by half. A spill or dirty use above 85% caps the next step at two
+rows per dirty slot, within the requested limits. Repeated halving after
+successful spills increased metadata writes in the encrypted rebuild
+trial. Without a feedback sample the controller retains its target. The row maximum is the explicit `budget.rows`, or 512 when
+omitted. `budget.bytes` continues to cap each checkpoint. A step reports
+its chosen `rowLimit`. Reapply `adaptive = true` in step options after
+reopening.
+
 Add, change, drop, and capacity-limited or workspace rebuilds use the native
 tree or mapped provider. The existing in-place rebuild on SQLite and LMDB
 remains available. Reapply native encryption settings and trusted key
@@ -124,6 +160,54 @@ all SDK readers before using it. The existing `persist.index_rebuild`
 spelling and legacy rebuild checkpoints remain readable by this SDK.
 Primary layout changes and complete storage relocation use separate
 verified generation maintenance.
+
+= Inspect and check an installed index
+
+On a trusted Standard owner, `index.list(db, collection)` returns a
+detached array sorted by name. Each definition includes its name, fields,
+compact flag and optional covering fields. Listing is available on all six
+stock providers. The read-only check is available on tree, mapped, SQLite
+and LMDB.
+
+```lua
+local index = require("persist.index")
+local checkpoint
+repeat
+    local report
+    report, checkpoint = index.check(db, {
+        collection = "messages", name = "senderTime",
+        storeId = "messages-generation-1",
+    }, {rows = 20, bytes = 32 * 1024}, checkpoint)
+    if report.done then
+        print(report.ok, report.missing, report.unexpected, report.wrongValue)
+    end
+until checkpoint == nil
+```
+
+Keep exclusive host ownership for the entire check. Each step checks a
+stable revision. Resume against the same database generation and preserve
+the opaque checkpoint as trusted caller-owned state. An optional
+`storeId` is a nonempty string of at most 128 bytes. Supply the same stable,
+unique generation identifier in every step to resume after reopen. When
+omitted, the checkpoint is valid only on the open owner that created it.
+A changed identifier, provider, revision, schema, target or active route
+invalidates the checkpoint with `PERSIST.INDEX_CHECK_STALE`. A journalled
+owner must resume and drain reactions before running the check.
+Checkpoints contain an encoded key and schema metadata. Keep them under
+the same protection as the database.
+
+The row budget counts visited primary or secondary entries. The byte budget
+charges visited entries, independently encoded expected keys and values,
+and values returned by lookups. SDK metadata, cache overhead and boundary
+look-ahead have separate costs. A smallest work unit that cannot fit raises
+`PERSIST.OVERSIZED`. Increase the budget before retrying if appropriate.
+
+Each report includes `done`, the current step's `rows` and `bytes`, and
+cumulative `primaryRows`, `indexEntries`, `missing` and `wrongValue`.
+The final report adds `ok` and `unexpected`. Unexpected entries include
+orphan and incorrect keys. An unreadable primary record or storage error
+stops the check. If the check confirms index discrepancies, preserve a
+backup, use the offline rebuild process above, and check again.
 
 = Existing encrypted rebuild benchmark
 

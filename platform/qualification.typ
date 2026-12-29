@@ -46,3 +46,14 @@ The one-million-message run completed all 30 phases on the encrypted host and cl
 The separate SDK lifecycle suite recorded seven trials, each with 15 phases. Median single reads after a native purge took 4.791 µs versus 0.917 µs warm. In the 1,000-row fixture, deleting 900 rows left 82,944 bytes before compaction and 34,816 bytes after. The policy fixture denied expired requests. This exercise cannot demonstrate physical RAM isolation.
 
 See `benchmarks/results/qualification/million.txt` and `lifecycle.csv` in that directory. These fixtures are independent of the release comparison and remain fixed until explicitly refreshed. The release checks covered the six providers, Lua 32-bit values, sanitizer and crash tests, RC3 scenarios, transfer from historical layouts, checked shutdown, corrupted metadata, pool cleanup and the native and bounded NuttX simulators. Historical experimental code is preserved for investigation. Rebuilding the historical documents does not rerun every superseded implementation.
+
+== Historical SQLite fixture
+
+If any of the SQLite amalgamation, prototype VFS, configuration or lock
+patch files are missing, `make qualify` stages all five files together
+from handset commit `b5341b3cba304b86e4c7b8b8cbd310b74ee39f81`. The
+commit and blobs must be present in the local Git repository at
+`PHONE_ROOT`. A complete working fixture takes precedence. The fallback
+uses a temporary directory in the SDK build tree and removes it on exit.
+It leaves the phone checkout, firmware inputs and release pins untouched.
+Normal standalone host tests use the installed SQLite library.

@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Architecture", version: "0.5.0")
+#show: template.with("Architecture", version: "0.7.0-beta.1")
 = Three Lua mechanisms, one commit boundary
 
 A view asks for the two newest unread messages. A producer writes three records. The view gets one result change on dispatch, regardless of how often the producer edited the records. A separate reaction can maintain a badge without calling the view or recursively invoking another reaction.
@@ -192,6 +192,8 @@ A separate STM32U5 lab build calls the HAL GCM and RNG interfaces inside the fra
 
 #pagebreak()
 = Indexed equality and index payloads
+An unordered declarative equality with a single primary ID can read the complete key through `get`. A plain `first()` uses the collection point reader without constructing a derived query or a one-row array. The bounded evaluator checks the encoded key limit for seek providers and records one visit for an existing key even if a remaining filter rejects it. A miss records zero visits. The original plan still handles policy-controlled reads, private collections, writers, callback predicates or projections, duplicate ID filters, ordering, ranges and pagination. Visitor callbacks retain the non-yielding reader boundary.
+
 The query planner recognizes one equality filter on a declared secondary index, with no explicit ordering and either no projection or a named field. A nonzero first-result request can use the fused native path. It positions a cursor on the encoded scalar prefix, checks the complete prefix and reference suffix, then returns the first matching primary ID in byte order. The existing sparse offset directory narrows the starting position in a cached leaf.
 
 The native path returns a single detached result directly. The previous implementation used a Lua cursor, a separate primary lookup, record conversion and a one-element result list. Active writers use the generic evaluator to retain staged reads. The planner creates no prepared queries or long-lived database handles.
@@ -383,3 +385,19 @@ Each dirty page caches one known cell boundary in memory. A split copies the rig
 A compact native update scan keeps one encoded row and up to 16 field offsets private to the writer. Lua receives a fresh table. The scanner validates the complete original record before exposing it. Numbered slots in the schema map identify non-indexed fields. Patches can change several integers, booleans or byte strings and resize one string. Deferring that resize keeps the other offsets valid. If staging needs the general path after the scratch copy has changed, the writer fetches the original again without repeating the callback. The scan guard clears the buffer on completion and error. Each closure checks the active writer generation.
 
 The tree remembers a staged leaf ID and cell offset after a forward seek. The next same-width overwrite or strict successor can reuse that position only after checking authorization, slot residency and the exact key. Classic files require the most recent dirty slot. A structural edit, spill, ordinary lookup, cache purge or transaction boundary discards the hint. No pointer to a page crosses the callback.
+
+== 0.7 RAM32 file writes
+
+With explicit spilling on a supported RAM32 LPS3 file, the allocator
+reserves 112 sectors of 512 bytes plus bookkeeping inside the existing
+pool. An evicted transaction page receives a physical address and passes
+through normal framing and encryption. The transaction can read that
+frame back from RAM. Replacing the unpublished page discards the old
+frame. Pressure flushes the oldest frames to make space.
+
+Commit drains retained frames before the first storage barrier. The
+root publication and second barrier are unchanged. Abort clears remaining
+frames and leaves the old published root authoritative. Already issued
+writes still count. The queue does not enable spilling on fixed media.
+The Lua arena, native pool, stacks and other application memory have
+separate budgets.

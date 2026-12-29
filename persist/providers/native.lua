@@ -42,6 +42,12 @@ function M.open(path,opts)
         end
     end
     if opts.provider~="sqlite" then
+        if h.compoundWindow then
+            function env:compoundWindow(...) if guarded then h:authorize() end return h:compoundWindow(...) end
+        end
+        if h.getMany then
+            function env:getMany(...) if guarded then h:authorize() end return h:getMany(...) end
+        end
         if h.limits then function env:limits() return h:limits() end end
         if h.cause then function env:lastCause() return h:cause() end end
         if not opts.legacySource then

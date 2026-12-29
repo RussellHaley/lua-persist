@@ -146,7 +146,7 @@ function M.update(c,q,fn,opts,stage)
         local prefix,prefixBytes=c.prefix,#c.prefix
         local decodeId=c.binary and require("persist.packed").id
         local source={row={},merged={}}
-        if db.directChanges and c.read and t.updates and not (c.cover or c.compounds or c.counts) then
+        if db.directChanges and c.read and t.updates and not c.counts then
             -- Unwind the scan guard even if a callback throws inside the
             -- transaction coroutine. A yielded coroutine is closed by atomic.
             db.inBulkCallback=true

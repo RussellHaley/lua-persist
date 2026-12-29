@@ -11,9 +11,10 @@ import subprocess
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.6.0"
+VERSION = "0.7.0-beta.1"
+ROCK_VERSION = "0.7.0beta1"
 OUTPUT = Path(f"build/lua-persist-{VERSION}.cdx.json")
-ROCK = Path(f"lua-persist-{VERSION}-1.rockspec")
+ROCK = Path(f"lua-persist-{ROCK_VERSION}-1.rockspec")
 BUILD = Path("platform/host/build.sh")
 HOST = Path("build/host")
 # Explicit outputs of one host build. Ignore stale acceleration variants.
@@ -87,7 +88,7 @@ def sdk():
     lines = command("lua", "-E", "-e", f"""
         local r = {{}}
         assert(loadfile('{ROCK}', 't', r))()
-        assert(r.version == '{VERSION}-1' and r.source.tag == 'v{VERSION}')
+        assert(r.version == '{ROCK_VERSION}-1' and r.source.tag == 'v{VERSION}')
         assert(#r.dependencies == 1 and r.dependencies[1] == 'lua >= 5.4')
         print(r.package, r.description.license, r.source.url)
         for _, path in pairs(r.build.modules) do print(path) end

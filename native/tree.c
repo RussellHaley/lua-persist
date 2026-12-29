@@ -246,7 +246,7 @@ static unsigned victim_slot(Tree *t) {
 #ifdef LP_INTERNAL_RAM32
     /* Retain shared branches during leaf streams. Periodically run ordinary
      * CLOCK so obsolete branches cannot remain pinned indefinitely. */
-    unsigned prefer=t->stats.reads%64 ? 2*t->pages : 0;
+    unsigned prefer=(t->stats.reads+1)%64 ? 2*t->pages : 0;
 #endif
     do {
         last=t->hand;
@@ -284,27 +284,31 @@ const char *tree_cause(Tree *t,const char *fallback) {
     return t && t->cause?t->cause:fallback;
 }
 static int valid(Tree *,const Page *);
+#ifdef LP_FRAMES
+static int read_framed_page(Tree *t,unsigned id,Page *p) {
+    if (!frame_read(t,id,p) && get32(p->b)==sum(t,p->b) && (!t->wide || !valid(t,p))) return 0;
+    if (t->sealed) {
+        wipe(p,sizeof *p);
+        clear_workspace(t);
+    }
+    return -1;
+}
+#endif
 /* Fill an unlinked cache slot directly. Publish only after the page
  * passes the same checks as on the copying path. On failure its tag is
  * zero and sealed plaintext is wiped before control returns. */
 static int load_slot(Tree *t,unsigned id) {
     if (id>=t->limit) return -1;
-    t->stats.reads++;
     unsigned last=victim_slot(t);
     Slot *s=entry(t,last);
     Page *p=&s->page;
 #ifdef LP_FRAMES
     if (t->frames) {
-        if (frame_read(t,id,p) || get32(p->b)!=sum(t,p->b) || (t->wide && valid(t,p))) {
-            if (t->sealed) {
-                wipe(p,sizeof *p);
-                clear_workspace(t);
-            }
-            return -1;
-        }
+        if (read_framed_page(t,id,p)) return -1;
     } else
 #endif
     {
+        t->stats.reads++;
         if (storage_read(&t->io,p,PS,(size_t)id*PS)) { t->cause="PERSIST.IO"; return -1; }
         p->units=1;
         memset(p->nonce,0,12);
@@ -331,6 +335,9 @@ static int read_page(Tree *t,unsigned id,Page *p) {
          * address. It remains unpublished until the root is committed. */
         if (!t->spillCount) return -1;
     }
+#ifdef LP_INTERNAL_RAM32
+    if (t->frames && spill_find(t->frames->spills,id)>=0) return read_framed_page(t,id,p);
+#endif
     int slot=cached(t,id);
     if (slot<0) slot=load_slot(t,id);
     if (slot<0) return -1;
@@ -442,6 +449,7 @@ typedef union {
         LZ4_stream_t lz;
         Block extra;
         Dirty dirty[MAXDIRTY];
+        SpillBuffer spills;
         unsigned char busy[MAXDIRTY];
         int cached;
     } data;
@@ -472,6 +480,7 @@ static void *internal_take(void *ctx,LPRegion region,size_t n) {
     }
     if (region==LP_TRANSFORM) {
         if (n==sizeof(Frames)) return &pool.data.frames;
+        if (n==sizeof(SpillBuffer)) return &pool.data.spills;
         if (n<=sizeof pool.data.lz) return &pool.data.lz;
     }
     if (region==LP_CACHE && n==sizeof(Block) && !pool.data.cached) {
@@ -663,6 +672,9 @@ int tree_authorized(Tree *t) {
     if (f && f->ref.valid && f->ref.valid(&f->ref)!=1) {
         t->denied=1;
         t->cause="PERSIST.DENIED";
+#ifdef LP_INTERNAL_RAM32
+        spill_clear(t);
+#endif
         tree_cache_purge(t);
         return 0;
     }
@@ -703,6 +715,9 @@ void tree_abort(Tree *t) {
     t->seekPage=0;
     t->begun=0;
     t->nr=t->pendingMerges=0;
+#ifdef LP_INTERNAL_RAM32
+    spill_clear(t);
+#endif
     int had_dirty=t->nd!=0 || t->spillCount;
     while (t->nd) {
         Dirty *d=t->dirty[--t->nd];
@@ -741,6 +756,10 @@ static int release_tree(Tree *t) {
     tree_cache_purge(t);
     LPAllocator a=t->allocator;
 #ifdef LP_FRAMES
+#ifdef LP_INTERNAL_RAM32
+    if (t->frames && t->frames->spills)
+        tree_free(t,LP_TRANSFORM,t->frames->spills,sizeof(SpillBuffer));
+#endif
     frames_free(t,t->frames);
     if (t->sealed) wipe(t,sizeof *t);
 #endif
@@ -912,6 +931,9 @@ static Dirty *staged(Tree *t,unsigned id) {
     return NULL;
 }
 static void retire(Tree *t,unsigned id,unsigned units) {
+#ifdef LP_INTERNAL_RAM32
+    spill_discard(t,id);
+#endif
     Dirty *d=staged(t,id);
     if (d) {
         if (!t->frames) t->state[id]=0;
@@ -1003,8 +1025,12 @@ static int edit(Tree *t,unsigned id,const Item *r,int remove,int depth,Split *ou
         d->hint=pos;
         unsigned char *x=p->b+pos;
         Split sub;
-        if (edit(t,child(x),r,remove,depth+1,&sub,link_nonce(t,x))) return -1;
+        unsigned sub_id=child(x);
+        if (edit(t,sub_id,r,remove,depth+1,&sub,link_nonce(t,x))) return -1;
         put32(x+4+get16(x),sub.left);
+#ifdef LP_INTERNAL_RAM32
+        if (sub_id!=sub.left) spill_discard(t,sub_id);
+#endif
         if (remove && t->merge) {
             d->hint=0;
             if (merge_delete(t,p,pos,sub.left)<0) return -1;
@@ -1185,7 +1211,11 @@ static int publish_large(Tree *t) {
     unsigned char marker[32]={0},*next=directory(t,seq);
     put32(next,seq);
     put32(marker,seq);
-    if (publish_node(t,t->work,next+4,0) || stage_maps(t,next,1) ||
+    if (publish_node(t,t->work,next+4,0) ||
+#ifdef LP_INTERNAL_RAM32
+        spill_flush(t) ||
+#endif
+        stage_maps(t,next,1) ||
         meta_io(t,DIR_BASE+(seq%3)*META_UNITS,next,PS,1,marker+4) || barrier(t)) return -1;
 #ifdef LP_CRASH_TEST
     if (getenv("LP_STOP_PAGES")) _exit(81);
@@ -1248,7 +1278,8 @@ TreeLimits tree_limits(Tree *t) {
     if (!t) return (TreeLimits){0};
     unsigned unit=unit_bytes(t);
     TreeLimits limits={sizeof(((Item *)0)->key),sizeof(((Item *)0)->value),
-        t->dirtyLimit?t->dirtyLimit:MAXDIRTY,unit,(t->wide?LARGE_MAX:MAXP)*unit,t->limit*unit,t->frames!=NULL,fixed(&t->io),t->wide};
+        t->dirtyLimit?t->dirtyLimit:MAXDIRTY,unit,(t->wide?LARGE_MAX:MAXP)*unit,t->limit*unit,
+        t->frames!=NULL,fixed(&t->io),t->wide,spill_supported(t),t->dirtyLimit!=0};
     return limits;
 }
 int tree_limit(Tree *t,unsigned bytes,unsigned threshold) {

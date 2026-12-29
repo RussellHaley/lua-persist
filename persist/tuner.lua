@@ -226,19 +226,103 @@ function T:snapshot()
         droppedQueries=state.droppedQueries,unattributedRows=state.unattributedRows}
 end
 
-function T:recommend()
+local replayError="PERSIST.TUNER_REPLAY"
+
+local function plain(t)
+    return type(t)=="table" and not getmetatable(t)
+end
+
+local function finite(n)
+    return type(n)=="number" and n>-math.huge and n<math.huge
+end
+
+local function nonnegative(n)
+    return finite(n) and n>=0
+end
+
+local function candidateKey(collection,definition)
+    return keyPart(collection)..fieldsKey(definition.fields or {definition.field})
+end
+
+local function projectedDelta(cohorts,beforeKey,afterKey)
+    local total=0.0
+    for _,cohort in ipairs(cohorts) do
+        assert(plain(cohort),replayError)
+        local before,after=cohort[beforeKey],cohort[afterKey]
+        local calls,samples=cohort.calls,cohort.samples
+        if before==nil or after==nil or calls==nil or samples==nil then return end
+        assert(nonnegative(before) and nonnegative(after)
+            and math.type(calls)=="integer" and calls>=0
+            and math.type(samples)=="integer" and samples>0,replayError)
+        total=total+(calls/samples)*(after-before)
+    end
+    assert(finite(total),replayError)
+    return total
+end
+
+local function score(candidate,evidence,policy,array)
+    local reads,writes=evidence.reads,evidence.writes
+    if reads==nil or writes==nil then return end
+    if array(reads,0,math.maxinteger,replayError)==0 then return end
+    array(writes,0,math.maxinteger,replayError)
+    local readDelta=projectedDelta(reads,"beforeNs","afterNs")
+    local writeDelta=projectedDelta(writes,"beforeBytes","afterBytes")
+    if readDelta==nil or writeDelta==nil then return end
+
+    local saved,extra=-readDelta,math.max(0,writeDelta)
+    local net=saved-extra*policy.readNsPerExtraByte
+    assert(finite(net),replayError)
+    candidate.readNsSaved,candidate.extraWriteBytes,candidate.score=saved,extra,net
+    if extra>policy.maxExtraBytes then candidate.status="over write budget"
+    elseif net<=0 then candidate.status="insufficient gain"
+    else candidate.status="recommend" end
+end
+
+local function applyReplay(grouped,options)
+    assert(plain(options),replayError)
+    for key in pairs(options) do assert(key=="policy" or key=="replay",replayError) end
+    local policy,replay=options.policy,options.replay
+    if policy~=nil or replay~=nil then
+        assert(plain(policy) and nonnegative(policy.maxExtraBytes)
+            and nonnegative(policy.readNsPerExtraByte),replayError)
+    end
+    if replay==nil then return end
+    local ranges=require("persist.ranges")
+    ranges.array(replay,0,math.maxinteger,replayError)
+    local seen={}
+    for _,evidence in ipairs(replay) do
+        assert(plain(evidence) and nameOK(evidence.collection) and plain(evidence.definition),replayError)
+        local definition=evidence.definition
+        for field in pairs(definition) do assert(field=="field" or field=="fields",replayError) end
+        if definition.fields~=nil then
+            assert(definition.field==nil,replayError)
+            for _,field in ipairs(ranges.names(definition.fields,2,replayError)) do
+                assert(nameOK(field),replayError)
+            end
+        else assert(nameOK(definition.field),replayError) end
+        local key=candidateKey(evidence.collection,definition)
+        local candidate=grouped[key]
+        if candidate then
+            assert(not seen[key],replayError)
+            seen[key]=true
+            score(candidate,evidence,policy,ranges.array)
+        end
+    end
+end
+
+function T:recommend(options)
     local state=states[self]
     local grouped,result={},{}
     for _,item in pairs(state.queries) do
         local spec=item.candidate
         if spec and (item.discarded>0 or item.missingIndex>0) then
-            local key=keyPart(item.collection)..fieldsKey(spec.definition.fields or {spec.definition.field})
+            local key=candidateKey(item.collection,spec.definition)
             local r=grouped[key]
             if not r then
                 r={operation="add",collection=item.collection,name=spec.name,definition=copy(spec.definition),
                     executions=0,missingIndex=0,measured=0,visited=0,discarded=0,
                     committedRows=state.writes[item.collection] or 0,
-                    writeCountsComplete=state.unattributedRows==0}
+                    writeCountsComplete=state.unattributedRows==0,status="needs replay"}
                 grouped[key]=r
             end
             r.executions=add(r.executions,item.executions)
@@ -248,6 +332,7 @@ function T:recommend()
             r.discarded=add(r.discarded,item.discarded)
         end
     end
+    if options~=nil then applyReplay(grouped,options) end
     for _,r in pairs(grouped) do
         if r.executions>=state.minExecutions then
             if r.measured==0 then r.visited,r.discarded=false,false end
@@ -255,6 +340,10 @@ function T:recommend()
         end
     end
     table.sort(result,function(a,b)
+        if a.status=="recommend" or b.status=="recommend" then
+            if a.status~=b.status then return a.status=="recommend" end
+            if a.score~=b.score then return a.score>b.score end
+        end
         if a.missingIndex~=b.missingIndex then return a.missingIndex>b.missingIndex end
         local discardA,discardB=a.discarded or 0,b.discarded or 0
         if discardA~=discardB then return discardA>discardB end

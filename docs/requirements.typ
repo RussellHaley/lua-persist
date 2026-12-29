@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Requirements", version: "0.5.0")
+#show: template.with("Requirements", version: "0.7.0-beta.1")
 = What the library guarantees
 
 LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
@@ -98,6 +98,7 @@ The accompanying seven-path report records host results. Its largest remaining r
   [T1],[Trusted Standard workloads opt into bounded, value-free query and transaction telemetry. Aborted and uncertain transactions contribute no committed row changes.],
   [T2],[Recommend scalar equality and compound equality-plus-order or range indexes from observed plans. Preserve available measurements and report unavailable visit counts.],
   [T3],[Build the recommended indexes offline on a disposable native store. Reopen and verify identical results with fewer visits. Exercise capacity and reset on the portable provider.],
+  [T4],[Classify unmeasured candidates as needing replay. Use paired read and write costs to rank candidates within a write budget. Verify the inclusive byte cutoff with measured writes on matching disposable stores.],
 )
 
 = Indexed lookup acceptance
@@ -272,3 +273,35 @@ volumes before starting and enforce the native file ceilings on each
 step. Pause on definite capacity exhaustion and retain the committed
 cursor. Test growth pauses, workspace reopen, callback failures, and
 power loss before and after atomic catalog publication on both paths.
+
+== Read-only index verification
+
+List regular index definitions in deterministic name order with detached
+results. On supported providers, verify each primary record against its
+expected index key and value, then inspect secondary entries for unexpected
+keys. Report missing entries, unexpected keys and wrong values separately.
+Bound each step by visited entries and encoded bytes. Bind continuation to
+the database generation, provider, revision, schema, target and active route.
+Require exclusive host ownership throughout and reject stale checkpoints.
+Keep checkpoints caller-owned and trusted. Use read-only verification and
+offline rebuild for repair. Test corruption, stale continuation, reopen,
+budget exhaustion and equivalent results across supported providers.
+
+== 0.7 embedded and integrity checks
+
+- Keep atomic writes and explicit job boundaries. Only adjust subsequent
+  automatic requests. Preserve callback and checkpoint behavior on failure.
+- Keep both durability barriers. Bound dirty pages and buffered storage
+  within the existing 384 KiB native pool. Check abort, access revocation,
+  failed I/O, encrypted reopen, publication interruption and ARM placement.
+- Check returned values, ordering, duplicate IDs, misses, query budgets,
+  field projections and policy checks across optimized and portable paths.
+  Verify that eligible exact ID queries use a single provider get without
+  opening a cursor. Check both filter orders, empty results, failed reads,
+  visitor isolation and zero limits. Keep protected plan authorization intact.
+  An update touching an index key or a covered field must maintain the index.
+- Block application writes during preflight. Require a matching journal
+  and an empty queue before resuming offline maintenance. A completed
+  operation remains committed if its progress callback fails.
+- Test isolated delivery profiles and an independent native build without
+  SQLite linkage. Maintain host coverage for SQLite and LMDB.

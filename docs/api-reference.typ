@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Lua API reference", version: "0.6.0")
+#show: template.with("Lua API reference", version: "0.7.0-beta.1")
 #let methods(..rows) = table(
   columns: (2.45in, 1fr),
   table.header([*Call*], [*Result and behavior*]),
@@ -39,10 +39,10 @@ Load `require("persist.index")` in an exclusive Standard maintenance
 process. See #link("index-rebuild.pdf")[Offline index maintenance].
 
 #methods(
-  [`index.start(db, request)`], [Starts one durable operation. Supply `operation`, `collection` and `name`. Add and change also take a `definition`. Optional `workspace` is an empty native database handle or a function that opens it. `maxGrowthBytes` and `workspaceMaxGrowthBytes` limit file growth. Supply optional `onProgress` and `onError` callbacks.],
-  [`index.status(db)`], [Returns durable progress or `nil`.],
-  [`index.step(db, budget, opts)`], [Advances one durable checkpoint. Set `rows` and `bytes` in the budget. On reopen supply the workspace and callbacks in `opts`. Check `done` and `paused`.],
-  [`index.cancel(db, opts)`], [Schedules candidate cleanup before publication. Continue stepping until `done`.],
+  [`index.start(db, request)`], [Starts one offline operation. Native `preflight = true` scans in steps before creating a durable job. Native `adaptive = true` adjusts checkpoint sizes within your budget. Supply `operation`, `collection` and `name`. Add and change also take a `definition`. Optional `workspace` is an empty native database handle or a function that opens it. `maxGrowthBytes` and `workspaceMaxGrowthBytes` limit file growth. Supply optional `onProgress` and `onError` callbacks.],
+  [`index.status(db)`], [Returns owner-local preflight progress, durable job progress or `nil`.],
+  [`index.step(db, budget, opts)`], [Advances a preflight scan or durable checkpoint. Set `rows` and `bytes` in the budget. On reopen supply the workspace, callbacks and desired adaptive setting in `opts`. Check `done` and `paused`.],
+  [`index.cancel(db, opts)`], [Releases an unfinished preflight immediately or schedules candidate cleanup before publication. Continue stepping until `done`.],
 )
 
 == Records and drafts
@@ -68,7 +68,7 @@ IDs are strings or signed 32-bit integers. Records are plain tables. Declare sec
 Query methods compose without fetching rows. A terminal method evaluates the query. Use an indexed order for bounded windows and paging.
 
 #methods(
-  [`q:where(field, value)` / `q:where(fn)`], [Adds an equality condition or a Lua predicate. `filter` is an alias.],
+  [`q:where(field, value)` / `q:where(fn)`], [Adds an equality condition or a Lua predicate. `filter` is an alias. For unordered declarative equalities, an exact `id` takes priority in either clause order. All conditions must match.],
   [`q:startsWith(field, prefix)`], [Adds a string-prefix range.],
   [`q:between(field, a, b, opts)`], [Adds a range. The endpoints are inclusive by default. Use `includeLow` and `includeHigh` to exclude either end.],
   [`q:orderBy(field)` / `q:orderByDescending(field)`], [Sets the primary ordering.],
@@ -93,9 +93,26 @@ Use `require("persist.tuner")` from the base package. Pass a tuner in
 #methods(
   [`tuner.new(opts)`], [Creates a bounded in-memory workload collector. Defaults are 128 query shapes, 32 write collections and 3 executions per recommendation. Configure them with `maxShapes`, `maxCollections` and `minExecutions`.],
   [`tuner:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters.],
-  [`tuner:recommend()`], [Returns ranked secondary-index candidates with observed evidence. Use the offline index API after reviewing a candidate.],
+  [`tuner:recommend(opts)`], [Returns ranked secondary-index candidates. Candidates start with status `"needs replay"`. Optional `policy` and `replay` inputs score matched read and write trials and report the write-budget decision.],
   [`tuner:reset()`], [Starts a new collection window with the same limits.],
 )
+
+== Secondary index inspection
+
+Use `require("persist.index")` on a trusted Standard owner.
+
+#methods(
+  [`index.list(db, collection)`], [Returns a detached array sorted by index name. Each entry contains `name`, `fields`, `compact` as a boolean, and `cover` as a field array when present. Available on all six stock providers.],
+  [`index.check(db, target, budget, checkpoint)`], [Checks a regular secondary index. Set `target` to `{collection, name, storeId?}` using named keys. Pass `{rows, bytes}` as named budget keys. Start with a nil checkpoint and pass the returned opaque string to the next call until it is nil. Returns a report and the next checkpoint. Available on tree, mapped, SQLite and LMDB.],
+)
+
+The report contains `done`, per-step `rows` and `bytes`, and cumulative
+`primaryRows`, `indexEntries`, `missing` and `wrongValue`. The final report
+adds `ok` and `unexpected`. Unexpected entries include orphan and incorrect
+keys. A key with an incorrect value contributes to `wrongValue`.
+The check is read-only. Keep the database exclusively owned throughout.
+See #link("index-rebuild.pdf")[Offline secondary index maintenance] for
+checkpoint and repair guidance.
 
 == Transactions, bulk writes, and recovery
 
@@ -135,7 +152,7 @@ Ordinary observers may read during dispatch. Reactions may write to their declar
   [`db:capacity()` / `db:space()`], [Reports capacity or storage usage on supported providers.],
   [`db:compactStep(budget)`], [Runs one native idle maintenance step. The optional budget is 1–32. Returns true when the pass is complete.],
   [`db:cacheLimit(pages, purge)`], [Sets the cache ceiling on supported native owners. The build may impose a lower ceiling. A true purge flag clears the cache and supported native buffers.],
-  [`db:cacheStats()`], [Returns native cache and storage metrics when supported.],
+  [`db:cacheStats()`], [Returns native storage counters including `bytes`, `syncs`, `frameBytes`, `metadataBytes`, `spillBytes`, `bufferedSpills`, `bufferedReads` and `elidedSpills` where supported. See the developer guide for units.],
 )
 
 Restricted requests expose a smaller surface. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/private-mode.typ")[Private mode] for authorized projected reads, conditional writes, and retirement. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/sensitive-mode.typ")[Sensitive mode] for the native C session and wiping allocator. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/secret-mode.typ")[Secret mode] for authorized operations on opaque provider handles. The #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/security04.typ")[security matrix] records profile coverage and hardware qualification boundaries.

@@ -69,6 +69,7 @@ noValues(picks)
 assert(#picks==3 and picks[1].collection=="tags" and picks[1].missingIndex==3 and picks[1].visited==false)
 local scalar,compound
 for _,r in ipairs(picks) do
+    assert(r.status=="needs replay" and r.score==nil)
     if r.collection=="messages" then
         assert(r.committedRows==131 and r.writeCountsComplete)
         if r.definition.fields then compound=r else scalar=r end
@@ -77,6 +78,43 @@ end
 assert(scalar.definition.field=="peer" and scalar.executions==3)
 assert(table.concat(compound.definition.fields,",")=="peer,stamp" and compound.executions==6)
 assert(scalar.visited==393 and compound.discarded>0)
+
+local function replayDecision(evidence,budget,weight)
+    local results=profile:recommend({policy={maxExtraBytes=budget,readNsPerExtraByte=weight},
+        replay={evidence}})
+    for _,r in ipairs(results) do
+        if r.name==scalar.name then return r,results end
+    end
+    error("Missing scalar candidate")
+end
+
+local evidence={collection=scalar.collection,definition=scalar.definition,
+    reads={{calls=10,samples=4,beforeNs=1000,afterNs=200}},
+    writes={{calls=20,samples=2,beforeBytes=800,afterBytes=1000}}}
+local decision,ranked=replayDecision(evidence,2000,0.5)
+assert(decision.status=="recommend" and decision.readNsSaved==2000
+    and decision.extraWriteBytes==2000 and decision.score==1000)
+assert(ranked[1]==decision and ranked[2].status=="needs replay")
+assert(replayDecision(evidence,1999,0.5).status=="over write budget")
+assert(replayDecision(evidence,2000,1).status=="insufficient gain")
+local compoundReplay={collection=compound.collection,definition=compound.definition,
+    reads={{calls=10,samples=4,beforeNs=2000,afterNs=400}},writes={}}
+ranked=profile:recommend({policy={maxExtraBytes=2000,readNsPerExtraByte=0.5},
+    replay={evidence,compoundReplay}})
+assert(ranked[1].name==compound.name and ranked[1].score==4000)
+assert(ranked[2].name==scalar.name and ranked[2].score==1000)
+assert(profile:recommend()[1].status=="needs replay")
+
+
+evidence.writes=nil
+assert(replayDecision(evidence,2000,0.5).status=="needs replay")
+evidence.writes={}
+assert(replayDecision(evidence,0,0).status=="recommend")
+evidence.reads[1].afterNs=nil
+assert(replayDecision(evidence,0,0).status=="needs replay")
+evidence.reads[1].afterNs=math.huge
+local validCost,costError=pcall(replayDecision,evidence,0,0)
+assert(not validCost and tostring(costError):match("PERSIST%.TUNER_REPLAY"))
 
 local function measured(snapshot,kind)
     for _,q in ipairs(snapshot.queries) do
@@ -94,7 +132,16 @@ for kind in pairs(expected) do baseline[kind]=measured(snap,kind) end
 if provider=="tree" then
     local index=require("persist.index")
     db:close()
-    db=persist.open(path,options)
+    -- Fork the seed before any index maintenance or measured transaction.
+    local baselinePath=path.."-replay-baseline"
+    local source=assert(io.open(path,"rb"))
+    local destination=assert(io.open(baselinePath,"wb"))
+    assert(destination:write(assert(source:read("a"))))
+    assert(source:close())
+    assert(destination:close())
+
+    local replayOptions={provider=provider,layout="binary"}
+    db=persist.open(path,replayOptions)
     local function build(r)
         local state=index.start(db,{operation=r.operation,collection=r.collection,name=r.name,definition=r.definition})
         local steps=0
@@ -106,6 +153,40 @@ if provider=="tree" then
         assert(state.published and state.verified==131 and not index.status(db))
     end
     build(scalar)
+    db:close()
+    local readSamples,writeSamples=64,2
+    local function probe(store)
+        local c=store:collection("messages")
+        local query=equality(c)
+        assert(ids(query:toTable())==expected.scalar)
+        local count=0
+        local start=os.clock()
+        for _=1,readSamples do count=count+query:count() end
+        local cpuNs=(os.clock()-start)*1e9
+        assert(count==16*readSamples)
+        local before=store:cacheStats().bytes
+        c:update(1,{peer="private-c"})
+        c:update(1,{peer="private-a"})
+        local bytes=store:cacheStats().bytes-before
+        assert(ids(query:toTable())==expected.scalar)
+        return cpuNs,bytes
+    end
+    local control=persist.open(baselinePath,replayOptions)
+    local beforeNs,beforeBytes=probe(control)
+    control:close()
+    db=persist.open(path,replayOptions)
+    local afterNs,afterBytes=probe(db)
+    local writeDelta=afterBytes-beforeBytes
+    assert(writeDelta>0)
+    local measuredReplay={collection=scalar.collection,definition=scalar.definition,
+        reads={{calls=readSamples,samples=readSamples,beforeNs=beforeNs,afterNs=afterNs}},
+        writes={{calls=writeSamples,samples=writeSamples,beforeBytes=beforeBytes,afterBytes=afterBytes}}}
+    local below=replayDecision(measuredReplay,writeDelta-1,0)
+    local at=replayDecision(measuredReplay,writeDelta,0)
+    assert(below.status=="over write budget" and below.extraWriteBytes==writeDelta)
+    assert(at.status=="recommend" and at.extraWriteBytes==writeDelta and at.readNsSaved>0)
+    print(("PASS tuner write budget %d -> %d bytes, cutoff %d"):format(beforeBytes,afterBytes,writeDelta))
+
     build(compound)
     db:close()
     db=persist.open(path,options)

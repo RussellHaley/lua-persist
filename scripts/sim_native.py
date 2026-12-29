@@ -24,11 +24,16 @@ if __name__=="__main__":
             shutil.copytree(root/folder,work/folder)
         for engine in sys.argv[1:] or ("tree","sqlite"):
             run(work,f"sdk/bulk04.lua {engine} /data/bulk-{engine}")
+            run(work,f"sdk/compound-window.lua {engine} /data/compound-window-{engine}")
+            run(work,f"sdk/id-plan.lua {engine} /data/primary-{engine} binary")
+            run(work,f"sdk/native-batch.lua {engine} /data/native-batch-{engine}")
+            run(work,f"sdk/update07.lua {engine} /data/patch-{engine}")
             run(work,f"sdk/update04.lua {engine} /data/update-{engine}")
             run(work,f"cost/layout.lua {engine} /data/dense-{engine}")
             run(work,f"cost/count.lua {engine} /data/count-{engine} binary")
             run(work,f"sdk/contract.lua {engine} /data/sdk-{engine} binary")
             run(work,f"sdk/index-rebuild.lua {engine} /data/index-{engine} binary")
+            run(work,f"sdk/index-check.lua {engine} /data/index-check-{engine} binary")
             if engine=="tree":
                 for location in ("database","alternating"):
                     run(work,f"sdk/index-package.lua /data/index-package-{location} - {location}")
