@@ -2,26 +2,7 @@
 local codec=require("persist.codec")
 local M={}
 local tokens=setmetatable({},{__mode="k"})
-function M.array(t,min,max,code)
-    assert(type(t)=="table" and not getmetatable(t),code)
-    local n=0
-    for i in pairs(t) do
-        assert(math.type(i)=="integer" and i>=1 and i<=max,code)
-        n=n+1
-    end
-    assert(n>=min and n<=max,code)
-    for i=1,n do assert(t[i]~=nil,code) end
-    return n
-end
-function M.names(fields,min,code)
-    M.array(fields,min,32,code)
-    local seen,out={},{}
-    for i,f in ipairs(fields) do
-        assert(type(f)=="string" and #f>0 and not seen[f],code)
-        seen[f],out[i]=true,f
-    end
-    return out
-end
+M.array,M.names=codec.array,codec.names
 -- Order preserving, prefix-free format for binary compound components.
 -- Keep the final primary ID in its original encoding for direct lookup.
 function M.squeeze(key)
@@ -99,15 +80,7 @@ local function plan(q,sample)
     if not c.db.seek then
         assert(not q.range and not q.order and not q.ties and not q.anchor and not c.compounds,
             "PERSIST.PLAN")
-        local index,prefix
-        for _,f in ipairs(q.filters or {}) do
-            if f.field=="id" then index,prefix="id",c.prefix..f.key break end
-            if c.indexes[f.field] then
-                index=f.field
-                prefix=c:_secondary(index)..f.key
-                break
-            end
-        end
+        local prefix,index=c:_equalityIndex(q.filters)
         if sample and q.indexed and not index then sample.missing=true end
         assert(index or not q.indexed,"PERSIST.NO_INDEX")
         return {lo=prefix or c.prefix,secondary=index and index~="id",index=index or false,
@@ -115,8 +88,10 @@ local function plan(q,sample)
             residual=#(q.filters or {})-(index and 1 or 0),seek=false,covering=covered(c,index,q),limit=q.limit,
             fusedFirst=false,scan=not index,budget=q.budget,fallback="cursor"}
     end
-    local eq,filters={},q.filters or {}
-    for _,f in ipairs(filters) do if f.field then eq[f.field]=f.key end end
+    local eq,filters,callback={},q.filters or {},false
+    for _,f in ipairs(filters) do
+        if f.field then eq[f.field]=f.key elseif f.fn then callback=true end
+    end
     local range=q.range
     local order=q.order and q.order.field or (range and range.field)
     local rev=q.order and q.order.rev or false
@@ -129,8 +104,8 @@ local function plan(q,sample)
     if range then assert(order==range.field,"PERSIST.PLAN") end
     if order and sort[#sort]~="id" then sort[#sort+1]="id" end
     local name,base,used,secondary=nil,c.prefix,{},false
-    local score,dense=-1,false
-    local function option(n,prefix,fields,isSecondary,compact)
+    local score,dense,compound=-1,false,nil
+    local function option(n,prefix,fields,isSecondary,spec)
         local count=0
         if order then
             count=#fields-#sort
@@ -144,7 +119,8 @@ local function plan(q,sample)
         end
         if count<=score then return end
         score,name,base,used,secondary=count,n,prefix,{},isSecondary
-        dense=compact
+        compound=spec
+        dense=spec and spec.compact
         for i=1,count do
             local field=fields[i]
             used[i]=field
@@ -153,19 +129,23 @@ local function plan(q,sample)
         end
     end
     option("id",c.prefix,{"id"},false)
-    for _,f in ipairs(filters) do
-        if not order and f.field and c.indexes[f.field] then
-            local field=f.field
-            option(field,c:_secondary(field),{field,"id"},true)
+    -- An implicit trailing ID can give a secondary index a longer
+    -- equality prefix without narrowing the exact primary lookup.
+    if order or callback or not eq.id then
+        for _,f in ipairs(filters) do
+            if not order and f.field and c.indexes[f.field] then
+                local field=f.field
+                option(field,c:_secondary(field),{field,"id"},true)
+            end
         end
-    end
-    if order and c.indexes[order] then
-        option(order,c:_secondary(order),{order,"id"},true)
-    end
-    for _,spec in ipairs(c.compounds or {}) do
-        local fields={table.unpack(spec.fields)}
-        fields[#fields+1]="id"
-        option(spec.name,spec.prefix,fields,true,spec.compact)
+        if order and c.indexes[order] then
+            option(order,c:_secondary(order),{order,"id"},true)
+        end
+        for _,spec in ipairs(c.compounds or {}) do
+            local fields={table.unpack(spec.fields)}
+            fields[#fields+1]="id"
+            option(spec.name,spec.prefix,fields,true,spec)
+        end
     end
     if sample and not name and (order or q.indexed) then sample.missing=true end
     assert(not order or name,"PERSIST.PLAN")
@@ -187,12 +167,18 @@ local function plan(q,sample)
     assert(#lo<=256 and #hi<=256,"PERSIST.KEY_LIMIT")
     local why
     if not name then why="primary traversal" end
-    return {lo=lo,hi=hi,compact=dense or false,secondary=secondary,index=name or false,equalityPrefix=used,
+    return {lo=lo,hi=hi,compact=dense or false,compound=compound,secondary=secondary,index=name or false,equalityPrefix=used,
         reverse=rev,ordering=sort,range=range and (range.prefix and "prefix" or "between") or false,
         residual=#filters-#used,seek=true,covering=covered(c,name,q),limit=q.limit,fusedFirst=false,scan=not name,
         budget=q.budget,fallback=why or false}
 end
-function M.explain(q)
+local function nativeWindow(c,q,p)
+    local db=c.db
+    return (q.order or q.range) and p.compound and p.residual==0 and not q.anchor
+        and c.read and db.env.compoundWindow and not db.policy and not db.privateCollections and not db.writer
+        and (q.projection==nil or type(q.projection)=="string")
+end
+function M.explain(q,fusedFirst)
     local ok,x=pcall(plan,q)
     if not ok then
         return {index=false,reverse=q.order and q.order.rev or false,limit=q.limit,scan=false,
@@ -200,7 +186,8 @@ function M.explain(q)
             fallback=tostring(x):match("PERSIST%.[A-Z_]+") or "PERSIST.PLAN",
             ordering={},equalityPrefix={},range=false,residual=#(q.filters or {})}
     end
-    x.lo,x.hi,x.secondary=nil,nil,nil
+    x.fusedFirst=fusedFirst or (q.limit~=0 and not not nativeWindow(q.base or q,q,x))
+    x.lo,x.hi,x.secondary,x.compound=nil,nil,nil,nil
     return x
 end
 local function project(row,projection)
@@ -223,11 +210,20 @@ local function match(row,filters)
     end
     return true
 end
-local function run(q,sample,fn,page)
+local function run(q,sample,fn,page,collect)
     local c=q.base or q
     local db=c.db
     if sample and not page then sample.path=db.seek and "seek" or "cursor" end
-    local p=plan(q,sample)
+    -- A full primary key needs no successor bound or candidate scoring.
+    -- Keep the same key limit as a seek plan. Pages still validate tokens
+    -- and writers still pass the ordinary plan admission checks below.
+    local direct=not page and q.filters and not q.order and not q.range and c:_primaryFilter(q)
+    local p
+    if direct then
+        local key=c.prefix..direct.key
+        assert(not db.seek or #key<=256,"PERSIST.KEY_LIMIT")
+        p={lo=key,index="id",equalityPrefix={"id"},reverse=false,seek=db.seek}
+    else p=plan(q,sample) end
     if db.writer then
         -- No continuation tokens or arbitrary callbacks across staged revisions.
         assert(not page and not q.anchor and not q.order and not q.range and not q.ties
@@ -263,18 +259,45 @@ local function run(q,sample,fn,page)
             at,strict=token.key,true
         end
     end
+    local limit=page and page+1 or q.limit
+    if collect and limit and limit<=128 and nativeWindow(c,q,p) then
+        local result=db:_read(function()
+            local rows,visited,decoded=db.env:compoundWindow(p.lo,p.hi,reverse,limit,c.read,q.projection,
+                q.filters,q.budget,p.compound.prefix,#p.compound.fields)
+            stats.visited,stats.returned,stats.primaryFetches,stats.decodedBytes=visited,#rows,visited,decoded
+            return rows
+        end)
+        if sample then
+            sample.path,sample.index,sample.equalityCount="window",p.index,#p.equalityPrefix
+            sample.visited,sample.returned=stats.visited,stats.returned
+        end
+        if q.stats then return result,stats end
+        return result
+    end
+    -- An exact primary key proves the end of the candidate set even
+    -- when a residual predicate rejects that one row. Do not spend a
+    -- second visit just to discover the end under a one-row budget.
+    local point=p.index=="id" and p.equalityPrefix[1]=="id" and not q.order and not q.range
+    -- A declarative toTable has no visitor. _read still fences a
+    -- yieldable caller, and each always keeps the callback boundary.
+    local visitor=not (direct and collect)
     local rows,keys,more={},{},false
     local filters=q.filters or {}
-    local limit=page and page+1 or q.limit
     db:_read(function(tx)
-        local cursor=not p.seek and tx:cursor(p.lo,false)
+        local cursor=not direct and not p.seek and tx:cursor(p.lo,false)
+        if direct and sample then sample.path="point" end
         while not limit or stats.returned<limit do
             assert(not q.budget or stats.visited<q.budget,"PERSIST.BUDGET")
             local k,v
-            if cursor then k,v=cursor()
-            else k,v=tx:seek(at,reverse,strict) end
-            -- Protected equality cursors may return opaque addresses.
-            if not k or (p.seek and (less(k,p.lo) or not less(k,p.hi))) then break end
+            if direct then
+                k,v=p.lo,tx:get(p.lo)
+                if not v then break end
+            else
+                if cursor then k,v=cursor()
+                else k,v=tx:seek(at,reverse,strict) end
+                -- Protected equality cursors may return opaque addresses.
+                if not k or (p.seek and (less(k,p.lo) or not less(k,p.hi))) then break end
+            end
             at,strict=k,true
             stats.visited=stats.visited+1
             if p.secondary then
@@ -307,18 +330,21 @@ local function run(q,sample,fn,page)
                 if page then
                     rows[#rows+1]=value
                     keys[#keys+1]=at
+                elseif collect then rows[#rows+1]=value
                 elseif fn(value,row.id)==false then break end
             end
+            if point then break end
         end
-    end,true)
+    end,visitor)
     if sample then
         sample.index,sample.equalityCount=p.index,#p.equalityPrefix
         sample.visited,sample.returned=stats.visited,stats.returned
         sample.extraMatch=more and 1 or 0
     end
     if not page then
-        if q.stats then return stats.returned,stats end
-        return stats.returned
+        local result=collect and rows or stats.returned
+        if q.stats then return result,stats end
+        return result
     end
     if backwards then
         for i=1,#rows//2 do
@@ -345,15 +371,25 @@ function M.page(q,n)
     if tuner then return tuner:_query(q,"page",n,run,nil,n) end
     return run(q,nil,nil,n)
 end
-function M.visit(q,fn,sample)
+function M.visit(q,fn,sample,collect)
     local db=(q.base or q).db
-    if not db.writer then return run(q,sample,fn) end
-    local ok,n,stats=pcall(run,q,nil,fn)
+    if not db.writer then return run(q,sample,fn,nil,collect) end
+    local ok,n,stats=pcall(run,q,nil,fn,nil,collect)
     if not ok then
         -- A caught admission failure must not commit any preceding writes.
         db.failed=true
         error(n,0)
     end
     return n,stats
+end
+local function collect(q,sample)
+    local rows,stats=M.visit(q,nil,sample,true)
+    if stats then return rows,stats end
+    return rows
+end
+function M.toTable(q)
+    local tuner=(q.base or q).db.tuner
+    if tuner then return tuner:_query(q,"seek",q.limit,collect) end
+    return collect(q)
 end
 return M

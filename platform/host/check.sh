@@ -6,7 +6,7 @@ work=$(mktemp -d "$PWD/build/host/check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/build"
 cp -R scripts spec persist "$work/"
-cp build/host/regression/*.so build/crash-runner "$work/build/"
+cp build/host/regression/*.so build/host/crash-pool build/crash-runner "$work/build/"
 cp build/host/lp_native.so "$work/build/frames.so"
 cp -R build/host/pool build/host/pool-mbedtls "$work/build/"
 if [[ $1 == recovery ]]; then
@@ -26,15 +26,34 @@ case "$1" in
         sh scripts/test.sh memory file tree mapped sqlite lmdb
         lua spec/sdk/example.lua
         lua spec/sdk/compat04.lua
+        lua spec/sdk/index-check.lua memory - classic
+        lua spec/sdk/index-check.lua file build/index-list-file classic
         export LUA_CPATH='./build/?.so;;'
         for provider in memory file tree mapped sqlite lmdb; do
             lua spec/sdk/hotpath04.lua "$provider" "build/hotpath-$provider"
             lua spec/sdk/bulk04.lua "$provider" "build/bulk-$provider"
             lua spec/sdk/update04.lua "$provider" "build/update-$provider"
         done
+        for layout in classic binary; do
+            for provider in memory cursor file tree mapped sqlite lmdb; do
+                lua spec/sdk/id-plan.lua "$provider" "build/primary-$provider-$layout" "$layout"
+            done
+        done
+        lua spec/sdk/index-callbacks.lua build/index-callbacks
         for provider in tree mapped sqlite lmdb; do
+            lua spec/sdk/compound-window.lua "$provider" "build/window-$provider"
+            lua spec/sdk/native-batch.lua "$provider" "build/batch-$provider"
+            lua spec/sdk/update07.lua "$provider" "build/patch-$provider"
             for layout in classic binary; do
                 lua spec/sdk/index-rebuild.lua "$provider" "build/index-$provider-$layout" "$layout"
+                lua spec/sdk/index-journal.lua "$provider" "build/journal-$provider-$layout" "$layout"
+                lua spec/sdk/index-check-owner.lua "$provider" "build/owner-$provider-$layout" "$layout"
+                lua spec/sdk/index-check.lua "$provider" "build/check-$provider-$layout" "$layout"
+            done
+        done
+        for provider in tree mapped; do
+            for mode in direct workspace alternating; do
+                lua spec/sdk/index-preflight.lua "$provider" "build/preflight-$provider-$mode" "$mode"
             done
         done
         lua spec/sdk/tuner.lua tree build/tuner-db
@@ -64,7 +83,20 @@ case "$1" in
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key exit || status=$?
             test "$status" -eq 82
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key recover
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/compound-window.lua tree "build/window-$mod" build/key
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/id-plan.lua tree "build/primary-$mod" binary build/key
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/native-batch.lua tree "build/batch-$mod" build/key
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/update07.lua tree "build/patch-$mod" build/key
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-callbacks.lua "build/callbacks-$mod" build/key
+            for mode in direct alternating; do
+                LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-preflight.lua tree "build/preflight-$mod-$mode" "$mode" build/key
+            done
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-journal.lua tree "build/journal-$mod" binary build/key
+            LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-check-owner.lua tree "build/owner-$mod" binary build/key
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/spill04-encrypted.lua "build/spill-$mod" build/key
+            for layout in classic binary; do
+                LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-check.lua tree "build/check-$mod-$layout" "$layout" build/key
+            done
             for location in database alternating; do
                 LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-package.lua "build/index-package-$mod-$location" build/key "$location"
             done
@@ -76,6 +108,15 @@ case "$1" in
             done
         done
         for boundary in PAGES ROOT; do
+            file="build/spill-locality-$boundary"
+            probe=(build/crash-pool spec/ram32/spill-locality.lua "$file" build/key)
+            "${probe[@]}" prepare
+            "${probe[@]}" rollback
+            status=0
+            env "LP_STOP_$boundary=1" "${probe[@]}" edit || status=$?
+            if [[ $boundary == PAGES ]]; then phase=original; test "$status" -eq 81
+            else phase=published; test "$status" -eq 82; fi
+            "${probe[@]}" "$phase"
             file="build/index-cutover-$boundary"
             build/crash-runner spec/sdk/index-rebuild.lua tree "$file" binary build/key prepare-cutover
             status=0

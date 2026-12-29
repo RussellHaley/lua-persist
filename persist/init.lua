@@ -2,12 +2,11 @@ local function checkCache(n)
     assert(math.type(n)=="integer" and n>=16 and n<=2048 and n%16==0,"PERSIST.CACHE_LIMIT")
 end
 local codec=require("persist.codec")
-local query=require("persist.query")
 local DB={}
 DB.__index=DB
 require("persist.observe")(DB)
 require("persist.journal")(DB)
-local C=setmetatable({},{__index=query})
+local C={}
 C.__index=C
 local P={}
 function P.save(...) return require("persist.record").save(...) end
@@ -41,7 +40,7 @@ local function privateCollections(opts)
         and opts.acceleration==nil,"PERSIST.SECURITY_UNAVAILABLE")
     local ok,collections=pcall(codec.copy,opts.privateCollections)
     assert(ok and type(collections)=="table" and next(collections),"PERSIST.SECURITY_PROFILE")
-    local names=require("persist.ranges").names
+    local names=codec.names
     local function fieldSet(fields)
         local set={}
         for _,field in ipairs(fields) do set[field]=true end
@@ -180,6 +179,17 @@ function P.open(path,opts)
     else
         assert(type(provider)=="table" and provider.open,"PERSIST.PROVIDER")
         open=provider.open
+    end
+    -- A point-only restricted session never dispatches a query. Keep its
+    -- trusted Lua arena available for policy checks and record decoding.
+    if not getmetatable(C) then
+        local queries=not private
+        if private then
+            for _,config in pairs(private) do
+                if config.order then queries=true; break end
+            end
+        end
+        if queries then setmetatable(C,{__index=require("persist.query")}) end
     end
     local db=setmetatable({collections={},atomic=atomic},DB)
     assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
@@ -652,17 +662,26 @@ function DB:capabilities()
         statistics=true,cursorProjection=true,space=self.env.space~=nil,maintenance=self.env.compactStep~=nil}
 end
 function C:getMany(ids,opts)
-    local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
-    if self.db.policy then
+    local n=codec.array(ids,0,256,"PERSIST.BATCH")
+    local db=self.db
+    if db.policy then
         local copy={table.unpack(ids,1,n)}
-        for i=1,n do self.db.policy.point(self,copy[i]) end
+        for i=1,n do db.policy.point(self,copy[i]) end
         ids=copy
     end
     local stats=opts and opts.stats and {lookups=0,found=0,decodedBytes=0,physicalBytes=false}
     -- Build the binary integer primary key in one allocation. Other IDs
     -- use the same validation and key construction as point reads.
     local prefix,pack=self.binary and self.prefix,string.pack
-    local rows=self.db:_read(function(t)
+    local batch=prefix and self.read and not db.policy and not db.privateCollections and not db.writer and db.env.getMany
+    local rows=db:_read(function(t)
+        if batch then
+            local entries,found,bytes=batch(db.env,prefix,ids,n,self.read)
+            if entries then
+                if stats then stats.lookups,stats.found,stats.decodedBytes=n,found,bytes end
+                return entries
+            end
+        end
         local results={}
         for i=1,n do
             local id=ids[i]

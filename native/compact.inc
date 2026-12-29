@@ -86,20 +86,37 @@ static int compact_encode(lua_State *L) {
     lua_pushlstring(L,(const char *)raw,n);
     return 1;
 }
-static int decode_fields(lua_State *L,const unsigned char *raw,size_t len,uint16_t *offset) {
-    size_t count,pos=9;
-    const unsigned char *types=(const unsigned char *)lua_tolstring(L,lua_upvalueindex(1),&count);
-    int single=!lua_isnoneornil(L,3);
-    if(len<9 || raw[0]!=lua_tointeger(L,lua_upvalueindex(3))) goto bad;
+typedef struct {
+    const unsigned char *types;
+    size_t count;
+    lua_Integer version;
+    int names;
+} CompactLayout;
+
+static CompactLayout compact_layout(lua_State *L,int types,int names,int version) {
+    CompactLayout layout;
+    layout.types=(const unsigned char *)lua_tolstring(L,types,&layout.count);
+    layout.names=names;
+    layout.version=lua_tointeger(L,version);
+    return layout;
+}
+
+static int decode_row(lua_State *L,const unsigned char *raw,size_t len,uint16_t *offset,
+        const CompactLayout *layout,int id,int projection,int revision) {
+    size_t count=layout->count,pos=9;
+    const unsigned char *types=layout->types;
+    int single=projection && !lua_isnoneornil(L,projection);
+    if(len<9 || raw[0]!=layout->version) goto bad;
     uint32_t rev=load_be(raw+1,4),present=load_be(raw+5,2),bits=load_be(raw+7,2);
     if(!rev || rev>INT32_MAX || (present>>count) || (bits&~present)) goto bad;
     if(single){
-        if(lua_type(L,3)==LUA_TSTRING && lua_rawlen(L,3)==2 && !memcmp(lua_tostring(L,3),"id",2))
-            lua_pushvalue(L,2);
+        if(lua_type(L,projection)==LUA_TSTRING && lua_rawlen(L,projection)==2 &&
+            !memcmp(lua_tostring(L,projection),"id",2))
+            lua_pushvalue(L,id);
         else lua_pushnil(L);
     } else {
         lua_createtable(L,0,count+1);
-        lua_pushvalue(L,2);lua_setfield(L,-2,"id");
+        lua_pushvalue(L,id);lua_setfield(L,-2,"id");
     }
     int result=lua_gettop(L);
     for(size_t i=0;i<count;i++){
@@ -108,8 +125,8 @@ static int decode_fields(lua_State *L,const unsigned char *raw,size_t len,uint16
         if(offset) offset[i]=(present&bit)?(uint16_t)pos:0;
         if(!(present&bit)){if(!(types[i]&128)) goto bad;continue;}
         if(kind!='b' && (bits&bit)) goto bad;
-        lua_rawgeti(L,lua_upvalueindex(2),i+1);
-        int take=!single || lua_rawequal(L,-1,3);
+        lua_rawgeti(L,layout->names,i+1);
+        int take=!single || lua_rawequal(L,-1,projection);
         if(single) lua_pop(L,1);
         if(kind=='b'){
             if(take) lua_pushboolean(L,(bits&bit)!=0);
@@ -139,10 +156,17 @@ static int decode_fields(lua_State *L,const unsigned char *raw,size_t len,uint16
         else if(take) lua_replace(L,result);
     }
     if(pos!=len) goto bad;
-    if(!single) lua_pushinteger(L,rev);
-    return single?1:2;
+    if(!single && revision) {
+        lua_pushinteger(L,rev);
+        return 2;
+    }
+    return 1;
 bad:
     return luaL_error(L,"PERSIST.FORMAT");
+}
+static int decode_fields(lua_State *L,const unsigned char *raw,size_t len,uint16_t *offset) {
+    CompactLayout layout=compact_layout(L,lua_upvalueindex(1),lua_upvalueindex(2),lua_upvalueindex(3));
+    return decode_row(L,raw,len,offset,&layout,2,3,1);
 }
 static int compact_decode(lua_State *L) {
     size_t len;

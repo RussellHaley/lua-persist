@@ -1,6 +1,6 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.6.0")
-See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.6.0.pdf")[release notes] for upgrade instructions.
+#show: template.with("Developer guide", version: "0.7.0-beta.1")
+See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.7.0.pdf")[0.7 development notes] for changes since 0.6.
 
 = First live query
 
@@ -74,7 +74,7 @@ Use string or signed 32-bit integer IDs. Every indexed field must contain a supp
   [`each(fn)`, `toTable()`],[Visit values and IDs until the callback returns false, or explicitly collect values into an array.],
   [`first()`, `any()`, `count()`],[Execute a fresh query. First returns nil on an empty result.],
 )
-Query clauses describe a single plan. Execution filters, orders through its selected cursor, projects and limits. Repeated projections or orderings replace the prior choice. Repeated limits keep the smaller value.
+Query clauses describe a single plan. For an unordered equality on one `id`, the engine can fetch that record directly and check every remaining condition. A rejected record produces the same empty result as a missing ID. The tuner reports `point` for direct reads. Other plans filter, order, project and limit through the selected access path. Repeated projections or orderings replace the prior choice. Repeated limits keep the smaller value.
 #pagebreak()
 = Observers, streams and reactions
 
@@ -507,6 +507,53 @@ while not job.done do
 end
 ```
 
+== Score matched replay evidence
+
+A candidate has status `"needs replay"` until the caller supplies paired
+measurements. Replay the baseline and indexed stores from the same seed
+with the same results, operations, transaction boundaries and provider
+settings. Measure read CPU nanoseconds and engine-submitted write bytes in
+separate cohorts. Start the write counters after setup and maintenance.
+Measure the one-time build separately.
+
+```lua
+local scored = tuner:recommend({
+    policy = {maxExtraBytes = 8192, readNsPerExtraByte = 2},
+    replay = {{
+        collection = candidate.collection,
+        definition = candidate.definition,
+        reads = {{
+            calls = 1000, samples = 50,
+            beforeNs = baselineReadNs, afterNs = indexedReadNs,
+        }},
+        writes = {{
+            calls = 20, samples = 2,
+            beforeBytes = baselineWriteBytes, afterBytes = indexedWriteBytes,
+        }},
+    }},
+})
+```
+
+The example policy charges two nanoseconds of read CPU per additional
+byte written. Choose policy values for the deployment. In each cohort,
+`samples` is the matched operation count in each arm and the before and
+after values are totals for that arm. `calls` is the projected operation
+count in the chosen window. Use the same window for both the read and write
+cohorts and the budget. Use separate write cohorts for inserts, deletes and
+updates when their costs differ. An explicit empty `writes` array describes
+a read-only window. Missing paired evidence leaves a candidate at
+`"needs replay"`. The caller supplies replay values for each evaluation.
+
+Results report `readNsSaved`, `extraWriteBytes` and `score` when measured.
+Extra bytes are the positive part of the projected net write increase.
+The score subtracts `extraWriteBytes * readNsPerExtraByte` from the projected
+read CPU savings. A candidate over the cap has status `"over write budget"`.
+A candidate within the cap with a zero or negative score has status
+`"insufficient gain"`. A candidate within the cap with a positive score has
+status `"recommend"`. These candidates appear first in descending score
+order. The remaining candidates keep their workload evidence order. Evaluate
+each index against the catalog used in its replay.
+
 #pagebreak()
 = Offline index upgrade and rollback
 Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Verify index changes before publishing them. Collection lookup accepts only a name. Test on disposable copies first.
@@ -516,6 +563,15 @@ drop or rebuild a secondary index in an existing collection. A separate
 workspace can stage the candidate, and the installed index lives in the
 source store. The generation workflow below supports primary schema
 changes and storage relocation.
+
+To inspect installed definitions, call `index.list(db, "messages")` after
+loading `persist.index`. Use `index.check` to verify a named regular index
+on tree, mapped, SQLite or LMDB. Pass the returned checkpoint into the next
+step until it is nil. Keep exclusive ownership and the same database
+generation throughout. Supply a stable `storeId` when continuing after
+reopen. Checkpoints are trusted caller-owned state. Review the final
+`ok`, `missing`, `unexpected` and `wrongValue` fields before relying on
+the index. The maintenance guide describes budgets and stale checkpoints.
 
 For a single collection, open a separate empty destination without a journal, observers or rules. Look up the source collection by name. Create the candidate with the same name and the desired schema on the initial setup, then look it up on resume. Use an immutable, unique, nonsecret source-generation identifier. Persist it with the deployment plan. Keep the source frozen across restarts.
 
@@ -887,3 +943,42 @@ checkpoint)` repeatedly. It returns completion and a caller-owned checkpoint.
 Keep the checkpoint trusted and bind it to the same frozen stores. This call
 never writes either store. Audit checkpoints contain keys and schema metadata
 and require the same protection as the stores.
+
+= Measure index cost
+
+Use identical encrypted copies, cache limits and transaction boundaries.
+For each copy, record the counters immediately before and after the same
+operation. Account for the offline build separately. Keep insert, delete,
+changes to indexed values and unrelated edits in separate trials.
+
+```lua
+local before = db:cacheStats()
+people:update(id, {email = nextEmail})
+local after = db:cacheStats()
+print(after.bytes - before.bytes, after.syncs - before.syncs)
+```
+
+The extra bytes for one index equal the indexed trial's byte delta minus
+the control's byte delta. Divide by the control delta for the relative
+increase when it is nonzero. Do the same for syncs. Use measured paired
+trials for tuner replay. Recheck expensive read shapes through the
+application's normal permission checks.
+
+`bytes` counts successful writes requested from native storage.
+`frameBytes` and `metadataBytes` describe page and bookkeeping traffic.
+`spillBytes` is a subset of page traffic. Never add it again to the total.
+`frameWrites`, `metadataReads`, `metadataWrites` and `dirtySpills` count
+operations. `spillRewrites` counts retirements of unpublished extents,
+including those that stayed in RAM. `bufferedSpills`, `bufferedReads`
+and `elidedSpills` count buffered frames, reads of those frames and
+frames discarded before a storage write. A later flush can still write
+a buffered frame. `nativePeak` and `peakPages` are high-water marks.
+Measure device programs and erasures separately.
+
+Use `make benchmark-indexed` for timed host trials. Run again with
+`INDEX_ARGS=--traffic` for SQLite VFS instrumentation and atomic delete.
+Supply repeated `--arm label=/path/to/built/sdk` options through
+`INDEX_ARGS` for side-by-side builds. Each invocation creates its own
+results directory below `build/benchmarks`.
+
+#include "deploy07.typ"

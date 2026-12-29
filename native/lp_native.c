@@ -1,6 +1,8 @@
 #include <lua.h>
 #include <lauxlib.h>
+#ifndef LP_NO_SQLITE
 #include <sqlite3.h>
+#endif
 #include <time.h>
 #include <string.h>
 #include "tree.h"
@@ -8,7 +10,9 @@
 #include "sensitive.h"
 #endif
 #include "compact.inc"
+#ifndef LP_NO_SQLITE
 extern unsigned long lp_sql_bytes,lp_sql_syncs;
+#endif
 #define HANDLE "lp.native"
 #define DEVICE "lp.partition"
 #define KEYREF "lp.key.v1"
@@ -30,14 +34,20 @@ void lp_push_device(lua_State *L,const LPDevice *io) {
 typedef struct {
     Tree *tree;
     Partition *partition;
+#ifndef LP_NO_SQLITE
     sqlite3 *sql;
     sqlite3_stmt *stmts[7];
+#endif
     int active;
     unsigned generation;
 } Store;
 static Store *handle(lua_State *L) {
     Store *s=luaL_checkudata(L,1,HANDLE);
+#ifndef LP_NO_SQLITE
     luaL_argcheck(L,s->tree||s->sql,1,"closed");
+#else
+    luaL_argcheck(L,s->tree,1,"closed");
+#endif
     return s;
 }
 static int sync_close(lua_State *L) {
@@ -57,17 +67,21 @@ static int close_db(lua_State *L) {
     Store *s=luaL_checkudata(L,1,HANDLE);
     if (s->tree) tree_close(s->tree);
     if (s->partition) s->partition->busy=0;
+#ifndef LP_NO_SQLITE
     if (s->sql) {
         for (int i=0;i<7;i++) sqlite3_finalize(s->stmts[i]);
         sqlite3_close(s->sql);
     }
+#endif
     memset(s,0,sizeof *s);
     return 0;
 }
+#ifndef LP_NO_SQLITE
 static void exec_sql(lua_State *L,Store *s,const char *cmd) {
     if (sqlite3_exec(s->sql,cmd,NULL,NULL,NULL)!=SQLITE_OK)
         luaL_error(L,"SQL: %s",sqlite3_errmsg(s->sql));
 }
+#endif
 /* Aligned sector sizes are exactly representable even with 32-bit Lua
  * integers and IEEE single precision. Never wrap a positive byte count. */
 static void push_bytes(lua_State *L,unsigned v) {
@@ -118,6 +132,7 @@ static int open_db(lua_State *L) {
         }
         if (part) { part->busy=1; s->partition=part; }
     } else {
+#ifndef LP_NO_SQLITE
         lp_sql_bytes=lp_sql_syncs=0;
         sqlite3_hard_heap_limit64(256*1024);
         if (sqlite3_open_v2(path,&s->sql,SQLITE_OPEN_READWRITE|SQLITE_OPEN_CREATE,
@@ -136,6 +151,9 @@ static int open_db(lua_State *L) {
         for (int i=0;i<7;i++)
             if (sqlite3_prepare_v2(s->sql,sql[i],-1,&s->stmts[i],NULL)!=SQLITE_OK)
                 return luaL_error(L,"PERSIST.SQLITE_PREPARE");
+#else
+        return luaL_error(L,"PERSIST.SQLITE_UNAVAILABLE");
+#endif
     }
     return 1;
 }
@@ -153,8 +171,11 @@ static int begin(lua_State *L) {
     Store *s=handle(L);
     if (s->active) return luaL_error(L,"PERSIST.BUSY");
     int w=lua_toboolean(L,2);
+#ifndef LP_NO_SQLITE
     if (s->sql) exec_sql(L,s,w?"BEGIN IMMEDIATE":"BEGIN");
-    else if (tree_begin(s->tree)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.REOPEN"));
+    else
+#endif
+    if (tree_begin(s->tree)) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.REOPEN"));
     s->active=w?2:1;
     s->generation++;
     return 0;
@@ -163,9 +184,12 @@ static int finish(lua_State *L) {
     Store *s=handle(L);
     int commit=lua_toboolean(L,2);
     if (!s->active) return 0;
+#ifndef LP_NO_SQLITE
     if (s->sql) {
         if (!sqlite3_get_autocommit(s->sql)) exec_sql(L,s,commit?"COMMIT":"ROLLBACK");
-    } else if (commit) {
+    } else
+#endif
+    if (commit) {
         int rc=tree_commit(s->tree);
         if (rc) return luaL_error(L,"%s",rc==-2?"PERSIST.OUTCOME_UNKNOWN":tree_cause(s->tree,"PERSIST.COMMIT"));
     } else tree_abort(s->tree);
@@ -179,6 +203,7 @@ static void read_key(lua_State *L,Item *r) {
     r->n=(int)n;
     memcpy(r->key,k,n);
 }
+#ifndef LP_NO_SQLITE
 static int operate(Store *s,int i,Item *r) {
     sqlite3_stmt *q=s->stmts[i];
     int rc=sqlite3_bind_blob(q,1,r->key,r->n,SQLITE_STATIC);
@@ -197,6 +222,7 @@ static int operate(Store *s,int i,Item *r) {
     sqlite3_clear_bindings(q);
     return rc==SQLITE_ROW?1:rc==SQLITE_DONE?0:-1;
 }
+#endif
 /* Called only after the compact encoder has validated every field. The
  * existing transaction owns both writes, including recovery on failure. */
 static int store_compact(lua_State *L,const unsigned char *raw,size_t n) {
@@ -412,7 +438,11 @@ static int put(lua_State *L) {
         if (n>sizeof r.value) return luaL_error(L,"PERSIST.VALUE_LIMIT");
         memcpy(r.value,v,n); r.m=(int)n;
     }
+#ifndef LP_NO_SQLITE
     if (s->sql?operate(s,del?6:5,&r):tree_change(s->tree,&r,del))
+#else
+    if (tree_change(s->tree,&r,del))
+#endif
         return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.WRITE"));
     return 0;
 }
@@ -422,7 +452,11 @@ static int seek(lua_State *L) {
     Item r;
     read_key(L,&r);
     int dir=luaL_checkinteger(L,3),strict=lua_toboolean(L,4);
+#ifndef LP_NO_SQLITE
     int rc=s->sql?operate(s,dir?(dir>0?1:3)+strict:0,&r):tree_find(s->tree,&r,dir,strict);
+#else
+    int rc=tree_find(s->tree,&r,dir,strict);
+#endif
     if (rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
     if (!rc) return 0;
     if(!dir && lua_toboolean(L,5)){
@@ -490,7 +524,7 @@ static int limits(lua_State *L) {
     Store *s=handle(L);
     if (!s->tree) return luaL_error(L,"PERSIST.PLAN");
     TreeLimits m=tree_limits(s->tree);
-    lua_createtable(L,0,8);
+    lua_createtable(L,0,11);
 #define LIMIT(k) push_bytes(L,m.k); lua_setfield(L,-2,#k)
     LIMIT(keyBytes); LIMIT(valueBytes); LIMIT(dirtyPages); LIMIT(unitBytes);
     LIMIT(volumeBytes); LIMIT(limitBytes);
@@ -498,6 +532,8 @@ static int limits(lua_State *L) {
     lua_pushboolean(L,m.largeVolume); lua_setfield(L,-2,"largeVolume");
     lua_pushboolean(L,m.framed); lua_setfield(L,-2,"framed");
     lua_pushboolean(L,m.fixedMedia); lua_setfield(L,-2,"fixedMedia");
+    lua_pushboolean(L,m.spillSupported); lua_setfield(L,-2,"spillSupported");
+    lua_pushboolean(L,m.spillEnabled); lua_setfield(L,-2,"spillEnabled");
     return 1;
 }
 static int space(lua_State *L) {
@@ -577,10 +613,23 @@ static int metrics(lua_State *L) {
         lua_pushinteger(L,m.peak); lua_setfield(L,-2,"peakPages");
         push_counter(L,m.written); lua_setfield(L,-2,"bytes");
         push_counter(L,m.syncs); lua_setfield(L,-2,"syncs");
+        push_counter(L,m.frameWrites); lua_setfield(L,-2,"frameWrites");
+        push_counter(L,m.frameBytes); lua_setfield(L,-2,"frameBytes");
+        push_counter(L,m.metadataReads); lua_setfield(L,-2,"metadataReads");
+        push_counter(L,m.metadataWrites); lua_setfield(L,-2,"metadataWrites");
+        push_counter(L,m.metadataBytes); lua_setfield(L,-2,"metadataBytes");
+        push_counter(L,m.dirtySpills); lua_setfield(L,-2,"dirtySpills");
+        push_counter(L,m.spillBytes); lua_setfield(L,-2,"spillBytes");
+        push_counter(L,m.spillRewrites); lua_setfield(L,-2,"spillRewrites");
+        push_counter(L,m.bufferedSpills); lua_setfield(L,-2,"bufferedSpills");
+        push_counter(L,m.bufferedReads); lua_setfield(L,-2,"bufferedReads");
+        push_counter(L,m.elidedSpills); lua_setfield(L,-2,"elidedSpills");
+#ifndef LP_NO_SQLITE
     } else {
         lua_pushinteger(L,lp_sql_bytes); lua_setfield(L,-2,"bytes");
         lua_pushinteger(L,lp_sql_syncs); lua_setfield(L,-2,"syncs");
         lua_pushinteger(L,sqlite3_memory_highwater(0)); lua_setfield(L,-2,"sqliteHeap");
+#endif
     }
     return 1;
 }
@@ -603,7 +652,7 @@ static int sensitive_gc(lua_State *L) {
 #endif
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
-        {"window",window},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+        {"window",window},{"compoundWindow",compound_window},{"getMany",get_many},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
     luaL_newmetatable(L,HANDLE);
     luaL_setfuncs(L,methods,0);
     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);

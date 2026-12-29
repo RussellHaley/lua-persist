@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 export LP_PYTHON=${LP_PYTHON:-${PHONE_ROOT:-$HOME/feature-phone/software}/.venv/bin/python}
 export LUA_SRC=${LUA_SRC:-${PHONE_ROOT:-$HOME/feature-phone/software}/third_party/lua}
+source platform/nuttx/sqlite-fixture.sh
+prepare_sqlite_fixture
 make verify-platform PYTHON="$LP_PYTHON"
 bash scripts/study-deps.sh
 bash scripts/rc3-build.sh

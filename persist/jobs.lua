@@ -119,9 +119,9 @@ local function notify(db,fn,event,s,signature)
         db.atomic(fn,info)
     end
 end
-local function automaticLimit(c,operation,direct)
+local function automaticLimit(c,operation,direct,room)
     local db=c.db
-    local limit=math.min(db.maxChanges,operation=="insertMany" and 128 or 500)
+    local limit=math.min(db.maxChanges,operation=="insertMany" and 128 or (room and 1000 or 500))
     if db.explicitMaxWrites then limit=math.min(limit,db.maxWrites) end
     if not direct then limit=math.min(limit,db.residentChanges) end
     if db.watched[c.name] then
@@ -179,6 +179,7 @@ function J.run(c,operation,signature,opts,step)
             notify(db,opts.onProgress,"resumed",s,signature)
         end
         local adaptive,pressured,cooldown=nil,false,0
+        local room=false
         local function chunk()
             local t=db.writer
             local a=current(t,key,s,raw)
@@ -190,7 +191,7 @@ function J.run(c,operation,signature,opts,step)
             local direct=operation=="updateMany" and not db.watched[c.name]
             local limit
             if adaptive then
-                limit=automaticLimit(c,operation,direct)
+                limit=automaticLimit(c,operation,direct,room)
                 size=math.min(size,limit)
             end
             local before,examined=a.completed,a.examined
@@ -208,6 +209,10 @@ function J.run(c,operation,signature,opts,step)
             if done then t:del(pendingKey) end
             if adaptive and not done then
                 local dirty,dirtyLimit,spilled=t:pressure()
+                -- Grow beyond the old 500-row cap only after a large direct
+                -- patch used at most half its slots. The next sample can
+                -- immediately restore the smaller ceiling. Never retry a row.
+                room=direct and size>=400 and not spilled and dirty<=dirtyLimit//2
                 -- Require repeated spills before reducing the next chunk.
                 if spilled then
                     if pressured then

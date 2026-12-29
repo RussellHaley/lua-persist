@@ -1,13 +1,13 @@
 --- native/tree.c
 +++ native/tree.c
-@@ -239,22 +239,10 @@
+@@ -243,22 +243,10 @@
  static unsigned victim_slot(Tree *t) {
      Slot *s;
      unsigned last;
 -#ifdef LP_INTERNAL_RAM32
 -    /* Retain shared branches during leaf streams. Periodically run ordinary
 -     * CLOCK so obsolete branches cannot remain pinned indefinitely. */
--    unsigned prefer=t->stats.reads%64 ? 2*t->pages : 0;
+-    unsigned prefer=(t->stats.reads+1)%64 ? 2*t->pages : 0;
 -#endif
      do {
          last=t->hand;

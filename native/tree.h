@@ -44,7 +44,13 @@ typedef struct {
     unsigned char key[256], value[1728];
     int n, m;
 } Item;
-typedef struct { uint64_t reads,written,syncs; unsigned long peak,workspace,nativeBytes,nativePeak,cachePages,cacheBytes,cacheLimit,hits,evictions,growthFailures; } Metrics;
+typedef struct {
+    uint64_t reads,written,syncs;
+    uint64_t frameWrites,frameBytes,metadataReads,metadataWrites,metadataBytes;
+    uint64_t dirtySpills,spillBytes,spillRewrites;
+    uint64_t bufferedSpills,bufferedReads,elidedSpills;
+    unsigned long peak,workspace,nativeBytes,nativePeak,cachePages,cacheBytes,cacheLimit,hits,evictions,growthFailures;
+} Metrics;
 /* create!=0 requires a blank fixed range. Existing media must open with zero. */
 Tree *tree_open_device(const LPDevice *,int create,const char *method,const char *keyfile);
 Tree *tree_open(const char *path,int mapped);
@@ -84,7 +90,7 @@ int tree_dirty_base(Tree *,unsigned pages);
 unsigned tree_pressure(const Tree *,unsigned *dirty,int *spilled);
 typedef struct {
     unsigned keyBytes,valueBytes,dirtyPages,unitBytes,volumeBytes,limitBytes;
-    int framed,fixedMedia,largeVolume;
+    int framed,fixedMedia,largeVolume,spillSupported,spillEnabled;
 } TreeLimits;
 TreeLimits tree_limits(Tree *);
 int tree_space(Tree *,Space *);

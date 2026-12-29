@@ -39,6 +39,8 @@ native=(native/tree.c platform/host/binding.c "${libs[@]}")
 "$cc" "${flags[@]}" "${shared[@]}" "${native[@]}" -o "$out/regression/lp_native.so"
 "$cc" "${flags[@]}" -DLP_NATIVE -DLP_CRASH_TEST -DLP_FRAMES -DLP_HOST_TRANSFORMS \
     spec/runner.c "$out/lz4.o" "${native[@]}" "${lua[@]}" -o build/crash-runner
+"$cc" "${flags[@]}" -DLP_NATIVE -DLP_CRASH_TEST -DLP_FRAMES -DLP_HOST_TRANSFORMS \
+    -DLP_INTERNAL_RAM32 -DLP_RAM32_HOST_TEST spec/runner.c "$out/lz4.o" "${native[@]}" "${lua[@]}" -o "$out/crash-pool"
 for mode in regular pool; do
     dest=$out
     extra=(-DLP_FRAMES -DLP_HOST_TRANSFORMS)

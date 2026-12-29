@@ -30,7 +30,7 @@ if [[ ${LP_RAM32_SIM:-0} == 1 ]]; then
 fi
 if [[ ${LP_STUDY:-0} == 1 ]]; then
     deps=$PWD/build/study/deps
-    cp native/{lp_mbed_config.h,frames.inc,large.inc} "$app/"
+    cp native/{lp_mbed_config.h,frames.inc,large.inc,spill_buffer.inc} "$app/"
     cp "$deps"/lz4/lib/lz4.{c,h} "$app/"
     cp "$deps"/mbedtls/library/{aes,gcm,block_cipher,platform_util,constant_time}.c "$app/"
     for dir in library include; do

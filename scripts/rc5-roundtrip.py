@@ -1,7 +1,7 @@
-"""Verify shared RC5, 0.4, 0.5 and 0.6 store formats after `make host`.
+"""Verify shared RC5, 0.4, 0.5, 0.6 and 0.7 store formats after `make host`.
 
 RC5 cannot resume 0.4 bulk jobs or run streamed reaction rules. The fixture
-uses the legacy reaction journal and keeps 0.4 bulk edits atomic.
+uses the legacy reaction journal and keeps bulk edits atomic.
 """
 
 import os
@@ -11,8 +11,8 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_TAG = "v0.6.0"
-HISTORICAL_TAGS = ("v0.3.0rc5", "v0.4.0", "v0.5.0")
+CURRENT_TAG = "v0.7.0-beta.1"
+HISTORICAL_TAGS = ("v0.3.0rc5", "v0.4.0", "v0.5.0", "v0.6.0")
 DEPENDENCIES = ("build/lmdb", "build/study/deps/lz4", "build/study/deps/mbedtls")
 PROFILES = tuple((provider, "regression") for provider in ("file", "tree", "mapped", "sqlite", "lmdb")) + (
     ("tree", "pool"),

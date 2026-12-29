@@ -42,6 +42,33 @@ static void expect_zero(const void *bytes,size_t n) {
     const unsigned char *p=bytes;
     for (size_t i=0;i<n;i++) assert(p[i]==0);
 }
+static void spill_failures(void) {
+    Tree *t=setup(GROUP);
+    SpillBuffer *buffer=&pool.data.spills;
+    Frames frames={.sealed=1,.method=LZ4_PAGE,.spills=buffer};
+    unsigned char wire[SPILL_UNIT];
+    memset(wire,0xA5,sizeof wire);
+    t->wide=t->sealed=1;
+    t->limit=LARGE_MAX;
+    t->frames=&frames;
+    t->io=(Storage){.fd=-1};
+    unsigned id=56;
+    for (unsigned i=0;i<SPILL_SECTORS;i++)
+        assert(!spill_buffer_frame(t,buffer,id+i,wire,1));
+    assert(spill_buffer_frame(t,buffer,id+SPILL_SECTORS,wire,1)==-1);
+    assert(t->cause && !strcmp(t->cause,"PERSIST.IO"));
+    assert(t->stats.frameWrites==0 && t->stats.bufferedSpills==SPILL_SECTORS);
+    assert(spill_find(buffer,id)==0 && spill_find(buffer,id+SPILL_SECTORS)<0);
+    Page output;
+    memset(&output,0xA5,sizeof output);
+    assert(read_page(t,id,&output)==-1 && t->stats.bufferedReads==1);
+    expect_zero(&output,sizeof output);
+    tree_abort(t);
+    expect_zero(buffer,sizeof *buffer);
+    t->frames=NULL;
+    purge(t);
+    puts("PASS RAM32 deferred spill failure cleanup and rollback");
+}
 static void frame_failures(void) {
     Tree *t=setup(GROUP);
     Frames frames={0};
@@ -86,9 +113,10 @@ static void frame_failures(void) {
 }
 int main(void) {
     frame_failures();
+    spill_failures();
     for (unsigned pages=16;pages<=32;pages+=16) {
         Tree *t=setup(pages);
-        /* load_slot increments the read count before choosing the victim. */
+        /* The 64th storage read uses an ordinary CLOCK pass. */
         t->stats.reads=62;
         entry(t,5)->page.b[6]=0;
         entry(t,5)->recent=1;

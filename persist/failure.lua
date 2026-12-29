@@ -11,6 +11,7 @@ local categories={
     OUTCOME_UNKNOWN="unknown",RECOVERY_REQUIRED="unknown",COMMIT="io",
     INDEX_MAINTENANCE="busy",INDEX_REBUILD="plan",INDEX_REBUILD_STALE="stale",INDEX_LIMIT="capacity",INDEX_WORKSPACE="storage",
     INDEX_PROVIDER="plan",INDEX_EXISTS="schema",OVERSIZED="budget",
+    INDEX_CHECK="plan",INDEX_CHECK_STALE="stale",
     COLLECTION_OPTIONS="schema",COLLECTION_EXISTS="schema",UNKNOWN_COLLECTION="schema",
     MIGRATION="migration",VERIFY="migration"}
 function M.describe(err,ctx)

@@ -12,6 +12,7 @@ check:
 	luarocks lint lua-persist-0.4.0-1.rockspec
 	luarocks lint lua-persist-0.5.0-1.rockspec
 	luarocks lint lua-persist-0.6.0-1.rockspec
+	luarocks lint lua-persist-0.7.0beta1-1.rockspec
 	luarocks lint lua-persist-scm-1.rockspec
 
 test: check
@@ -232,7 +233,7 @@ sbom-check:
 rc5-roundtrip: host
 	bash -ec 'source platform/host/env.sh; python3 -B scripts/rc5-roundtrip.py'
 
-verify: regression recovery security04 sbom docs report-check
+verify: regression recovery security04 sbom docs report-check package-check tree-only
 	$(MAKE) sbom-check
 qualify:
 	bash platform/nuttx/qualify.sh
@@ -306,3 +307,11 @@ benchmark-index-rebuild: host
 	$(PYTHON) benchmarks/index-rebuild.py --profile ram32 --rows 10000 --output build/benchmarks/index-ram32.csv
 	$(PYTHON) benchmarks/index-rebuild.py --profile nor --rows 10000 --output build/benchmarks/index-nor.csv
 	$(PYTHON) benchmarks/index-rebuild.py --profile pc --rows 100000 --output build/benchmarks/index-pc.csv
+
+.PHONY: tree-only benchmark-indexed package-check
+package-check: host
+	bash platform/host/package07.sh
+tree-only:
+	bash platform/host/tree-only.sh
+benchmark-indexed: host
+	bash -ec 'source platform/host/env.sh; python3 -B benchmarks/compare07.py --output build/benchmarks/indexed-$$(date +%Y%m%d-%H%M%S) $(INDEX_ARGS)'
