@@ -1,6 +1,6 @@
 #import "style.typ": *
 #show: template.with("Developer guide", version: "0.7.0")
-See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.7.0.pdf")[0.7 development notes] for changes since 0.6.
+See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.7.0.pdf")[0.7.0 release notes] for changes since 0.6.
 
 = First live query
 
