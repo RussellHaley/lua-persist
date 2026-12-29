@@ -8,18 +8,27 @@ function M.open(path,opts)
     if opts.provider~="sqlite" and native.internalCacheLimit then
         assert(not opts.cachePages or opts.cachePages<=native.internalCacheLimit,"PERSIST.CACHE_LIMIT")
     end
-    local h=native.open(path,opts.provider,opts.compression,opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile),opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource)
-    if opts.dirtyPages~=nil then
-        local ok,err=pcall(h.dirtyLimit,h,opts.dirtyPages,opts.memory and (opts.memory.base or 0)//4096 or 0)
-        if not ok then h:close() error(err,0) end
+    local mode,compression=opts.provider,opts.compression
+    local key=opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile)
+    local cap,trim,merge,wide,legacy=opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource
+    local dirty,base,cache=opts.dirtyPages,opts.memory and (opts.memory.base or 0)//4096 or 0,opts.cachePages
+    local function openHandle()
+        local handle=native.open(path,mode,compression,key,cap,trim,merge,wide,legacy)
+        if dirty~=nil then
+            local ok,err=pcall(handle.dirtyLimit,handle,dirty,base)
+            if not ok then handle:close() error(err,0) end
+        end
+        if cache then
+            if not handle.cacheLimit then handle:close() error("PERSIST.CACHE_PROVIDER") end
+            handle:cacheLimit(cache)
+        end
+        return handle
     end
-    if opts.cachePages then
-        if not h.cacheLimit then h:close() error("PERSIST.CACHE_PROVIDER") end
-        h:cacheLimit(opts.cachePages)
-    end
+    local h=openHandle()
     local guarded=opts.encryption and opts.encryption.keyRef
     local active
-    local env={compact=native.compact,compactFloat=native.compactFloat,largeWindows=native.largeWindows}
+    local env={compact=native.compact,compactFloat=native.compactFloat,
+        largeWindows=native.largeWindows,indexRoutes=native.indexRoutes}
     if guarded then
         function env:checkKey() h:authorize() end
     end
@@ -45,12 +54,34 @@ function M.open(path,opts)
             function env:compactStep(budget) return h:compactStep(budget) end
         end
         if h.cacheLimit then
-            function env:cacheLimit(pages,purge) h:cacheLimit(pages,purge) end
+            function env:cacheLimit(pages,purge)
+                h:cacheLimit(pages,purge)
+                cache=pages
+            end
         end
         function env:space() return h:space() end
+        if h.indexLimit then
+            function env:indexLimit(bytes) h:indexLimit(bytes,trim or 0) end
+            if h.indexFree then function env:indexFree() return h:indexFree() end end
+            -- A maintenance workspace can borrow the one native RAM32 pool.
+            -- Lua collection codecs survive while the native owner is closed.
+            function env:indexYield(fn)
+                assert(h and not active,"PERSIST.BUSY")
+                local closed=h:syncAndClose()
+                h=nil
+                if not closed then error("PERSIST.CLOSE",0) end
+                local ok,result=pcall(fn)
+                local reopened,handle=pcall(openHandle)
+                if not reopened then error(handle,0) end
+                h=handle
+                if not ok then error(result,0) end
+                return result
+            end
+            function env:indexHandleOpen() return h~=nil end
+        end
     end
     function env:metrics() return h:metrics() end
-    function env:close() assert(not active) h:close() end
+    function env:close() assert(not active) if h then h:close() end end
     -- One method set per open handle. Never recycle an expired transaction.
     local methods={}
     local mt={__index=methods}

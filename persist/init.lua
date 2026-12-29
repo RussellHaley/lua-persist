@@ -188,6 +188,7 @@ function P.open(path,opts)
     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
     db.scope=opts.scope or ""
     db.provider=type(provider)=="string" and provider or "custom"
+    db.indexEncrypted=opts.encryption~=nil
     db.format=db.binary and "LuaPersist/3" or "LuaPersist/2"
     db.journal=opts.journal==true
     db.compactJournal=opts.compactJournal==true
@@ -229,7 +230,12 @@ function P.open(path,opts)
             assert(not t:cursor("",false)(),"PERSIST.FOREIGN_STORE")
             return 0
         end
-        assert(t:get("format")==db.format,"PERSIST.FORMAT")
+        local format=t:get("format")
+        assert(format==db.format or format==db.format.."+index1" or format==db.format.."+index2","PERSIST.FORMAT")
+        if format~=db.format then
+            db.indexCatalog=true
+            db.indexRebuilding=t:get("!index-rebuild")~=nil or t:get("!index-workspace")~=nil
+        end
         local n=tonumber(s)
         assert(math.type(n)=="integer" and n>=0,"PERSIST.REVISION")
         return n
@@ -304,6 +310,7 @@ local function configureCollection(db,name,opts)
                 spec.prefix="z"..c.tag..string.char(i)
                 spec.squeeze=require("persist.ranges").squeeze
             else spec.prefix="y"..c.tag..codec.key(spec.name) end
+            spec.originalPrefix=spec.prefix
         end
     end
     if db.policy then db.policy.indexes(c,"declare") end
@@ -315,6 +322,10 @@ local function configureCollection(db,name,opts)
         end
     end
     return c
+end
+
+function DB:_configureIndexCollection(name,options)
+    return configureCollection(self,name,options)
 end
 
 local function catalogTag(db,t,name)
@@ -338,6 +349,7 @@ local function catalogSchema(db,t,name)
 end
 
 local function bindCollection(db,c)
+    if db.indexCatalog then c:_loadIndexRoutes() end
     db.collections[c.name]=c
     if c.slot then db.slots[c.slot]=c.name end
     return c
@@ -405,11 +417,84 @@ local function key(c,id)
     assert(type(id)=="number" or type(id)=="string","PERSIST.ID")
     return c.prefix..c.key(id)
 end
-local function indexKey(c,field,value,suffix)
-    return c.indexPrefix..(c.indexTags and c.indexTags[field] or codec.key(field))..c.key(value)..suffix
+function C:_originalIndex(field)
+    return self.indexPrefix..(self.indexTags and self.indexTags[field] or codec.key(field))
 end
-local function compoundKey(c,spec,row,suffix)
-    local k=spec.prefix
+function C:_secondary(field)
+    return self.indexRoutes and self.indexRoutes[field] or self:_originalIndex(field)
+end
+function C:_routeIndex(field,spec,prefix)
+    if spec then spec.prefix=prefix
+    else
+        self.indexRoutes=self.indexRoutes or {}
+        local previous=self:_secondary(field)
+        self.indexRoutes[field]=prefix
+        if self.cover then
+            if not self.coverRoutes then
+                self.coverRoutes={}
+                for name,cover in pairs(self.cover) do
+                    local route=name==field and previous or self:_secondary(name)
+                    self.coverRoutes[route]=cover
+                end
+            end
+            if self.cover[field] then
+                self.coverRoutes[previous]=nil
+                self.coverRoutes[prefix]=self.cover[field]
+            end
+        end
+        if self.directField==field then
+            self.directIndexTag=nil
+            if self.db.env.indexRoutes then
+                self.directIndexTag=prefix:sub(1,1)=="X" and "X"..prefix:sub(4,4) or prefix:sub(4,4)
+            elseif prefix~=self:_originalIndex(field) then self.direct=false end
+        end
+    end
+end
+local function route(t,c,original)
+    local raw=t:get("!"..original)
+    if not raw then return original end
+    local family=original:sub(1,1)
+    if raw=="1" then return family:upper()..original:sub(2) end
+    assert(#raw==#original and raw:sub(2,1+#c.tag)==c.tag
+        and raw:sub(1,1):lower()==family,"PERSIST.SCHEMA")
+    if family=="z" or (family=="x" and c.binary) then
+        assert(raw:byte(4)>0 and raw:byte(4)<255,"PERSIST.SCHEMA")
+    else
+        assert(raw:sub(2)==original:sub(2),"PERSIST.SCHEMA")
+    end
+    return raw
+end
+function C:_loadIndexRoutes()
+    self.db:_read(function(t)
+        for field in pairs(self.indexes) do
+            local original=self:_originalIndex(field)
+            local active=route(t,self,original)
+            if active~=original then self:_routeIndex(field,nil,active) end
+        end
+        for _,spec in ipairs(self.compounds or {}) do
+            spec.prefix=route(t,self,spec.originalPrefix)
+        end
+    end)
+    if self.cover and self.indexRoutes then
+        -- Compile from the final routes, since two fields can exchange tags.
+        self.coverRoutes={}
+        for field,cover in pairs(self.cover) do self.coverRoutes[self:_secondary(field)]=cover end
+    end
+end
+local function indexKey(c,field,value,suffix)
+    return c:_secondary(field)..c.key(value)..suffix
+end
+local function coverForKey(c,k)
+    if c.coverRoutes then return c.coverRoutes[k:sub(1,4)] end
+    local kind=k:byte()
+    if c.coverTags and (kind==120 or kind==88) then return c.coverTags[k:sub(4,4)] end
+end
+local function compactReference(k,id)
+    local kind=k:byte()
+    return (kind==122 or kind==90) and type(id)=="number"
+end
+local function compoundKey(c,spec,row,suffix,prefix)
+    local k=prefix or spec.prefix
     for _,f in ipairs(spec.fields) do
         local v=c.key(row[f])
         k=k..(spec.squeeze and spec.squeeze(v) or v)
@@ -418,6 +503,17 @@ local function compoundKey(c,spec,row,suffix)
     assert(#k<=256,"PERSIST.KEY_LIMIT")
     return k
 end
+function C:_buildIndexEntry(field,spec,prefix,row,primaryKey)
+    local suffix=primaryKey:sub(#self.prefix+1)
+    local ref=self.binary and suffix or primaryKey
+    if spec then
+        return compoundKey(self,spec,row,suffix,prefix),
+            spec.compact and type(row.id)=="number" and "" or ref
+    end
+    local cover=self.cover and self.cover[field]
+    return prefix..self.key(row[field])..suffix,cover and cover.value(row,ref) or ref
+end
+
 local function indexKeys(c,row)
     local keys,suffix={},c.key(row.id)
     for field in pairs(c.indexes) do
@@ -464,8 +560,8 @@ function C:_verifyEntries(row)
     return self.db:_read(function(t)
         for _,k in ipairs(keys) do
             local ref=self.binary and pk:sub(4) or pk
-            local cover=self.coverTags and k:byte()==120 and self.coverTags[k:sub(4,4)]
-            if k:byte()==122 and type(row.id)=="number" then ref="" end
+            local cover=coverForKey(self,k)
+            if compactReference(k,row.id) then ref="" end
             assert(t:get(k)==(cover and cover.value(row,ref) or ref),"PERSIST.VERIFY")
         end
         return #keys
@@ -520,8 +616,8 @@ function C:preflight(row)
         local ref=self.binary and k:sub(4) or k
         measure(k,self.encode({data=row,rev=2147483647}))
         for _,ik in ipairs(indexKeys(self,row)) do
-            local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
-            local value=ik:byte()==122 and type(row.id)=="number" and "" or ref
+            local cover=coverForKey(self,ik)
+            local value=compactReference(ik,row.id) and "" or ref
             measure(ik,cover and cover.value(row,ref) or value)
         end
     end
@@ -714,7 +810,7 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
                 end
                 db.bound[self]=true
             end
-            t:stage(self.encode,nextRow,k,self.indexTags[field],data[field])
+            t:stage(self.encode,nextRow,k,self.directIndexTag or self.indexTags[field],data[field])
             if pending.id~=nil then pending.after=true end
             return nextRow.rev
         end
@@ -735,7 +831,7 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
         if old then
             for i,ik in ipairs(indexKeys(self,old.data)) do
                 if indexes and ik==indexes[i] then
-                    local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+                    local cover=coverForKey(self,ik)
                     if not cover or not cover.changed(old.data,data) then
                         indexes[i]=false
                     end
@@ -753,17 +849,16 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
                 scratch.bound=true
                 local ref=self.binary and k:sub(4) or k
                 for field in pairs(self.indexes) do
-                    local tag=self.indexTags and self.indexTags[field] or codec.key(field)
-                    local ik=self.indexPrefix..tag..self.key(data[field])..(self.binary and ref or self.key(id))
+                    local ik=indexKey(self,field,data[field],self.binary and ref or self.key(id))
                     local cover=self.cover and self.cover[field]
                     t:put(ik,cover and cover.value(data,ref) or ref)
                 end
             else
                 for _,ik in ipairs(indexes) do
                     if ik then
-                        local cover=self.coverTags and ik:sub(1,1)=="x" and self.coverTags[ik:sub(4,4)]
+                        local cover=coverForKey(self,ik)
                         local ref=self.binary and k:sub(4) or k
-                        if ik:byte()==122 and type(id)=="number" then ref="" end
+                        if compactReference(ik,id) then ref="" end
                         t:put(ik,cover and cover.value(data,ref) or ref)
                     end
                 end
@@ -864,8 +959,9 @@ function C:_save(data,rev)
     return self:_stage(data.id,data,"update",rev)
 end
 
-function DB:_write(fn,job,catalogOnly)
+function DB:_write(fn,job,catalogOnly,indexMaintenance)
     assert(not self.legacySource,"PERSIST.DENIED")
+    assert(not self.indexRebuilding or indexMaintenance,"PERSIST.INDEX_MAINTENANCE")
     assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
     assert(not self.dispatching or job,"PERSIST.READ_ONLY")
     assert(not self.blocked,"PERSIST.RECOVERY_REQUIRED")
@@ -892,7 +988,7 @@ function DB:_write(fn,job,catalogOnly)
         local events=self:_reserve(self.pendingRows,job)
         if self.tallies then require("persist.counts").flush(self) end
         if not catalogOnly then self:_journalBatch(t,events,job) end
-        if self.revision==0 then t:put("format",self.format) end
+        if self.revision==0 then t:put("format",indexMaintenance and self.format.."+index2" or self.format) end
         t:put("revision",tostring(self.revision+1))
         if self.policy then self.policy.live(self,"commit") end
         if self.env.checkKey then self.env:checkKey() end
@@ -908,6 +1004,12 @@ function DB:_write(fn,job,catalogOnly)
     self.bound,self.tallies=nil,nil
     self.writer,self.pendingRows,self.activeRule,self.failed=nil,nil,nil,nil
     if not ok then
+        -- Native capacity failures occur before root publication. The native
+        -- binding reports a failed publication barrier as OUTCOME_UNKNOWN.
+        if indexMaintenance and self.env.indexLimit and capture and capture.certainty=="unknown"
+            and type(result)=="string" and result:match("PERSIST%.CAPACITY$") then
+            capture.certainty="aborted"
+        end
         if capture and capture.certainty=="unknown" then
             self.blocked=true
             if self.env.lastCause then capture.cause=self.env:lastCause() end
@@ -936,6 +1038,7 @@ end
 function DB:transaction(fn) return self:_write(fn) end
 -- Called by the owner's idle scheduler. True means this pass is complete.
 function DB:compactStep(budget)
+    assert(not self.indexRebuilding,"PERSIST.INDEX_MAINTENANCE")
     assert(not self.closed and not self.writer and not self.reading and not self.dispatching,"PERSIST.BUSY")
     assert(self.env.compactStep,"PERSIST.SPACE_PROVIDER")
     assert(budget==nil or (math.type(budget)=="integer" and budget>=1 and budget<=32),"PERSIST.COMPACT_BUDGET")

@@ -9,6 +9,8 @@ local categories={
     SECURITY_PROFILE="plan",SECURITY_UNAVAILABLE="denied",
     STALE="stale",TOKEN="stale",DENIED="denied",SCHEMA="schema",
     OUTCOME_UNKNOWN="unknown",RECOVERY_REQUIRED="unknown",COMMIT="io",
+    INDEX_MAINTENANCE="busy",INDEX_REBUILD="plan",INDEX_REBUILD_STALE="stale",INDEX_LIMIT="capacity",INDEX_WORKSPACE="storage",
+    INDEX_PROVIDER="plan",INDEX_EXISTS="schema",OVERSIZED="budget",
     COLLECTION_OPTIONS="schema",COLLECTION_EXISTS="schema",UNKNOWN_COLLECTION="schema",
     MIGRATION="migration",VERIFY="migration"}
 function M.describe(err,ctx)

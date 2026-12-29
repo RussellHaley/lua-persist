@@ -47,16 +47,18 @@ end
 local function primary(c,id) return c.prefix..scalar(id,c.binary) end
 
 -- Construct covering payload independently from the writer's cover encoder.
-local function coverValue(c,field,row,ref)
+local function coverEncoder(c,field)
     local schema=codec.decode(c.schema)
-    local extra=schema.cover[field]
     local wanted={[field]=true}
-    for _,f in ipairs(extra) do wanted[f]=true end
-    local present,bits,parts=0,0,{}
-    local i=0
+    for _,f in ipairs(schema.cover[field]) do wanted[f]=true end
+    local fields={}
     for _,def in ipairs(schema.fields) do
-        if wanted[def[1]] then
-            i=i+1
+        if wanted[def[1]] then fields[#fields+1]=def end
+    end
+    local version=schema.version
+    return function(row,ref)
+        local present,bits,parts=0,0,{}
+        for i,def in ipairs(fields) do
             local v=row[def[1]]
             if v~=nil then
                 present=present | (1<<(i-1))
@@ -67,31 +69,42 @@ local function coverValue(c,field,row,ref)
                 else parts[#parts+1]=string.pack(">s2",v) end
             end
         end
+        return string.pack(">s2",ref)..string.pack(">Bi4I2I2",version,1,present,bits)..table.concat(parts)
     end
-    return string.pack(">s2",ref)..string.pack(">Bi4I2I2",schema.version,1,present,bits)..table.concat(parts)
 end
+
+function M._indexEncoder(c,field,spec,prefix)
+    local cover=c.cover and c.cover[field] and coverEncoder(c,field)
+    return function(row)
+        local suffix=scalar(row.id,c.binary)
+        local ref=c.binary and suffix or c.prefix..suffix
+        if not spec then
+            return prefix..scalar(row[field],c.binary)..suffix,cover and cover(row,ref) or ref
+        end
+        local key=prefix
+        for _,part in ipairs(spec.fields) do
+            local encoded=scalar(row[part],c.binary)
+            key=key..(spec.compact and dense(encoded) or encoded)
+        end
+        return key..suffix,spec.compact and type(row.id)=="number" and "" or ref
+    end
+end
+M._primaryId=idOf
+
 local function entries(c,row)
     local result={}
-    local pk=primary(c,row.id)
-    local ref=c.binary and pk:sub(#c.prefix+1) or pk
     for field in pairs(c.indexes) do
         local tag=c.indexTags and c.indexTags[field] or scalar(field,false)
-        local k="x"..c.tag..tag..scalar(row[field],c.binary)..scalar(row.id,c.binary)
-        result[#result+1]={k,c.cover and c.cover[field] and coverValue(c,field,row,ref) or ref}
+        local prefix=(c.indexRoutes and c.indexRoutes[field]) or ("x"..c.tag..tag)
+        result[#result+1]={M._indexEncoder(c,field,nil,prefix)(row)}
     end
-    for i,s in ipairs(c.compounds or {}) do
-        local k=s.compact and ("z"..c.tag..string.char(i)) or ("y"..c.tag..scalar(s.name,false))
-        for _,field in ipairs(s.fields) do
-            local part=scalar(row[field],c.binary)
-            k=k..(s.compact and dense(part) or part)
-        end
-        k=k..scalar(row.id,c.binary)
-        result[#result+1]={k,s.compact and type(row.id)=="number" and "" or ref}
+    for _,spec in ipairs(c.compounds or {}) do
+        result[#result+1]={M._indexEncoder(c,spec.name,spec,spec.prefix)(row)}
     end
     return result
 end
 local function idle(db)
-    assert(db.provider~="custom" and db.provider~="memory" and db.seek and not db.policy and not db.journal
+    assert(db.provider~="custom" and db.provider~="memory" and db.seek and not db.policy and not db.journal and not db.indexRebuilding
         and not (db.closed or db.writer or db.reading or db.dispatching or db.blocked)
         and #db.queue==0 and not next(db.rules) and not next(db.subs),"PERSIST.MIGRATION")
 end
@@ -174,7 +187,7 @@ function M.step(source,target,generation,budget,links)
                 and math.type(state.pass)=="integer" and state.pass>=1 and state.pass<=2
                 and math.type(state.count)=="integer" and state.count>=0
                 and math.type(state.expected)=="integer" and state.expected>=0
-                and math.type(state.ns)=="integer" and state.ns>=1 and state.ns<=4,
+                and math.type(state.ns)=="integer" and state.ns>=1 and state.ns<=7,
                 "PERSIST.MIGRATION")
             return state
         end
@@ -286,7 +299,7 @@ function M.step(source,target,generation,budget,links)
             s.phase,s.key="links",nil
         elseif s.phase=="extra" or s.phase=="index" then
             catalog(db,c)
-            local prefixes=s.phase=="extra" and {"r"} or {"x","y","z"}
+            local prefixes=s.phase=="extra" and {"r"} or {"x","y","z","X","Y","Z"}
             db:_read(function(t)
                 while s.ns<=#prefixes do
                     local prefix=prefixes[s.ns]
@@ -394,7 +407,7 @@ function M.audit(source,target,generation,budget,links,checkpoint)
                 end
             end)
         elseif s.phase=="extra" or s.phase=="index" then
-            local prefixes=s.phase=="extra" and {"r"} or {"x","y","z"}
+            local prefixes=s.phase=="extra" and {"r"} or {"x","y","z","X","Y","Z"}
             db:_read(function(t)
                 local prefix=prefixes[s.ns]
                 local k,v=t:seek(s.key or prefix,false,s.key~=nil)

@@ -104,7 +104,7 @@ local function plan(q)
             if f.field=="id" then index,prefix="id",c.prefix..f.key break end
             if c.indexes[f.field] then
                 index=f.field
-                prefix=c.indexPrefix..(c.indexTags and c.indexTags[index] or codec.key(index))..f.key
+                prefix=c:_secondary(index)..f.key
                 break
             end
         end
@@ -155,11 +155,11 @@ local function plan(q)
     for _,f in ipairs(filters) do
         if not order and f.field and c.indexes[f.field] then
             local field=f.field
-            option(field,c.indexPrefix..(c.indexTags and c.indexTags[field] or codec.key(field)),{field,"id"},true)
+            option(field,c:_secondary(field),{field,"id"},true)
         end
     end
     if order and c.indexes[order] then
-        option(order,c.indexPrefix..(c.indexTags and c.indexTags[order] or codec.key(order)),{order,"id"},true)
+        option(order,c:_secondary(order),{order,"id"},true)
     end
     for _,spec in ipairs(c.compounds or {}) do
         local fields={table.unpack(spec.fields)}

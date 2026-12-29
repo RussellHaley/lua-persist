@@ -243,3 +243,24 @@ An optimized update must preserve primary order, callback isolation, no-op revis
 == 0.5.0 catalog
 
 A successful create persists even an empty collection. A failed create publishes no partial catalog entry under an aborted transaction. A lookup loads an existing schema and leaves the revision unchanged. Both classic and binary schemas created by older versions remain readable without a redeclaration. Restricted requests can look up approved existing collections and cannot provision the catalog.
+
+
+= Offline secondary index maintenance
+
+Require an exclusive trusted maintenance owner, configurable row and byte
+budgets, and a durable cursor committed with each batch. Keep the previous
+index route until an independent scan verifies candidate keys, values and
+cardinality. Commit cutover atomically and reclaim the retired index in
+bounded steps. Verify reopen before and after publication, cancellation,
+write fencing and post-cutover mutations. Compare direct and sorted
+batches on matched encrypted images. Record engine traffic, device model
+writes and erases, downtime and RAM independently.
+
+Add, change, drop and rebuild share a maintenance API. The existing
+database is the default and the final home of the index. An optional
+workspace holds only candidate index entries and keeps a durable job
+binding. Commit workspace data before the source checkpoint. Check both
+volumes before starting and enforce the native file ceilings on each
+step. Pause on definite capacity exhaustion and retain the committed
+cursor. Test growth pauses, workspace reopen, callback failures, and
+power loss before and after atomic catalog publication on both paths.

@@ -24,6 +24,12 @@ for provider in tree sqlite; do
     "$tmp/runner" spec/cost/layout.lua "$provider" "$tmp/layout-$provider"
     "$tmp/runner" spec/cost/count.lua "$provider" "$tmp/count-$provider"
     "$tmp/runner" spec/sdk/contract.lua "$provider" "$tmp/sdk-$provider" binary
+    "$tmp/runner" spec/sdk/index-rebuild.lua "$provider" "$tmp/index-$provider" binary
+    if [[ $provider == tree ]]; then
+        for location in database workspace alternating; do
+            "$tmp/runner" spec/sdk/index-package.lua "$tmp/index-package-$location" - "$location"
+        done
+    fi
     for layout in classic binary; do
         "$tmp/runner" spec/sdk/floats.lua "$provider" "$tmp/floats-$provider-$layout" "$layout"
     done

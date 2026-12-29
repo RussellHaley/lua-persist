@@ -32,6 +32,15 @@ case "$1" in
             lua spec/sdk/bulk04.lua "$provider" "build/bulk-$provider"
             lua spec/sdk/update04.lua "$provider" "build/update-$provider"
         done
+        for provider in tree mapped sqlite lmdb; do
+            for layout in classic binary; do
+                lua spec/sdk/index-rebuild.lua "$provider" "build/index-$provider-$layout" "$layout"
+            done
+        done
+        lua spec/sdk/tuner.lua tree build/tuner-db
+        for location in database workspace; do
+            lua spec/sdk/index-package.lua "build/index-package-$location" - "$location"
+        done
         for provider in tree mapped; do
             lua spec/sdk/spill.lua "$provider" "build/spill-$provider"
         done
@@ -56,6 +65,43 @@ case "$1" in
             test "$status" -eq 82
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key recover
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/spill04-encrypted.lua "build/spill-$mod" build/key
+            for location in database alternating; do
+                LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-package.lua "build/index-package-$mod-$location" build/key "$location"
+            done
+            for phase in verify cleanup; do
+                status=0
+                LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-rebuild.lua tree "build/index-$mod-$phase" binary build/key "exit-$phase" || status=$?
+                test "$status" -eq 83
+                LUA_CPATH="./build/$mod/?.so" lua spec/sdk/index-rebuild.lua tree "build/index-$mod-$phase" binary build/key "$phase"
+            done
+        done
+        for boundary in PAGES ROOT; do
+            file="build/index-cutover-$boundary"
+            build/crash-runner spec/sdk/index-rebuild.lua tree "$file" binary build/key prepare-cutover
+            status=0
+            env "LP_STOP_$boundary=1" build/crash-runner spec/sdk/index-rebuild.lua tree "$file" binary build/key cutover || status=$?
+            if [[ $boundary == PAGES ]]; then phase=verify; test "$status" -eq 81
+            else phase=cleanup; test "$status" -eq 82; fi
+            build/crash-runner spec/sdk/index-rebuild.lua tree "$file" binary build/key "$phase"
+        done
+        for location in database workspace alternating; do
+            for boundary in PAGES ROOT; do
+                file="build/index-package-$location-$boundary"
+                build/crash-runner spec/sdk/index-package.lua "$file" build/key "$location" prepare
+                status=0
+                env "LP_STOP_$boundary=1" build/crash-runner spec/sdk/index-package.lua "$file" build/key "$location" cutover || status=$?
+                if [[ $boundary == PAGES ]]; then phase=pages; test "$status" -eq 81
+                else phase=root; test "$status" -eq 82; fi
+                build/crash-runner spec/sdk/index-package.lua "$file" build/key "$location" "$phase"
+            done
+        done
+        for location in workspace alternating; do
+            file="build/index-package-replay-$location"
+            build/crash-runner spec/sdk/index-package.lua "$file" build/key "$location" prepare-workspace
+            status=0
+            LP_STOP_ROOT=1 build/crash-runner spec/sdk/index-package.lua "$file" build/key "$location" cutover || status=$?
+            test "$status" -eq 82
+            build/crash-runner spec/sdk/index-package.lua "$file" build/key "$location" workspace-replay
         done
         for mode in classic encrypted; do
             UBSAN_OPTIONS=halt_on_error=1 build/storage04 "build/storage-$mode" "$mode" build/key

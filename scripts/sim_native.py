@@ -28,6 +28,10 @@ if __name__=="__main__":
             run(work,f"cost/layout.lua {engine} /data/dense-{engine}")
             run(work,f"cost/count.lua {engine} /data/count-{engine} binary")
             run(work,f"sdk/contract.lua {engine} /data/sdk-{engine} binary")
+            run(work,f"sdk/index-rebuild.lua {engine} /data/index-{engine} binary")
+            if engine=="tree":
+                for location in ("database","alternating"):
+                    run(work,f"sdk/index-package.lua /data/index-package-{location} - {location}")
             run(work,f"run.lua {engine} /data/{engine}")
             run(work,f"footprint/check.lua {engine} /data/features-{engine}")
             if engine=="tree": run(work,"reclaim/check.lua tree /data/reclaim")

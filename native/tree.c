@@ -23,6 +23,10 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#if !defined(__NuttX__) && (defined(__APPLE__) || defined(__linux__) || defined(__FreeBSD__))
+#include <sys/statvfs.h>
+#define LP_STATVFS 1
+#endif
 #ifndef __NuttX__
 #include <sys/mman.h>
 #endif
@@ -1257,6 +1261,7 @@ int tree_limit(Tree *t,unsigned bytes,unsigned threshold) {
     if (limit<(t->wide?80u:5u) || limit>max || bytes%unit || t->nd ||
         storage_size(&t->io,&extent) || extent>(limit*unit)) return -1;
     t->limit=limit;
+    if (t->hint>=limit) t->hint=2;
     t->threshold=threshold;
     return 0;
 }
@@ -1267,6 +1272,19 @@ static unsigned protected_end(Tree *t,unsigned units) {
 #endif
     while (units>2 && !t->state[units-1]) units--;
     return units;
+}
+int tree_filesystem_free(Tree *t,unsigned *bytes) {
+#ifdef LP_STATVFS
+    struct statvfs st;
+    if (!t || fixed(&t->io) || fstatvfs(t->io.fd,&st) || !st.f_frsize) return -1;
+    uint64_t block=st.f_frsize, count=st.f_bavail;
+    if (count>UINT32_MAX/block) *bytes=UINT32_MAX;
+    else *bytes=(unsigned)(count*block);
+    return 0;
+#else
+    (void)t; (void)bytes;
+    return -1;
+#endif
 }
 int tree_space(Tree *t,Space *s) {
     if (!t || !s) return -1;

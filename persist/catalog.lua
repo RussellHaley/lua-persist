@@ -3,7 +3,7 @@
 local codec=require("persist.codec")
 local M={}
 
-local function schemaOptions(db,tag,raw)
+function M.schemaOptions(db,tag,raw)
     local data=codec.decode(raw)
     assert(type(data)=="table","PERSIST.SCHEMA")
     local options,indexes={},data
@@ -37,7 +37,7 @@ function M.lookup(self,name,catalogSchema,configureCollection,bindCollection)
     local c=self:_read(function(t)
         local tag,raw=catalogSchema(self,t,name)
         if not tag then return end
-        local collection=configureCollection(self,name,schemaOptions(self,tag,raw))
+        local collection=configureCollection(self,name,M.schemaOptions(self,tag,raw))
         assert(collection.tag==tag and collection.schema==raw,"PERSIST.SCHEMA")
         return collection
     end)

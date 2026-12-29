@@ -24,6 +24,9 @@ static int finish(lua_State *L) {
 static int usage(lua_State *L) {
     memory(peak,luaL_checkinteger(L,1),luaL_checkinteger(L,2)); return 0;
 }
+#ifdef LP_INDEX_NOR
+void index_device_install(lua_State *L);
+#endif
 int main(int argc,char **argv) {
 #if LUA_VERSION_NUM >= 505
     lua_State *L=lua_newstate(track,NULL,1234567);
@@ -32,6 +35,9 @@ int main(int argc,char **argv) {
 #endif
     assert(L);
     luaL_openlibs(L);
+#ifdef LP_INDEX_NOR
+    index_device_install(L);
+#endif
     lua_register(L,"clock_ns",clock_ns);
     lua_register(L,"record_time",record);
     lua_register(L,"finish_time",finish);

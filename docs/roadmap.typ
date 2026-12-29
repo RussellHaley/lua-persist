@@ -3,13 +3,13 @@
 = LuaPersist development priorities
 #note[*Current baseline.* The working SDK includes explicit catalog creation, lookup-only collection access, observable queries, durable reactions, bulk operations, an offline collection rebuild, checked native shutdown and the optional 32-page LPS3 pool. The milestones below describe proposed work. The handset controls its own pinned releases.]
 
-See #link("transactions04.pdf")[bulk transactions and recovery] for the 0.4.0 API. See `release-0.5.0.typ` for the strict catalog migration. For historical API discussion and the parked index design, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
+See #link("transactions04.pdf")[bulk transactions and recovery] for the 0.4.0 API. See `release-0.5.0.typ` for the strict catalog migration. For historical API discussion and the earlier index design, see the #link("api-handoff.pdf")[LuaPersist API handoff] (`docs/api-handoff.typ`).
 
 == 1. Read performance and memory
 Measure random p95 alongside median reads, cache misses and elapsed time for the whole sequence. Separate index traversal, decryption, decompression, Lua materialization and result validation. Compare latest-20 windows, projections, indexed lookups and bulk reads at several sizes. Report retained memory and collection costs. Keep provider semantics and authorization checks intact.
 
 == 2. Index management
-The first release provides frozen-source, single-collection replacement with bounded checkpoints and independent verification. See the offline maintenance report and developer contract. The host owns authority, activation and retirement.
+The development SDK supports resumable offline add, change, drop and rebuild for secondary indexes, with an optional workspace. See #link("index-rebuild.pdf")[Offline index maintenance]. Frozen-source generation replacement supports primary schema changes and relocation. The host owns exclusive access, activation and retirement. Online index changes need a write-coordination contract.
 
 == 3. Memory hardening
 Trusted idle retirement, wiping of detached encrypted cache slots, and clearing of buffers on framed I/O failure are implemented. Next audit remaining native stack temporaries, and retire outstanding results and autosave buffers at their owners. Sensitive now has an opt-in bounded native runtime and two selectable collectors. See `docs/sensitive04.typ` for the 0.4 allocator and host budget sweep. Qualify RAM placement, worst-case operations and latency on the intended board before handset adoption. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.

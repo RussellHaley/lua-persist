@@ -95,7 +95,7 @@ local function plan(q)
         index=q.order.field
         if index~="id" then
             assert(c.indexes[index],"PERSIST.NO_ORDER_INDEX")
-            prefix=c.indexPrefix..(c.indexTags and c.indexTags[index] or codec.key(index))
+            prefix=c:_secondary(index)
         end
     else
         for _,f in ipairs(q.filters or empty) do
@@ -105,7 +105,7 @@ local function plan(q)
                 break
             elseif c.indexes[f.field] then
                 index=f.field
-                prefix=c.indexPrefix..(c.indexTags and c.indexTags[index] or codec.key(index))..f.key
+                prefix=c:_secondary(index)..f.key
                 break
             end
         end
@@ -124,8 +124,12 @@ local function equality(q,c)
     return f and not q.order and f.field and c.indexes[f.field]
         and (q.projection==nil or type(q.projection)=="string")
 end
+local function nativeIndex(c)
+    return not c.indexRoutes or c.db.env.indexRoutes
+end
 local function fast(q,c)
-    return not c.db.policy and c.read and c.db.env.lookup and not c.db.writer and equality(q,c)
+    return not c.db.policy and c.read and c.db.env.lookup and not c.db.writer
+        and nativeIndex(c) and equality(q,c)
 end
 
 local function explain(self)
@@ -212,7 +216,7 @@ end
 function Q:toTable()
     local c=self.base or self
     if not c.db.policy and not advanced(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
-        and not self.filters and self.order and self.order.field~="id"
+        and nativeIndex(c) and not self.filters and self.order and self.order.field~="id"
         and (not self.projection or type(self.projection)=="string") then
         local prefix,index,reverse=plan(self)
         local spec,covered=coverage(c,index,self.projection)
@@ -231,7 +235,7 @@ function Q:first()
     if not advanced(self) and self.limit~=0 and fast(self,c) then
         local f=self.filters[1]
         local index=f.field
-        local prefix=c.indexPrefix..c.indexTags[index]..f.key
+        local prefix=c:_secondary(index)..f.key
         local spec,covered=coverage(c,index,self.projection)
         return c.db:_read(function()
             return c.db.env:lookup(prefix,covered and spec.read or c.read,self.projection,
