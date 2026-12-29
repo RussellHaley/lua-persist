@@ -57,7 +57,7 @@ Ordinary inserts, updates and deletes maintain secondary KV entries in the same 
 
 The existing offline workflow freezes the source and builds a separate candidate with the desired schema. Copying primary rows into the candidate creates all its index entries. After verification the host switches to the candidate and retains the original for rollback. It does not copy the candidate back. The verified maintenance helper is single-collection only. A whole-store replacement for a database with many collections must include every collection. Recopying hundreds of collections for an index change is too costly as a routine workflow.
 
-The development SDK groups offline add, change, drop and rebuild in one package. It publishes one verified definition and route at a time, then reclaims entries in bounded steps. An optional workspace stages candidate entries on another drive. See #link("index-rebuild.pdf")[Offline index maintenance].
+LuaPersist groups offline add, change, drop and rebuild in one package. It publishes one verified definition and route at a time, then reclaims entries in bounded steps. An optional workspace stages candidate entries on another drive. See #link("index-rebuild.pdf")[Offline index maintenance].
 
 = Verification and evidence
 

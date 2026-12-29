@@ -37,7 +37,6 @@ case "$1" in
                 lua spec/sdk/index-rebuild.lua "$provider" "build/index-$provider-$layout" "$layout"
             done
         done
-        lua spec/sdk/tuner.lua tree build/tuner-db
         for location in database workspace; do
             lua spec/sdk/index-package.lua "build/index-package-$location" - "$location"
         done

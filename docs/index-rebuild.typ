@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Offline secondary index maintenance", version: "Development")
+#show: template.with("Offline secondary index maintenance", version: "0.6.0")
 
 = Operate on a secondary index
 
