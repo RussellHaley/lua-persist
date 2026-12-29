@@ -87,13 +87,14 @@ function Q:take(n)
 end
 function Q:requireIndex() return derive(self,"indexed",true) end
 
-local function plan(q)
+local function plan(q,sample)
     local c=q.base or q
     local prefix=c.prefix
     local index
     if q.order then
         index=q.order.field
         if index~="id" then
+            if sample and type(index)=="string" and not c.indexes[index] then sample.missing=true end
             assert(c.indexes[index],"PERSIST.NO_ORDER_INDEX")
             prefix=c:_secondary(index)
         end
@@ -110,6 +111,7 @@ local function plan(q)
             end
         end
     end
+    if sample and q.indexed and not index then sample.missing=true end
     assert(not q.indexed or index,"PERSIST.NO_INDEX")
     return prefix,index,q.order and q.order.rev or false
 end
@@ -147,10 +149,15 @@ local function explain(self)
 end
 
 -- Feed one detached value at a time. Only a terminal operation opens a reader.
-function Q:_visit(fn,rawSnapshot)
-    if advanced(self) then return require("persist.ranges").visit(self,fn) end
+local function visit(self,sample,fn,rawSnapshot)
+    if advanced(self) then return require("persist.ranges").visit(self,fn,sample) end
     local c=self.base or self
-    local prefix,index,reverse=plan(self)
+    local prefix,index,reverse=plan(self,sample)
+    if sample then
+        sample.index=index
+        sample.equalityCount=index and not self.order and 1 or 0
+        sample.visited,sample.returned=0,0
+    end
     if c.db.policy then
         local op=self.order and "order" or (index and "equality" or "scan")
         c.db.policy.query(c,self,index,op,reverse)
@@ -163,6 +170,7 @@ function Q:_visit(fn,rawSnapshot)
         while not self.limit or emitted<self.limit do
             local k,v=nextRow()
             if not k then break end
+            if sample then sample.visited=sample.visited+1 end
             if index and index~="id" then
                 local ref=v
                 if spec then
@@ -206,41 +214,63 @@ function Q:_visit(fn,rawSnapshot)
                 elseif fn(result,id)==false then break end
             end
         end
+        if sample then sample.returned=emitted end
         return emitted
     end,not rawSnapshot)
+end
+function Q:_visit(fn,rawSnapshot)
+    local tuner=self.db.tuner
+    if tuner then return tuner:_query(self,"cursor",self.limit,visit,fn,rawSnapshot) end
+    return visit(self,nil,fn,rawSnapshot)
 end
 function Q:each(fn)
     assert(type(fn)=="function","PERSIST.VISITOR_REQUIRED")
     return self:_visit(fn)
+end
+local function window(self,sample,c)
+    local prefix,index,reverse=plan(self,sample)
+    if sample then sample.index=index end
+    local spec,covered=coverage(c,index,self.projection)
+    local rows=c.db:_read(function()
+        return c.db.env:window(prefix,reverse,self.limit,covered and spec.read or c.read,
+            self.projection,spec~=nil,covered)
+    end)
+    if sample then sample.returned=#rows end
+    return rows
 end
 function Q:toTable()
     local c=self.base or self
     if not c.db.policy and not advanced(self) and c.read and c.db.env.window and (not c.cover or c.db.env.lookup) and not c.db.writer and self.limit and (self.limit<=128 or (c.db.env.largeWindows and self.limit<=2147483647))
         and nativeIndex(c) and not self.filters and self.order and self.order.field~="id"
         and (not self.projection or type(self.projection)=="string") then
-        local prefix,index,reverse=plan(self)
-        local spec,covered=coverage(c,index,self.projection)
-        return c.db:_read(function()
-            return c.db.env:window(prefix,reverse,self.limit,covered and spec.read or c.read,
-                self.projection,spec~=nil,covered)
-        end)
+        local tuner=c.db.tuner
+        if tuner then return tuner:_query(self,"window",self.limit,window,c) end
+        return window(self,nil,c)
     end
     local rows={}
     local _,stats=self:_visit(function(r) rows[#rows+1]=r end)
     if stats then return rows,stats end
     return rows
 end
+local function lookup(self,sample,c)
+    local f=self.filters[1]
+    local index=f.field
+    if sample then sample.index,sample.equalityCount=index,1 end
+    local prefix=c:_secondary(index)..f.key
+    local spec,covered=coverage(c,index,self.projection)
+    local row=c.db:_read(function()
+        return c.db.env:lookup(prefix,covered and spec.read or c.read,self.projection,
+            spec~=nil,covered)
+    end)
+    if sample then sample.returned=row~=nil and 1 or 0 end
+    return row
+end
 function Q:first()
     local c=self.base or self
     if not advanced(self) and self.limit~=0 and fast(self,c) then
-        local f=self.filters[1]
-        local index=f.field
-        local prefix=c:_secondary(index)..f.key
-        local spec,covered=coverage(c,index,self.projection)
-        return c.db:_read(function()
-            return c.db.env:lookup(prefix,covered and spec.read or c.read,self.projection,
-                spec~=nil,covered)
-        end)
+        local tuner=c.db.tuner
+        if tuner then return tuner:_query(self,"lookup",1,lookup,c) end
+        return lookup(self,nil,c)
     end
     return self:take(1):toTable()[1]
 end
@@ -249,12 +279,21 @@ function Q:explain()
     if (self.base or self).counts and not self.db.policy then plan.countSlot=require("persist.counts").slot(self) or false end
     return plan
 end
+local function readCount(_,sample,counts,c,i)
+    local n=counts.read(c,i)
+    if sample then sample.returned=n end
+    return n
+end
 function Q:count()
     local c=self.base or self
     if c.counts and not c.db.policy then
         local counts=require("persist.counts")
         local i=counts.slot(self)
-        if i then return counts.read(c,i) end
+        if i then
+            local tuner=c.db.tuner
+            if tuner then return tuner:_query(self,"countSlot",nil,readCount,counts,c,i) end
+            return counts.read(c,i)
+        end
     end
     return self:_visit(function() end)
 end

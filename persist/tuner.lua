@@ -1,0 +1,269 @@
+-- Optional workload advisor for trusted Standard handles.
+local M={}
+local T={}
+T.__index=T
+local states=setmetatable({},{__mode="k"})
+local empty={}
+
+local function bounded(n,default,max)
+    if n==nil then return default end
+    assert(math.type(n)=="integer" and n>0 and n<=max,"PERSIST.TUNER")
+    return n
+end
+
+local function clear(state)
+    state.queries,state.writes,state.transactions={},{},{committed=0,empty=0,aborted=0,unknown=0}
+    state.shapes,state.collections,state.droppedQueries,state.unattributedRows=0,0,0,0
+end
+
+function M.new(options)
+    if options==nil then options={} end
+    assert(type(options)=="table" and not getmetatable(options),"PERSIST.TUNER")
+    for key in pairs(options) do
+        assert(key=="maxShapes" or key=="maxCollections" or key=="minExecutions","PERSIST.TUNER")
+    end
+    local self=setmetatable({},T)
+    local state={maxShapes=bounded(options.maxShapes,128,4096),
+        maxCollections=bounded(options.maxCollections,32,1024),
+        minExecutions=bounded(options.minExecutions,3,65536)}
+    clear(state)
+    states[self]=state
+    return self
+end
+
+function M._valid(tuner) return states[tuner]~=nil end
+
+function T:reset() clear(states[self]) end
+
+local function add(a,b)
+    return math.min(math.maxinteger-a,b)+a
+end
+
+local function nameOK(name)
+    return type(name)=="string" and #name>0 and #name<=128
+end
+
+local function keyPart(value)
+    return string.pack(">s2",value)
+end
+
+local function fieldsKey(fields)
+    local parts={}
+    for i,field in ipairs(fields) do parts[i]=keyPart(field) end
+    return keyPart(table.concat(parts))
+end
+
+local function compoundName(c,fields)
+    -- Bound the name even when the logical field names are long.
+    local stem="tune_"..table.concat(fields,"_"):gsub("[^%w_]","_"):sub(1,43)
+    local occupied={}
+    local key=fieldsKey(fields)
+    for _,spec in ipairs(c.compounds or empty) do
+        if #spec.fields==#fields and fieldsKey(spec.fields)==key then return end
+        occupied[spec.name]=true
+    end
+    local name,suffix=stem,1
+    while c.indexes[name] or occupied[name] do
+        suffix=suffix+1
+        name=stem.."_"..suffix
+    end
+    return name
+end
+
+local function candidate(c,shape,sample,seen)
+    if shape.predicate or seen.id or shape.limit==0 or shape.path=="countSlot" then return end
+    local ordered=#shape.order>0
+    local fields={}
+    if ordered then
+        if not c.db.seek and (#shape.order>1 or shape.range or #shape.equality>0) then return end
+        if not sample.missing and #shape.equality<=sample.equalityCount then return end
+        for _,field in ipairs(shape.equality) do fields[#fields+1]=field end
+        for _,field in ipairs(shape.order) do
+            if seen[field] then return end
+            if field~="id" then fields[#fields+1]=field end
+        end
+    elseif not sample.index and #shape.equality==1 then
+        fields[1]=shape.equality[1]
+    end
+    if #fields==0 or #fields>32 then return end
+    for _,field in ipairs(fields) do
+        if c.tunerFields and not c.tunerFields[field] then return end
+    end
+    if #fields==1 then
+        if ordered and #shape.equality>0 then return end
+        local field=fields[1]
+        if not c.indexes[field] then return {name=field,definition={field=field}} end
+    else
+        local name=compoundName(c,fields)
+        if name then return {name=name,definition={fields=fields}} end
+    end
+end
+
+local function record(state,q,c,sample)
+    local path=sample.path
+    local index=sample.index or false
+    if not nameOK(c.name) or (index and not nameOK(index)) or #(q.filters or empty)>32
+        or #(q.ties or empty)>31 then
+        state.droppedQueries=add(state.droppedQueries,1)
+        return
+    end
+    local equality,seen,order={},{},{}
+    local predicate=false
+    for _,filter in ipairs(q.filters or empty) do
+        local field=filter.field
+        if not nameOK(field) then
+            if not filter.fn then
+                state.droppedQueries=add(state.droppedQueries,1)
+                return
+            end
+            predicate=true
+        elseif not seen[field] then
+            equality[#equality+1],seen[field]=field,true
+        end
+    end
+    table.sort(equality)
+    local orderField=q.order and q.order.field or (q.range and q.range.field)
+    if q.order or q.range then
+        if not nameOK(orderField) then
+            state.droppedQueries=add(state.droppedQueries,1)
+            return
+        end
+        order[1]=orderField
+    end
+    for _,tie in ipairs(q.ties or empty) do
+        if not nameOK(tie.field) then
+            state.droppedQueries=add(state.droppedQueries,1)
+            return
+        end
+        order[#order+1]=tie.field
+    end
+    local reverse=q.order and q.order.rev or false
+    local range=q.range and (q.range.prefix and "prefix" or "between") or false
+    local signature=keyPart(c.name)..fieldsKey(equality)..fieldsKey(order)..keyPart(range or "")
+        ..keyPart(path)..keyPart(index or "")..keyPart(tostring(sample.limit))
+        ..string.char(reverse and 1 or 0,predicate and 1 or 0,sample.equalityCount)
+    local item=state.queries[signature]
+    if not item then
+        if state.shapes==state.maxShapes then
+            state.droppedQueries=add(state.droppedQueries,1)
+            return
+        end
+        item={collection=c.name,equality=equality,order=order,reverse=reverse,range=range,
+            limit=sample.limit,path=path,index=index,predicate=predicate,equalityCount=sample.equalityCount,
+            executions=0,missingIndex=0,measured=0,visited=0,returnedSamples=0,returned=0,discarded=0}
+        state.queries[signature]=item
+        state.shapes=state.shapes+1
+    end
+    item.executions=add(item.executions,1)
+    if sample.missing then item.missingIndex=add(item.missingIndex,1) end
+    if sample.returned then
+        item.returnedSamples=add(item.returnedSamples,1)
+        item.returned=add(item.returned,sample.returned)
+    end
+    if sample.visited then
+        item.measured=add(item.measured,1)
+        item.visited=add(item.visited,sample.visited)
+        item.discarded=add(item.discarded,sample.visited-sample.returned-(sample.extraMatch or 0))
+    end
+    if not item.candidate then item.candidate=candidate(c,item,sample,seen) end
+end
+
+function T:_query(q,path,limit,run,...)
+    local c=q.base or q
+    if c.db.writer or c.db.indexRebuilding then return run(q,nil,...) end
+    local sample={path=path,limit=limit,equalityCount=0}
+    local result=table.pack(pcall(run,q,sample,...))
+    if result[1] or sample.missing then pcall(record,states[self],q,c,sample) end
+    if not result[1] then error(result[2],0) end
+    return table.unpack(result,2,result.n)
+end
+
+function T:_changes() return {rows={},count=0,unattributed=0} end
+
+function T:_changed(batch,name,rows)
+    local previous=batch.rows[name]
+    if previous then batch.rows[name]=add(previous,rows)
+    elseif nameOK(name) and batch.count<states[self].maxCollections then
+        batch.rows[name]=rows
+        batch.count=batch.count+1
+    else batch.unattributed=add(batch.unattributed,rows) end
+end
+
+function T:_transaction(outcome,batch)
+    local state=states[self]
+    state.transactions[outcome]=add(state.transactions[outcome],1)
+    if not batch then return end
+    state.unattributedRows=add(state.unattributedRows,batch.unattributed)
+    for name,rows in pairs(batch.rows) do
+        if state.writes[name] then state.writes[name]=add(state.writes[name],rows)
+        elseif state.collections<state.maxCollections then
+            state.writes[name]=rows
+            state.collections=state.collections+1
+        else state.unattributedRows=add(state.unattributedRows,rows) end
+    end
+end
+
+local function copy(value)
+    if type(value)~="table" then return value end
+    local out={}
+    for k,v in pairs(value) do out[k]=copy(v) end
+    return out
+end
+
+function T:snapshot()
+    local state=states[self]
+    local keys,queries={},{}
+    for key in pairs(state.queries) do keys[#keys+1]=key end
+    table.sort(keys)
+    for i,key in ipairs(keys) do
+        local item=copy(state.queries[key])
+        item.candidate=nil
+        if item.measured==0 then item.visited,item.discarded=false,false end
+        if item.returnedSamples==0 then item.returned=false end
+        queries[i]=item
+    end
+    return {queries=queries,writes=copy(state.writes),transactions=copy(state.transactions),
+        droppedQueries=state.droppedQueries,unattributedRows=state.unattributedRows}
+end
+
+function T:recommend()
+    local state=states[self]
+    local grouped,result={},{}
+    for _,item in pairs(state.queries) do
+        local spec=item.candidate
+        if spec and (item.discarded>0 or item.missingIndex>0) then
+            local key=keyPart(item.collection)..fieldsKey(spec.definition.fields or {spec.definition.field})
+            local r=grouped[key]
+            if not r then
+                r={operation="add",collection=item.collection,name=spec.name,definition=copy(spec.definition),
+                    executions=0,missingIndex=0,measured=0,visited=0,discarded=0,
+                    committedRows=state.writes[item.collection] or 0,
+                    writeCountsComplete=state.unattributedRows==0}
+                grouped[key]=r
+            end
+            r.executions=add(r.executions,item.executions)
+            r.missingIndex=add(r.missingIndex,item.missingIndex)
+            r.measured=add(r.measured,item.measured)
+            r.visited=add(r.visited,item.visited)
+            r.discarded=add(r.discarded,item.discarded)
+        end
+    end
+    for _,r in pairs(grouped) do
+        if r.executions>=state.minExecutions then
+            if r.measured==0 then r.visited,r.discarded=false,false end
+            result[#result+1]=r
+        end
+    end
+    table.sort(result,function(a,b)
+        if a.missingIndex~=b.missingIndex then return a.missingIndex>b.missingIndex end
+        local discardA,discardB=a.discarded or 0,b.discarded or 0
+        if discardA~=discardB then return discardA>discardB end
+        if a.executions~=b.executions then return a.executions>b.executions end
+        if a.collection~=b.collection then return a.collection<b.collection end
+        if a.name~=b.name then return a.name<b.name end
+        return fieldsKey(a.definition.fields or {a.definition.field})<fieldsKey(b.definition.fields or {b.definition.field})
+    end)
+    return result
+end
+
+return M

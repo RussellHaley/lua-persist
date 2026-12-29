@@ -85,6 +85,18 @@ Query methods compose without fetching rows. A terminal method evaluates the que
   [`q:after(token)` / `q:before(token)`], [Continues the same query at a page boundary. Rebuild a page after the underlying revision changes.],
 )
 
+== Workload tuner
+
+Use `require("persist.tuner")` from the base package. Pass a tuner in
+`persist.open(path, {tuner = tuner, ...})` on a trusted Standard handle.
+
+#methods(
+  [`tuner.new(opts)`], [Creates a bounded in-memory workload collector. Defaults are 128 query shapes, 32 write collections and 3 executions per recommendation. Configure them with `maxShapes`, `maxCollections` and `minExecutions`.],
+  [`tuner:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters.],
+  [`tuner:recommend()`], [Returns ranked secondary-index candidates with observed evidence. Use the offline index API after reviewing a candidate.],
+  [`tuner:reset()`], [Starts a new collection window with the same limits.],
+)
+
 == Transactions, bulk writes, and recovery
 
 #methods(

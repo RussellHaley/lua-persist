@@ -11,6 +11,10 @@ Measure random p95 alongside median reads, cache misses and elapsed time for the
 == 2. Index management
 LuaPersist supports resumable offline add, change, drop and rebuild for secondary indexes, with an optional workspace. See #link("index-rebuild.pdf")[Offline index maintenance]. Frozen-source generation replacement supports primary schema changes and relocation. The host owns exclusive access, activation and retirement. Online index changes need a write-coordination contract.
 
+The optional Lua workload tuner captures bounded query and transaction summaries
+and ranks secondary-index candidates for offline validation. See
+#link("developer.pdf")[the developer guide].
+
 == 3. Memory hardening
 Trusted idle retirement, wiping of detached encrypted cache slots, and clearing of buffers on framed I/O failure are implemented. Next audit remaining native stack temporaries, and retire outstanding results and autosave buffers at their owners. Sensitive now has an opt-in bounded native runtime and two selectable collectors. See `docs/sensitive04.typ` for the 0.4 allocator and host budget sweep. Qualify RAM placement, worst-case operations and latency on the intended board before handset adoption. Compare with provider-only operations for secrets. See `docs/memory-security-review.typ`.
 

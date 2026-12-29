@@ -90,6 +90,10 @@ function P.open(path,opts)
     local profile=opts.security
     assert(profile==nil or profile=="standard" or profile=="private" or profile=="sensitive" or profile=="secret",
         "PERSIST.SECURITY_PROFILE")
+    if opts.tuner~=nil then
+        assert((profile==nil or profile=="standard") and opts.policy==nil and not opts.legacySource
+            and type(opts.provider)~="table" and require("persist.tuner")._valid(opts.tuner),"PERSIST.TUNER")
+    end
     if profile=="secret" then return require("persist.secret").open(path,opts,atomic) end
     local private=(profile=="private" or profile=="sensitive") and privateCollections(opts) or nil
     local sensitiveGC
@@ -180,6 +184,7 @@ function P.open(path,opts)
     local db=setmetatable({collections={},atomic=atomic},DB)
     assert(not opts.layout or opts.layout=="classic" or opts.layout=="binary","PERSIST.LAYOUT")
     db.legacySource=opts.legacySource
+    db.tuner=opts.tuner
     db.privateCollections=private
     db.sensitiveGC=sensitiveGC
     db.reconcileRequired=false
@@ -302,6 +307,12 @@ local function configureCollection(db,name,opts)
     end
     local c=setmetatable(cfg,C)
     c.db,c.name,c.indexes,c.compounds=db,name,indexes,compounds
+    if db.tuner and opts.fields and #opts.fields>0 then
+        c.tunerFields={}
+        for _,def in ipairs(opts.fields) do
+            if not def[3] and def[2]~="float" then c.tunerFields[def[1]]=true end
+        end
+    end
     if counts then require("persist.counts").bind(c,counts) end
     c.prefix,c.indexPrefix="r"..c.tag,"x"..c.tag
     if compounds then
@@ -971,6 +982,8 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
         assert(capture.certainty=="none","PERSIST.BUSY")
         capture.phase="begin"
     end
+    local tuner=not catalogOnly and not indexMaintenance and self.tuner
+    local committing
     local t=self.env:begin(true)
     if capture then capture.phase,capture.certainty="mutation","aborted" end
     self.pendingCount=0
@@ -994,6 +1007,7 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
         if self.env.checkKey then self.env:checkKey() end
         if self.retiring then self.policy.live(self,"commit") end
         if capture then capture.phase,capture.certainty="commit","unknown" end
+        committing=true
         t:commit()
         if capture then capture.phase,capture.certainty="publish","committed" end
         return value,events
@@ -1014,6 +1028,7 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
             self.blocked=true
             if self.env.lastCause then capture.cause=self.env:lastCause() end
         end
+        if tuner then pcall(tuner._transaction,tuner,committing and "unknown" or "aborted") end
         t:abort()
         error(result,0)
     end
@@ -1022,6 +1037,7 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
             state.rev,state.original=entry.rev,entry.raw
         end
     end
+    if tuner then pcall(tuner._transaction,tuner,batch and "committed" or "empty",batch and batch.tuning) end
     if batch then
         self.revision=self.revision+1
         if capture then
