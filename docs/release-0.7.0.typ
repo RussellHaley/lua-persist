@@ -1,7 +1,7 @@
 #import "style.typ": *
-#show: template.with("LuaPersist development notes", version: "0.7.0-beta.1")
+#show: template.with("LuaPersist release notes", version: "0.7.0")
 
-= Testing the 0.7 candidate
+= Upgrading to LuaPersist 0.7.0
 
 The existing catalog, index encoding and published root format are
 unchanged. Keep using `db:create` for declarations and `db:collection`
@@ -26,6 +26,24 @@ should be built from the same checkout.
   Always test your policy, schema, rows and peak delivery size in the
   target session. Lua and native memory are separate budgets.
 
+== Matching rows and tuning indexes
+
+For unordered equality filters, an exact primary key can locate the row
+even when an indexed filter precedes it. The remaining predicates still
+apply. An update by ID can avoid scanning a large collection. Ordered
+queries keep their existing order rules.
+
+For a compact integer pair, the native writer can group index edits when
+repeated spills would rewrite pages. The buffer shares existing scratch
+space. Measure the write counters for your own key distribution. A larger
+dirty-page budget can help a desktop workload. Keep the handset limits
+in place on constrained targets.
+
+Use the opt-in tuner to identify scans, then use the query advisor to
+compare candidates on a disposable copy. Include the cost of writes
+before adding an index. See the #link("developer.pdf")[developer guide]
+for matched replay and the report generator.
+
 == Offline work
 
 Use #link("index-rebuild.pdf")[offline secondary index maintenance] for
@@ -49,5 +67,5 @@ build retains optional SQLite modules for comparison and compatibility.
 Use the firmware link evidence and the actual delivery inventory when
 producing a device SBOM. The host inventory describes a different build.
 
-This is a development snapshot. Measurements on a host and simulated
+Measurements on a host and simulated
 flash do not establish board-level endurance or power-loss behavior.

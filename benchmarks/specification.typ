@@ -82,3 +82,14 @@ and plain prepared statements. Repeat latency runs without `--traffic`.
 The newest-20 fixture checks up to 20 rows per group, including sparse
 and empty groups. Its expected-row tables are outside the read timer but
 can affect process memory measurements. Report native allocation separately.
+
+== Release 0.7.0 baseline
+
+The previous v3 run is archived in `benchmarks/results/matched-v3-ae23c1c`.
+The SDK, build and workload sources changed. In particular the catalog
+fixture retains first-write timing via a compatibility declaration and the
+runner gained a conditional NOR hook. The 0.7.0 run starts a separate
+series with the same v3 schedule. Do not compute version deltas across
+the series. The publication transition verifies the original revision,
+archived evidence, dependencies, fixture and host. Routine publication and
+comparison still require matching source hashes.

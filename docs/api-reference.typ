@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Lua API reference", version: "0.7.0-beta.1")
+#show: template.with("Lua API reference", version: "0.7.0")
 #let methods(..rows) = table(
   columns: (2.45in, 1fr),
   table.header([*Call*], [*Result and behavior*]),

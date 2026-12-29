@@ -11,7 +11,7 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CURRENT_TAG = "v0.7.0-beta.1"
+CURRENT_TAG = "v0.7.0"
 HISTORICAL_TAGS = ("v0.3.0rc5", "v0.4.0", "v0.5.0", "v0.6.0")
 DEPENDENCIES = ("build/lmdb", "build/study/deps/lz4", "build/study/deps/mbedtls")
 PROFILES = tuple((provider, "regression") for provider in ("file", "tree", "mapped", "sqlite", "lmdb")) + (
