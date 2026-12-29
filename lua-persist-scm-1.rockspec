@@ -37,6 +37,7 @@ build = {
         ["persist.index"] = "persist/index.lua",
         ["persist.rebuild"] = "persist/rebuild.lua",
         ["persist.query"] = "persist/query.lua",
+        ["persist.tuner"] = "persist/tuner.lua",
         ["persist.record"] = "persist/record.lua",
         ["persist.providers.memory"] = "persist/providers/memory.lua",
         ["persist.providers.lmdb"] = "persist/providers/lmdb.lua"

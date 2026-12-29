@@ -94,7 +94,7 @@ local function covered(c,index,q)
     for _,field in ipairs(proj) do if not spec.names[field] then return false end end
     return true
 end
-local function plan(q)
+local function plan(q,sample)
     local c=q.base or q
     if not c.db.seek then
         assert(not q.range and not q.order and not q.ties and not q.anchor and not c.compounds,
@@ -108,6 +108,7 @@ local function plan(q)
                 break
             end
         end
+        if sample and q.indexed and not index then sample.missing=true end
         assert(index or not q.indexed,"PERSIST.NO_INDEX")
         return {lo=prefix or c.prefix,secondary=index and index~="id",index=index or false,
             equalityPrefix=index and {index} or {},reverse=false,ordering={},range=false,
@@ -166,6 +167,7 @@ local function plan(q)
         fields[#fields+1]="id"
         option(spec.name,spec.prefix,fields,true,spec.compact)
     end
+    if sample and not name and (order or q.indexed) then sample.missing=true end
     assert(not order or name,"PERSIST.PLAN")
     assert(not q.indexed or name,"PERSIST.NO_INDEX")
     local lo,hi=base,successor(base)
@@ -221,10 +223,11 @@ local function match(row,filters)
     end
     return true
 end
-local function run(q,fn,page)
+local function run(q,sample,fn,page)
     local c=q.base or q
     local db=c.db
-    local p=plan(q)
+    if sample and not page then sample.path=db.seek and "seek" or "cursor" end
+    local p=plan(q,sample)
     if db.writer then
         -- No continuation tokens or arbitrary callbacks across staged revisions.
         assert(not page and not q.anchor and not q.order and not q.range and not q.ties
@@ -308,6 +311,11 @@ local function run(q,fn,page)
             end
         end
     end,true)
+    if sample then
+        sample.index,sample.equalityCount=p.index,#p.equalityPrefix
+        sample.visited,sample.returned=stats.visited,stats.returned
+        sample.extraMatch=more and 1 or 0
+    end
     if not page then
         if q.stats then return stats.returned,stats end
         return stats.returned
@@ -333,12 +341,14 @@ local function run(q,fn,page)
 end
 function M.page(q,n)
     assert(math.type(n)=="integer" and n>0 and n<=128 and not q.limit,"PERSIST.PAGE")
-    return run(q,nil,n)
+    local tuner=(q.base or q).db.tuner
+    if tuner then return tuner:_query(q,"page",n,run,nil,n) end
+    return run(q,nil,nil,n)
 end
-function M.visit(q,fn)
+function M.visit(q,fn,sample)
     local db=(q.base or q).db
-    if not db.writer then return run(q,fn) end
-    local ok,n,stats=pcall(run,q,fn)
+    if not db.writer then return run(q,sample,fn) end
+    local ok,n,stats=pcall(run,q,nil,fn)
     if not ok then
         -- A caught admission failure must not commit any preceding writes.
         db.failed=true

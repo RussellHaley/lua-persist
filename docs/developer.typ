@@ -445,6 +445,69 @@ Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call
 [RECOVERY_REQUIRED],[Stop delivery and recover. If commit outcome is uncertain, reopen and reconcile durable state before retrying.])
 
 #pagebreak()
+= Profile a workload and recommend indexes
+
+The base LuaPersist package includes the optional, pure-Lua `persist.tuner`
+module. Attach one tuner to a trusted Standard workload and read the report
+outside transactions.
+
+```lua
+local persist = require("persist")
+local tuner = require("persist.tuner").new({
+    maxShapes = 128, maxCollections = 32, minExecutions = 3,
+})
+local db = persist.open(path, {provider = "tree", layout = "binary", tuner = tuner})
+
+-- Run representative queries and write transactions.
+local report = tuner:snapshot()
+local candidates = tuner:recommend()
+```
+
+Query telemetry groups executions by collection, equality fields, ordering
+and direction, range type, limit, and the path and index actually used.
+Cursor and seek paths report visited and returned rows. Native first and
+window fast paths and maintained counts report result counts with visits
+marked as unavailable.
+Query metrics exclude reads inside write transactions. Confirmed
+missing-index failures count as evidence. Function predicates are opaque to
+the advisor. Telemetry retains schema names and counters in memory. It
+omits row IDs, predicate values, range endpoints, row contents and tokens.
+
+The snapshot includes committed row changes per collection and counts of
+committed, empty, aborted and uncertain application write transactions.
+A failure during provider commit is conservatively classified as uncertain.
+Schema and maintenance operations are outside the workload counts.
+`droppedQueries` counts executions beyond the shape or metadata limits.
+`unattributedRows` counts committed row changes beyond the collection or
+metadata limits. Names are limited to 128 bytes and each shape admits up
+to 32 equality predicates and up to 32 sort fields. Existing counters
+continue to accumulate when the configured capacities fill.
+Call `tuner:reset()` to start a new window, including after a schema change.
+
+Each candidate has an `operation`, `collection`, `name` and `definition`
+matching the offline index request. Review the evidence fields alongside
+that request. The advisor prioritizes missing-index executions, then
+observed discarded rows and execution frequency. Discarded rows measure
+work in the current plans. Committed row changes give the write volume.
+Test representative values on a disposable copy to measure the new
+index's actual read, write and storage costs. Untyped fields can require
+additional data validation before they can be indexed.
+
+```lua
+local index = require("persist.index")
+local candidate = assert(candidates[1])
+-- testDb is an exclusive maintenance handle on a disposable copy.
+local job = index.start(testDb, {
+    operation = candidate.operation, collection = candidate.collection,
+    name = candidate.name, definition = candidate.definition,
+})
+while not job.done do
+    job = index.step(testDb, {rows = 20, bytes = 32 * 1024})
+    assert(not job.paused, job.reason)
+end
+```
+
+#pagebreak()
 = Offline index upgrade and rollback
 Keep the original store intact and take an independently restorable backup. Pause writers and drain reactions. Confirm exclusive ownership. Inventory every collection and verify storage headroom. Verify index changes before publishing them. Collection lookup accepts only a name. Test on disposable copies first.
 

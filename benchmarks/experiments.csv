@@ -53,3 +53,4 @@ Sensitive arena and collector pacing,sensitive04,sensitive-qualify,Keep 16-byte 
 RC1 single-record notifications,transactions04,benchmark-sdk,Skip reaction list setup for one unwatched change,Encrypted balanced host trials and isolated insert CPU checks
 RC5 and RC1 storage compatibility,requirements,rc5-roundtrip,Test both write directions with shared journal rules,Five durable providers plus encrypted OpenSSL and Mbed TLS with both layouts
 Offline index-only rebuild,index-rebuild,benchmark-index-rebuild,Default to direct insertion and tune checkpoint size,Encrypted LPS3 files and a simulated NOR translation layer
+Workload tuner,developer,regression,Verify results after building recommended indexes offline and reopening,Disposable 131-row native store visits per query: scalar 131 to 16 / compound order 35 to 4 / compound range 25 to 4

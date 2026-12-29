@@ -92,6 +92,14 @@ Host throughput and synthetic process stops cannot establish target energy, wors
 The accompanying seven-path report records host results. Its largest remaining relative read gap is indexed phone lookup. Qualification should also cover random scrolling, cold storage and maximum-depth stack use.
 
 #pagebreak()
+= Workload tuner acceptance
+
+#table(columns:(0.5fr,3.5fr),inset:5pt,
+  [T1],[Trusted Standard workloads opt into bounded, value-free query and transaction telemetry. Aborted and uncertain transactions contribute no committed row changes.],
+  [T2],[Recommend scalar equality and compound equality-plus-order or range indexes from observed plans. Preserve available measurements and report unavailable visit counts.],
+  [T3],[Build the recommended indexes offline on a disposable native store. Reopen and verify identical results with fewer visits. Exercise capacity and reset on the portable provider.],
+)
+
 = Indexed lookup acceptance
 #table(columns:(0.15fr,1fr),
  [*Check*],[*Acceptance criterion*],

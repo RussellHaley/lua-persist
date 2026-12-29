@@ -243,7 +243,9 @@ end
 
 local function collectChanges(self,changes,batch,rev)
     local streams
+    local tuner,tuning=self.tuner,batch.tuning
     local function emit(name,id,before,after)
+        if tuning then tuner:_changed(tuning,name,1) end
         batch.size=batch.size+1
         if id==nil then batch.changed[name]=true return end
         local list=batch.changed[name]
@@ -277,7 +279,11 @@ local function collectChanges(self,changes,batch,rev)
         local keys={}
         for k,x in pairs(changes) do
             if self.watched[x.name] then keys[#keys+1]=k
-            else batch.changed[x.name]=true batch.size=batch.size+1 end
+            else
+                if tuning then tuner:_changed(tuning,x.name,1) end
+                batch.changed[x.name]=true
+                batch.size=batch.size+1
+            end
         end
         table.sort(keys)
         for _,k in ipairs(keys) do
@@ -293,6 +299,7 @@ function DB:_reserve(changes,parent)
     local chain=parent and parent.chain or {root=rev,writes=0,jobs=0}
     local depth=parent and parent.depth+1 or 1
     local batch={chain=chain,jobs={},changed={},size=0}
+    if self.tuner and self.pendingCount>0 then batch.tuning=self.tuner:_changes() end
     -- A single unwatched record only invalidates subscriptions. Avoid
     -- allocating a sorted key list and reaction closure on every write.
     local streams,one
@@ -303,6 +310,7 @@ function DB:_reserve(changes,parent)
     if self.directChanges or one then
         batch.changed[self.directChanges or one]=true
         batch.size=self.pendingCount
+        if batch.tuning then self.tuner:_changed(batch.tuning,self.directChanges or one,batch.size) end
     else
         streams=collectChanges(self,changes,batch,rev)
     end

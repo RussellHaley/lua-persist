@@ -29,6 +29,7 @@ for backend in "$@"; do
         lua spec/run.lua "$backend" "$temp/db-$backend" reopen
     fi
 done
+lua spec/sdk/tuner.lua
 lua spec/sdk/security.lua
 lua spec/sdk/secret.lua
 lua spec/sdk/retire.lua
