@@ -62,7 +62,7 @@ even when a new definition changes the canonical index numbering.
 == Workspace and resume
 
 Omitting `workspace` builds directly in the existing database. A workspace
-is an empty, exclusively owned native tree or mapped database. Pass an
+is an empty, exclusively owned PTree or mapped database. Pass an
 open workspace handle when the provider supports two concurrent handles.
 On RAM32, pass a function that opens the workspace instead. The SDK closes
 the source's native handle while the function's workspace handle is in
@@ -250,7 +250,7 @@ engine syncs from 3,008 to 2,380. The fixture's uncoalesced flash
 translation gives each touched 4 KiB block its own program cost.
 
 In the RAM32 file trial, direct's median Lua allocator peak was
-574 kB and the native engine peak was 303 kB. Sorted's corresponding
+574 kB and the PTree memory peak was 303 kB. Sorted's corresponding
 figures were 572 kB and 303 kB. These counters exclude other process
 allocations. The embedded benchmark uses incremental GC with a tighter
 pause and bounded steps. In the PC million-row run the store grew from

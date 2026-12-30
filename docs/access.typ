@@ -5,7 +5,7 @@ Use one service-owned connection per open profile generation. The trusted servic
 
 ```lua
 local owner = persist.open(path, {
-    provider="tree", layout="binary", compression="lz4",
+    provider="ptree", layout="binary", compression="lz4",
     encryption={keyRef=lease}, policy=guard
 })
 local ok, result = owner:request(binding, function(db)

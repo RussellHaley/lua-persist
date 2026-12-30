@@ -1,6 +1,6 @@
 # LuaPersist
 
-LuaPersist is an embedded transactional record store for Lua 5.4 and 5.5. It supports indexed queries, change notifications, atomic bulk writes, and resumable jobs. Choose the native engine, SQLite, LMDB, or the portable Lua providers.
+LuaPersist is an embedded transactional record store for Lua 5.4 and 5.5. It supports indexed queries, change notifications, atomic bulk writes, and resumable jobs. Choose PTree, LuaPersist’s native B+ tree storage engine, or use SQLite, LMDB, or the portable Lua providers.
 
 [Install 0.7.0](#install) · [API reference](docs/api-reference.typ) · [Developer guide](docs/developer.typ) · [0.7.0 release notes](docs/release-0.7.0.typ)
 
@@ -24,6 +24,8 @@ luarocks make lua-persist-0.7.0-1.rockspec
 
 Both packages install Lua modules, including the memory and file providers. For the native adapters, build from the same tag with `make host` and add `./build/host/?.so` to `LUA_CPATH`. See the [host prerequisites](platform/qualification.typ).
 
+Select PTree with `provider = "ptree"` on the current development branch. The `tree` spelling remains supported and is the spelling for the tagged 0.7.0 release. Both names use the same store format.
+
 ## Example
 
 ```lua
@@ -45,14 +47,14 @@ On a later open, use `db:collection("messages")` to look up the persisted schema
 ## What changed in 0.7.0
 
 - An unordered query can go straight to the primary key even when another filter comes first. Every filter still applies.
-- Native bulk writes can group changes to compact compound keys within the existing scratch space. The [cache and dirty-page guide](docs/developer.typ) explains how to size a desktop or embedded configuration.
+- PTree bulk writes can group changes to compact compound keys within the existing scratch space. The [cache and dirty-page guide](docs/developer.typ) explains how to size a desktop or embedded configuration.
 - Use the opt-in [tuner and query advisor](docs/developer.typ) to identify scans and compare index choices against their write costs. See a [sample report](benchmarks/results/query-advisor/synthetic.html).
 
 ## Performance and memory
 
 ### 100,000 messages on an Apple M4 Max
 
-Median time in **microseconds** for each complete operation. The two native RAM32 builds use LZ4 and AES-256-GCM. The C control uses unencrypted SQLite with prepared statements, a 64 KiB cache target, DELETE journaling and FULL synchronization.
+Median time in **microseconds** for each complete operation. The two PTree RAM32 builds use LZ4 and AES-256-GCM. The C control uses unencrypted SQLite with prepared statements, a 64 KiB cache target, DELETE journaling and FULL synchronization.
 
 | Operation | Mbed TLS | OpenSSL | SQLite + C |
 |---|---:|---:|---:|
@@ -84,7 +86,7 @@ The ID test uses a group filter followed by ID equality, with no secondary index
 
 The RAM32 configuration reserves **384 KiB for the native pool**. Budget the Lua heap, stacks, cryptography and returned values separately. The large Mbed TLS trial measured 1,060.9 KiB of peak Lua allocation and 7.52 MiB of process RSS on the host. These measurements overlap and include the benchmark workload.
 
-Median **KiB written** by the native Mbed TLS store for 10,000 rows, measured in separate runs.
+Median **KiB written** by PTree with Mbed TLS for 10,000 rows, measured in separate runs.
 
 | Operation | No secondary index | Timestamp | Group and timestamp |
 |---|---:|---:|---:|
@@ -130,105 +132,105 @@ Times are per whole group. Each percentile is the median of that percentile acro
 
 | Path | Single | Random | Last 20 | Phone | 20 IDs |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 3.15 | 3.04 | 9.85 | 5.77 | 7.83 |
-| LP LZ4 + OpenSSL | 3.04 | 2.96 | 9.75 | 6.04 | 7.81 |
+| PTree + LZ4 + Mbed TLS | 3.15 | 3.04 | 9.85 | 5.77 | 7.83 |
+| PTree + LZ4 + OpenSSL | 3.04 | 2.96 | 9.75 | 6.04 | 7.81 |
 | C SQLite | 5.17 | 5.35 | 8.62 | 4.48 | 6.67 |
 | Lua SQLite | 5.62 | 5.79 | 14.77 | 5.02 | 6.94 |
 | LP SQLite | 6.94 | 7.15 | 42.38 | 11.98 | 38.94 |
 | LP LMDB | 3.31 | 3.25 | 36.40 | 7.04 | 35.62 |
-| LP Native | 2.88 | 2.67 | 9.62 | 3.96 | 7.69 |
-| LP LZ4 | 3.98 | 3.65 | 9.73 | 5.77 | 7.79 |
+| PTree | 2.88 | 2.67 | 9.62 | 3.96 | 7.69 |
+| PTree + LZ4 | 3.98 | 3.65 | 9.73 | 5.77 | 7.79 |
 
 #### Read groups, µs
 
 | Path | 100 gets | 100 batch | 1k gets | 1k batch |
 |---|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 303.29 | 239.79 | 1,259.69 | 624.21 |
-| LP LZ4 + OpenSSL | 292.35 | 222.37 | 1,251.38 | 613.98 |
+| PTree + LZ4 + Mbed TLS | 303.29 | 239.79 | 1,259.69 | 624.21 |
+| PTree + LZ4 + OpenSSL | 292.35 | 222.37 | 1,251.38 | 613.98 |
 | C SQLite | 541.42 | 110.94 | 4,667.06 | 402.10 |
 | Lua SQLite | 552.12 | 149.69 | 4,677.94 | 787.71 |
 | LP SQLite | 753.29 | 219.54 | 6,114.33 | 1,157.56 |
 | LP LMDB | 313.58 | 149.48 | 3,008.15 | 1,359.06 |
-| LP Native | 258.31 | 191.17 | 1,227.29 | 576.33 |
-| LP LZ4 | 344.48 | 274.54 | 1,250.40 | 595.69 |
+| PTree | 258.31 | 191.17 | 1,227.29 | 576.33 |
+| PTree + LZ4 | 344.48 | 274.54 | 1,250.40 | 595.69 |
 
 #### Create, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 190.19 | 249.71 | 1,295.29 | 19,836.21 | 10,811.04 |
-| LP LZ4 + OpenSSL | 186.10 | 273.85 | 1,387.17 | 19,625.81 | 10,795.40 |
+| PTree + LZ4 + Mbed TLS | 190.19 | 249.71 | 1,295.29 | 19,836.21 | 10,811.04 |
+| PTree + LZ4 + OpenSSL | 186.10 | 273.85 | 1,387.17 | 19,625.81 | 10,795.40 |
 | C SQLite | 224.33 | 248.85 | 1,296.71 | 23,006.62 | 11,589.23 |
 | Lua SQLite | 221.75 | 254.46 | 1,202.62 | 23,005.17 | 12,394.98 |
 | LP SQLite | 275.77 | 523.12 | 2,417.15 | 27,433.71 | 21,996.77 |
 | LP LMDB | 180.23 | 356.23 | 1,358.15 | 18,060.12 | 12,435.46 |
-| LP Native | 156.50 | 213.69 | 1,196.19 | 14,862.65 | 8,632.54 |
-| LP LZ4 | 229.21 | 314.96 | 1,584.44 | 20,724.27 | 12,383.29 |
+| PTree | 156.50 | 213.69 | 1,196.19 | 14,862.65 | 8,632.54 |
+| PTree + LZ4 | 229.21 | 314.96 | 1,584.44 | 20,724.27 | 12,383.29 |
 
 #### Update, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 171.75 | 276.85 | 1,329.94 | 16,979.62 | 10,655.17 |
-| LP LZ4 + OpenSSL | 165.44 | 278.90 | 1,398.12 | 16,744.67 | 10,571.71 |
+| PTree + LZ4 + Mbed TLS | 171.75 | 276.85 | 1,329.94 | 16,979.62 | 10,655.17 |
+| PTree + LZ4 + OpenSSL | 165.44 | 278.90 | 1,398.12 | 16,744.67 | 10,571.71 |
 | C SQLite | 197.83 | 221.98 | 982.48 | 21,765.79 | 8,840.19 |
 | Lua SQLite | 195.35 | 214.94 | 977.88 | 21,295.60 | 8,823.17 |
 | LP SQLite | 248.58 | 421.40 | 1,945.40 | 24,942.23 | 16,031.06 |
 | LP LMDB | 142.06 | 280.40 | 1,328.63 | 14,611.44 | 11,120.77 |
-| LP Native | 144.94 | 234.06 | 1,202.25 | 13,528.38 | 9,690.60 |
-| LP LZ4 | 178.77 | 303.67 | 1,631.48 | 17,375.29 | 11,858.71 |
+| PTree | 144.94 | 234.06 | 1,202.25 | 13,528.38 | 9,690.60 |
+| PTree + LZ4 | 178.77 | 303.67 | 1,631.48 | 17,375.29 | 11,858.71 |
 
 #### Delete, µs
 
 | Path | Single | 20 | 100 | 100 serial | 1,000 |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 210.40 | 281.52 | 1,312.75 | 19,403.00 | 10,003.54 |
-| LP LZ4 + OpenSSL | 208.94 | 272.71 | 1,264.94 | 19,207.27 | 10,359.44 |
+| PTree + LZ4 + Mbed TLS | 210.40 | 281.52 | 1,312.75 | 19,403.00 | 10,003.54 |
+| PTree + LZ4 + OpenSSL | 208.94 | 272.71 | 1,264.94 | 19,207.27 | 10,359.44 |
 | C SQLite | 222.27 | 269.10 | 1,172.21 | 23,189.92 | 12,259.81 |
 | Lua SQLite | 216.54 | 260.46 | 1,199.42 | 23,811.71 | 11,725.33 |
 | LP SQLite | 272.13 | 477.12 | 2,106.62 | 26,972.00 | 17,990.79 |
 | LP LMDB | 210.58 | 353.33 | 1,431.96 | 18,014.21 | 11,524.27 |
-| LP Native | 158.90 | 253.90 | 1,265.73 | 17,270.60 | 10,192.88 |
-| LP LZ4 | 211.00 | 301.25 | 1,624.12 | 20,401.02 | 11,537.48 |
+| PTree | 158.90 | 253.90 | 1,265.73 | 17,270.60 | 10,192.88 |
+| PTree + LZ4 | 211.00 | 301.25 | 1,624.12 | 20,401.02 | 11,537.48 |
 
 #### Random single reads, µs
 
 | Path | P50 | P95 | P99 | Worst |
 |---|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 3.04 | 3.96 | 7.35 | 56.17 |
-| LP LZ4 + OpenSSL | 2.96 | 3.75 | 6.83 | 197.54 |
+| PTree + LZ4 + Mbed TLS | 3.04 | 3.96 | 7.35 | 56.17 |
+| PTree + LZ4 + OpenSSL | 2.96 | 3.75 | 6.83 | 197.54 |
 | C SQLite | 5.35 | 6.46 | 7.71 | 104.67 |
 | Lua SQLite | 5.79 | 7.08 | 9.15 | 41.08 |
 | LP SQLite | 7.15 | 8.73 | 12.60 | 75.29 |
 | LP LMDB | 3.25 | 4.35 | 9.79 | 48.75 |
-| LP Native | 2.67 | 3.33 | 6.25 | 45.58 |
-| LP LZ4 | 3.65 | 4.52 | 6.96 | 125.79 |
+| PTree | 2.67 | 3.33 | 6.25 | 45.58 |
+| PTree + LZ4 | 3.65 | 4.52 | 6.96 | 125.79 |
 
 #### Random batches of 100, µs
 
 | Path | P50 | P95 | P99 | Worst |
 |---|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 239.79 | 301.62 | 320.46 | 340.67 |
-| LP LZ4 + OpenSSL | 222.37 | 285.27 | 318.90 | 336.42 |
+| PTree + LZ4 + Mbed TLS | 239.79 | 301.62 | 320.46 | 340.67 |
+| PTree + LZ4 + OpenSSL | 222.37 | 285.27 | 318.90 | 336.42 |
 | C SQLite | 110.94 | 124.88 | 139.15 | 172.29 |
 | Lua SQLite | 149.69 | 161.77 | 172.25 | 192.88 |
 | LP SQLite | 219.54 | 297.31 | 308.73 | 367.12 |
 | LP LMDB | 149.48 | 224.35 | 244.23 | 268.50 |
-| LP Native | 191.17 | 253.19 | 277.69 | 344.83 |
-| LP LZ4 | 274.54 | 341.29 | 361.17 | 411.75 |
+| PTree | 191.17 | 253.19 | 277.69 | 344.83 |
+| PTree + LZ4 | 274.54 | 341.29 | 361.17 | 411.75 |
 
 #### Resources per process
 
 | Path | RSS MiB | Lua KiB | SQL KiB | Tree KiB | Disk MiB |
 |---|---:|---:|---:|---:|---:|
-| LP LZ4 + Mbed TLS | 7.52 | 1,060.92 | – | 239.85 | 6.48 |
-| LP LZ4 + OpenSSL | 7.58 | 1,165.35 | – | 239.25 | 6.48 |
+| PTree + LZ4 + Mbed TLS | 7.52 | 1,060.92 | – | 239.85 | 6.48 |
+| PTree + LZ4 + OpenSSL | 7.58 | 1,165.35 | – | 239.25 | 6.48 |
 | C SQLite | 3.37 | – | 186.86 | – | 14.75 |
 | Lua SQLite | 4.83 | 179.59 | 186.86 | – | 14.75 |
 | LP SQLite | 6.48 | 1,116.38 | 159.70 | – | 21.64 |
 | LP LMDB | 36.91 | 1,088.11 | – | – | 33.64 |
-| LP Native | 5.48 | 1,170.53 | – | 158.48 | 21.45 |
-| LP LZ4 | 5.59 | 1,133.24 | – | 175.14 | 7.70 |
+| PTree | 5.48 | 1,170.53 | – | 158.48 | 21.45 |
+| PTree + LZ4 | 5.59 | 1,133.24 | – | 175.14 | 7.70 |
 
 Peak allocator components overlap RSS. Disk is final logical size. [Full trial data](benchmarks/results/latest/trials.csv) · [Method](benchmarks/specification.typ) · [Typst](benchmarks/reports/latest.typ)
 

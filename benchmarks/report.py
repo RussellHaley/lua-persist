@@ -11,8 +11,15 @@ def order(contract):
     encrypted=['aes'] if contract==2 else ['mbedtls','aes']
     return [*encrypted,'c','lua','sqlite','lmdb','compact','lz4']
 
+PTREE_LABEL = {
+    'aes': 'PTree + LZ4 + OpenSSL',
+    'mbedtls': 'PTree + LZ4 + Mbed TLS',
+    'compact': 'PTree',
+    'lz4': 'PTree + LZ4',
+}
+
 def label(engine,contract):
-    return 'LP LZ4 + OpenSSL' if engine=='aes' and contract==3 else LABEL[engine]
+    return PTREE_LABEL.get(engine, LABEL[engine]) if contract==3 else LABEL[engine]
 GROUPS=[
  ('Reads, µs',['get','random','latest20','phone','peers20'],['Single','Random','Last 20','Phone','20 IDs']),
  ('Read groups, µs',['random100','many100','seq1000','many1000'],['100 gets','100 batch','1k gets','1k batch']),

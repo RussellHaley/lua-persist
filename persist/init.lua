@@ -30,10 +30,10 @@ function P.tryOpen(path,opts)
     return false,require("persist.failure").describe(v,{phase="open",certainty="none"})
 end
 function DB:attempt(fn) return require("persist.failure").attempt(self,fn) end
-local function privateCollections(opts)
+local function privateCollections(opts,provider)
     local key=opts.encryption
     local gate=opts.policy
-    assert(opts.provider=="tree" and type(key)=="table" and type(key.keyRef)=="userdata"
+    assert(provider=="tree" and type(key)=="table" and type(key.keyRef)=="userdata"
         and key.keyFile==nil and type(gate)=="table" and type(gate.valid)=="function"
         and type(gate.authority)=="function" and type(gate.authorize)=="function"
         and opts.legacySource==nil and not opts.journal and not opts.compactJournal
@@ -86,15 +86,18 @@ local function privateCollections(opts)
 end
 function P.open(path,opts)
     opts=opts or {}
+    local requestedProvider=opts.provider
+    -- Keep the provider identity used by existing stores and maintenance checkpoints.
+    local provider=requestedProvider=="ptree" and "tree" or requestedProvider or (path and "file" or "memory")
     local profile=opts.security
     assert(profile==nil or profile=="standard" or profile=="private" or profile=="sensitive" or profile=="secret",
         "PERSIST.SECURITY_PROFILE")
     if opts.tuner~=nil then
         assert((profile==nil or profile=="standard") and opts.policy==nil and not opts.legacySource
-            and type(opts.provider)~="table" and require("persist.tuner")._valid(opts.tuner),"PERSIST.TUNER")
+            and type(requestedProvider)~="table" and require("persist.tuner")._valid(opts.tuner),"PERSIST.TUNER")
     end
     if profile=="secret" then return require("persist.secret").open(path,opts,atomic) end
-    local private=(profile=="private" or profile=="sensitive") and privateCollections(opts) or nil
+    local private=(profile=="private" or profile=="sensitive") and privateCollections(opts,provider) or nil
     local sensitiveGC
     if profile=="sensitive" then
         local loaded,native=pcall(require,"lp_native")
@@ -115,7 +118,6 @@ function P.open(path,opts)
         copy.largeVolume=true
         opts=copy
     end
-    local provider=opts.provider or (path and "file" or "memory")
     assert(opts.mapBytes==nil or provider=="lmdb" or type(provider)=="table","PERSIST.MAP_LIMIT")
     if opts.largeVolume~=nil then
         assert(type(opts.largeVolume)=="boolean","PERSIST.SPACE_LIMIT")
@@ -203,6 +205,7 @@ function P.open(path,opts)
     assert(opts.scope==nil or type(opts.scope)=="string","PERSIST.SCOPE")
     db.scope=opts.scope or ""
     db.provider=type(provider)=="string" and provider or "custom"
+    if requestedProvider=="ptree" then db.providerAlias=requestedProvider end
     db.indexEncrypted=opts.encryption~=nil
     db.format=db.binary and "LuaPersist/3" or "LuaPersist/2"
     db.journal=opts.journal==true
@@ -659,7 +662,7 @@ function DB:capabilities()
     return {version=1,securityProfile=self.sensitiveGC and "sensitive" or self.privateCollections and "private" or "standard",
         gcMode=self.sensitiveGC,
         securityWarning=self.sensitiveGC and "Bounded Lua allocation and wiping increase memory and execution costs" or nil,
-        limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.provider,seek=self.seek,reverse=self.seek,
+        limits=self.env.limits and self.env:limits() or nil,scoped=self.policy~=nil,capacity=self.env.capacity~=nil,provider=self.providerAlias or self.provider,seek=self.seek,reverse=self.seek,
         compound=self.seek,layout=self.format,
         syncAndClose=(self.provider=="tree" or self.provider=="mapped") and self.env.syncAndClose~=nil,
         layouts=self.provider=="custom" and {self.format} or {"LuaPersist/2","LuaPersist/3"},

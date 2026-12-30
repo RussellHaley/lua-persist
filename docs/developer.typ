@@ -148,7 +148,7 @@ Build the native modules and set `LUA_CPATH='./build/?.so;;'`. Use a new path. O
 local persist = require("persist")
 local function setup(firstOpen)
     local db = persist.open("demo.tree", {
-        provider="tree", journal=true
+        provider="ptree", journal=true
     })
     if firstOpen then
         db:create("incoming")
@@ -179,20 +179,20 @@ Journal mode requires persistent storage. The first successful row mutation free
 == Failures
 Inspect `db.errors` after dispatch. On a blocked reaction failure, keep the files, diagnose the failure, then reopen and explicitly resume. Never automatically repeat an external action. On `PERSIST.OUTCOME_UNKNOWN` close the handle and verify the committed generation before retrying. In volatile mode drain pending jobs before close. In durable mode close may leave jobs pending.
 #pagebreak()
-= Native build and measurement
+= PTree build and measurement
 
 The default phone source path is `$HOME/feature-phone/software`. Override `PHONE_ROOT` and `PYTHON` as needed. Use the same pinned NuttX and apps trees as the phone checkout. The simulator harness stages copies under `build/native-sim` using the existing phone toolchain, Lua tarball, SQLite sources and test VFS.
 
 #table(columns:(1fr,2.2fr),
   [*Command*],[*What runs*],
-  [`make native`],[Build the macOS module and run the host suites for tree, mapped and SQLite.],
+  [`make native`],[Build the macOS module and run the host suites for PTree, mapped mode and SQLite.],
   [`make native-sim`],[Build the private NuttX image with the lp command. Run contracts, model checks and cross-boot journal cases.],
   [`make tree-check`],[Run the instrumented Lua runner with native adapter and tree under sanitizers. Stop the process at commit boundaries and test a torn root. SQLite amalgamation and VFS objects are outside sanitizer instrumentation.],
   [`make benchmark-legacy`],[Run the base workload three times per runtime and provider. Save `build/bench-base.csv`.],
   [`make benchmark-large`],[Run three expanded host trials per provider. Save `build/bench-large.csv`.],
 )
 
-Use the `tree` option for explicit file reads, `mapped` for the macOS read-only experiment or `sqlite` for the prepared SQL provider. All use the same core API. The native test SQLite VFS expects one open database per process. Use synthetic data, individual paths and a single writer. No shared environment registry enforces ownership.
+Use `provider = "ptree"` for PTree, `mapped` for the macOS mapped mode or `sqlite` for the prepared SQL provider. The `tree` spelling remains supported and is the spelling for the tagged 0.7.0 release. All use the same core API. The native test SQLite VFS expects one open database per process. Use synthetic data, individual paths and a single writer. No shared environment registry enforces ownership.
 
 == Reproducing a report
 Run the two benchmark targets sequentially with minimal competing work. The report generator `python3 scripts/results.py` reads the complete CSVs and refreshes the Typst tables. Run `make docs` to render them. The included tables record the reference runs. Treat changes in compiler options, simulator timing or storage configuration as new experiments.
@@ -205,7 +205,7 @@ Run `make five` on the Mac with Lua development headers, pkg-config, a C compile
 ```lua
 local persist = require("persist")
 local db = persist.open("scratch.db", {
-    provider="tree", layout="binary"
+    provider="ptree", layout="binary"
 })
 local messages = db:create("messages", {
     slot=2, version=1, indexes={"stamp"},
@@ -216,7 +216,7 @@ messages:insert({id=1, stamp=42, body="hello", read=false})
 assert(messages:where("stamp",42):first().read == false)
 db:close()
 ```
-Use a fresh path for this example. Reopen with the same database layout and look up the persisted collection by name. The ID is implicit. Use signed 32-bit integers, byte strings, booleans and explicitly declared float fields. Omitted optional fields decode to nil. Index only required fields. The native provider still limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
+Use a fresh path for this example. Reopen with the same database layout and look up the persisted collection by name. The ID is implicit. Use signed 32-bit integers, byte strings, booleans and explicitly declared float fields. Omitted optional fields decode to nil. Index only required fields. PTree limits encoded values to 1,728 bytes and keys to 256 bytes. A field list does not reserve room for oversized attachments.
 
 === Storing Lua floats
 
@@ -237,16 +237,16 @@ Quiesce writers, resume and drain reactions, and explicitly register every colle
 local copy = require("persist.migrate")
 local counts = copy(source, target, {"contacts", "messages"}, 20)
 ```
-Only listed data moves. IDs survive and indexes rebuild. Revisions restart. Discard old edit handles. Verify counts, relationships and indexes after closing and reopening the target. Switch application ownership only after those checks. On failure discard the partial target and keep the source. Two SQLite handles may exceed the shared 256 KiB limit. The test stages through a separate native tree, closing each SQLite handle before opening the next. Budget space and protect scratch data accordingly.
+Only listed data moves. IDs survive and indexes rebuild. Revisions restart. Discard old edit handles. Verify counts, relationships and indexes after closing and reopening the target. Switch application ownership only after those checks. On failure discard the partial target and keep the source. Two SQLite handles may exceed the shared 256 KiB limit. The test stages through a separate PTree store, closing each SQLite handle before opening the next. Budget space and protect scratch data accordingly.
 
 #pagebreak()
-= Native storage laboratory
+= PTree storage laboratory
 Run `make verify`, `make lua32` and `make study` in the standalone project. The last command checks out pinned dependencies into the ignored build directory, builds a private simulator, runs fault tests, compiles Cortex-M33 objects, collects CSV trials and regenerates the storage report. Use the existing phone checkout and its Python environment with pexpect. Host prerequisites include Homebrew OpenSSL 3 and Zstandard, Lua with pkg-config, the Arm bare-metal GCC toolchain, Typst and the existing simulator tools. See `scripts/study-deps.sh` for exact revisions.
 
-For the host laboratory, put `build/study/?.so` first in Lua's C module path before loading the native provider. The regular module rejects requests for transforms. The private simulator supports packing, prefix coding and LZ4 with optional Mbed TLS. Zstandard is host-only.
+For the host laboratory, put `build/study/?.so` first in Lua's C module path before loading PTree. The regular module rejects requests for transforms. The private simulator supports packing, prefix coding and LZ4 with optional Mbed TLS. Zstandard is host-only.
 ```lua
 local options = {
-    provider="tree", layout="binary", compression="lz4"
+    provider="ptree", layout="binary", compression="lz4"
 }
 -- Disposable host test key, unique to this synthetic database.
 options.encryption = {keyFile=privateTestKeyPath}
@@ -276,7 +276,7 @@ To retest compatibility, run `python3 scripts/seven-replay.py compat` after the 
 
 #pagebreak()
 = Indexed equality and covering fields
-For a compact native tree, a single equality filter on a secondary index followed by `first()` automatically uses one native call inside the read transaction. A scalar selection also works. Query construction stays in Lua. Existing indexed collections require no schema change to use fusion.
+For a PTree store with compact records, a single equality filter on a secondary index followed by `first()` automatically uses one native call inside the read transaction. A scalar selection also works. Query construction stays in Lua. Existing indexed collections require no schema change to use fusion.
 ```lua
 local contacts = db:create("contacts", {
     slot=1, indexes={"phone"},
@@ -329,7 +329,7 @@ Read the `all` row once per process. Other rows cover individual phases. Divide 
 ```lua
 local p = require("persist")
 local db = p.open("activity.db", {
-    provider="tree", layout="binary", compression="lz4",
+    provider="ptree", layout="binary", compression="lz4",
     maxBytes=2*1024*1024, trimBytes=16*1024,
     journal=true, compactJournal=true
 })
@@ -364,7 +364,7 @@ compound index. Increasing the read cache alone cannot do that.
 
 ```lua
 local opts = {
-    provider="tree", layout="binary",
+    provider="ptree", layout="binary",
     compression="lz4", encryption={keyFile=keyPath},
     cachePages=32, dirtyPages=32
 }
@@ -405,10 +405,10 @@ The descriptor slots are separate. A new classic file initially contains one slo
 
 #pagebreak()
 = Leaf merging and idle maintenance
-Both policies are optional and available for native tree and mapped stores. Existing files need no migration. The owner decides when the database is idle. The SDK does not create a background thread.
+Both policies are optional and available for PTree and mapped stores. Existing files need no migration. The owner decides when the database is idle. The SDK does not create a background thread.
 ```lua
 local db = require("persist").open("inbox.db", {
-    provider="tree", mergeLeaves=true, trimBytes=16384
+    provider="ptree", mergeLeaves=true, trimBytes=16384
 })
 -- Invoke once per idle opportunity after a purge.
 local function maintain()
@@ -426,11 +426,11 @@ Invalid configuration or budgets report `PERSIST.MERGE_OPTION` or `PERSIST.COMPA
 
 #pagebreak()
 = Storage capabilities and large reads
-Existing file paths retain their format. Native tree queries with an ordered secondary index, compact schema, explicit positive limit through 2,147,483,647, no predicates and an optional scalar field projection can use the native materializer. Only the first 128 array slots are reserved in advance for large requests. The requested rows still consume memory. A read of 10,000 complete messages exceeded 6 MiB in the host fixture. Use `each` to stream when results do not need to coexist.
+Existing file paths retain their format. PTree queries with an ordered secondary index, compact schema, explicit positive limit through 2,147,483,647, no predicates and an optional scalar field projection can use the native materializer. Only the first 128 array slots are reserved in advance for large requests. The requested rows still consume memory. A read of 10,000 complete messages exceeded 6 MiB in the host fixture. Use `each` to stream when results do not need to coexist.
 
 For a dedicated raw partition the board service supplies an `LPDevice` from `native/storage.h`. Pass a generation-aware readiness callback, exact sector read/write and a durable flush. The service owns the context and must keep it alive. Provision a dedicated uniformly erased range once using `tree_open_device(&device, 1, method, keyfile)` and close it. This is a trusted platform operation. A normal open uses zero. Never provision a mounted partition. Never reformat after an open failure.
 
-Trusted C code calls `lp_push_device(L, &device)` once per exclusively owned partition. Pass this Lua userdata in place of a path to `persist.open(partition, {provider="tree", compression="lz4"})` for an LZ4-formatted block range. A second active open on the same token fails. Use one token per range and revoke old generations on removal. Close and reacquire after I/O or flush failure. There is no raw-device path constructor in Lua.
+Trusted C code calls `lp_push_device(L, &device)` once per exclusively owned partition. Pass this Lua userdata in place of a path to `persist.open(partition, {provider="ptree", compression="lz4"})` for an LZ4-formatted block range. A second active open on the same token fails. Use one token per range and revoke old generations on removal. Close and reacquire after I/O or flush failure. There is no raw-device path constructor in Lua.
 
 `db:space().fixedMedia` distinguishes fixed capacity from a growable file. Omit `trimBytes` and `maxBytes` on fixed media. The latter may only equal the provisioned capacity. Merges free internal units. Compaction does not shrink a partition.
 
@@ -488,7 +488,7 @@ local persist = require("persist")
 local tuner = require("persist.tuner").new({
     maxShapes = 128, maxCollections = 32, minExecutions = 3,
 })
-local db = persist.open(path, {provider = "tree", layout = "binary", tuner = tuner})
+local db = persist.open(path, {provider = "ptree", layout = "binary", tuner = tuner})
 
 -- Run representative queries and write transactions.
 local report = tuner:snapshot()
@@ -802,7 +802,7 @@ Use the accompanying `handoff.typ` report for key-provider callback requirements
 
 ```lua
 local ok, db = persist.tryOpen(path, {
-    provider = "tree", layout = "binary", compression = "lz4",
+    provider = "ptree", layout = "binary", compression = "lz4",
     encryption = {keyRef = assert(issuedReference)}
 })
 if not ok then return false, db end
@@ -833,11 +833,11 @@ Advanced writer queries require indexed equality plus a positive visit budget. S
 
 #pagebreak()
 = Opening a multi-gigabyte native database
-Encrypted native opens use LPS3. The prior `largeVolume=true` setting remains valid. An explicit false is rejected for encrypted opens. LPS3 requires a native tree and encryption. Use the host-issued key reference for deployed data.
+Encrypted native opens use LPS3. The prior `largeVolume=true` setting remains valid. An explicit false is rejected for encrypted opens. LPS3 requires PTree and encryption. Use the host-issued key reference for deployed data.
 
 ```lua
 local options = {
-    provider = "tree", layout = "binary",
+    provider = "ptree", layout = "binary",
     compression = "lz4", encryption = {keyRef = assert(keyRef)},
     cachePages = 64, mergeLeaves = true, trimBytes = 65536
 }
@@ -863,11 +863,11 @@ Quiesce the service and drain reaction work. Choose distinct file paths or parti
 
 ```lua
 local src = persist.open(oldPath, {
-    provider="tree", layout="binary", compression="lz4",
+    provider="ptree", layout="binary", compression="lz4",
     encryption={keyRef=oldRef}, legacySource=true
 })
 local dst = persist.open(newPath, {
-    provider="tree", layout="binary", compression="lz4",
+    provider="ptree", layout="binary", compression="lz4",
     encryption={keyRef=newRef}
 })
 src:collection("items")
@@ -962,7 +962,7 @@ Compile both native translation units with `LP_FRAMES`, `LP_INTERNAL_RAM32` and 
 ```lua
 local p = require("persist")
 local d = p.open(path, {
-    provider="tree", layout="binary", compression="lz4",
+    provider="ptree", layout="binary", compression="lz4",
     encryption={keyRef=reference}, cachePages=32
 })
 assert(d:capabilities().limits.dirtyPages == 34)

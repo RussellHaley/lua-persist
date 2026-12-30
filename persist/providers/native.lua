@@ -9,6 +9,7 @@ function M.open(path,opts)
         assert(not opts.cachePages or opts.cachePages<=native.internalCacheLimit,"PERSIST.CACHE_LIMIT")
     end
     local mode,compression=opts.provider,opts.compression
+    if mode=="ptree" then mode="tree" end
     local key=opts.encryption and (opts.encryption.keyRef or opts.encryption.keyFile)
     local cap,trim,merge,wide,legacy=opts.maxBytes,opts.trimBytes,opts.mergeLeaves,opts.largeVolume,opts.legacySource
     local dirty,base,cache=opts.dirtyPages,opts.memory and (opts.memory.base or 0)//4096 or 0,opts.cachePages

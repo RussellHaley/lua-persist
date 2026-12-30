@@ -27,11 +27,13 @@ For Lua 5.4 and 5.5. Load the SDK with `local persist = require("persist")`. In 
   table.header([*Provider*], [*Availability*]),
   [`memory`], [Default without a path. Volatile.],
   [`file`], [Default with a path. Portable file snapshots, with memory costs that can grow with the store.],
-  [`tree` / `mapped`], [Native storage. Compression and encryption require a compatible framed `tree` build. Check mapping support on the target.],
+  [`ptree` / `mapped`], [PTree native storage and its mapped mode. Compression and encryption require a compatible framed PTree build. Check mapping support on the target.],
   [`sqlite` / `lmdb`], [Native adapters. Use provider-specific sizing and memory settings. `mapBytes` applies to LMDB and eligible custom providers.],
 )
 
-Documented open options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/developer.typ")[developer guide]. For an encrypted native tree use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
+Use `provider = "ptree"` on the current development branch. The existing `tree` spelling opens the same store and remains supported. For these two spellings, `db:capabilities().provider` reports the spelling passed to open. The tagged 0.7.0 release uses `tree`.
+
+Documented open options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/developer.typ")[developer guide]. For an encrypted PTree store use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
 
 == Offline secondary index maintenance
 

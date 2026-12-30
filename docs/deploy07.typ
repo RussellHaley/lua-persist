@@ -27,7 +27,9 @@ python3 scripts/package07.py --profile runtime --luac /path/to/target/luac \
   --output /tmp/lp-runtime-bytecode
 ```
 
-Select `provider="tree"` explicitly in runtime and maintenance deployments.
+Select PTree explicitly in runtime and maintenance deployments. Use
+`provider="ptree"` on the current development branch and `provider="tree"`
+with the tagged 0.7.0 release.
 The default file and memory providers require the full profile. Configure the
 host's Lua module search path to the delivery root, and provide
 the matching native module separately. Do not include the development tree

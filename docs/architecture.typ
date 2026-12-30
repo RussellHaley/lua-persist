@@ -102,9 +102,9 @@ Format marker `LuaPersist/2`. The record prefix uses `r` plus collection and ID.
 == Provider choices
 The memory implementation copies a map for writes and sorts matching keys on traversal. File mode alternates two checksummed whole-map snapshots and chooses the newest valid generation on reopen. Storage flush guarantees depend on the host. The optional LMDB C adapter repositions by key for each step to bound native cursor lifetime. For target flash, implement this contract directly and rerun the provider matrix before considering integration.
 #pagebreak()
-= Native copy-on-write tree
+= PTree storage engine
 
-The experiment borrows ordered cursors, a single writer, immutable committed pages and alternating roots from LMDB. It has an independent file format, a single active transaction, and a small native Lua binding. It cannot open LMDB files.
+PTree is LuaPersist’s native copy-on-write B+ tree. Its design borrows ordered cursors, a single writer, immutable committed pages and alternating roots from LMDB. PTree has an independent file format, a single active transaction and the `lp_native` Lua binding. It cannot open LMDB files.
 
 #table(columns:(1fr,2.5fr),
   [*Region*],[*Purpose*],
@@ -414,7 +414,7 @@ LPS3 allocations and retirements share a bounded array from opposite ends. Detac
 
 The tree remembers a staged leaf ID and cell offset after a forward seek. The next same-width overwrite or strict successor can reuse that position only after checking authorization, slot residency and the exact key. Classic files require the most recent dirty slot. A structural edit, spill, ordinary lookup, cache purge or transaction boundary discards the hint. No pointer to a page crosses the callback.
 
-== 0.7 RAM32 file writes
+== PTree RAM32 file writes in 0.7
 
 With explicit spilling on a supported RAM32 LPS3 file, the allocator
 reserves 112 sectors of 512 bytes plus bookkeeping inside the existing

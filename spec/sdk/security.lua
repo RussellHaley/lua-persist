@@ -51,7 +51,7 @@ function guard:authorize(request)
 end
 
 local function configuration(ref)
-    return {security="private",provider="tree",layout="binary",
+    return {security="private",provider="ptree",layout="binary",
         compression="lz4",encryption={keyRef=ref},policy=guard,
         privateCollections={items={schema={slot=1,fields={{"visible","bytes"},{"secret","bytes"}}},
             fields={"visible"}}}}

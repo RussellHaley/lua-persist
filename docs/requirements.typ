@@ -2,7 +2,7 @@
 #show: template.with("Requirements", version: "0.7.0")
 = What the library guarantees
 
-LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
+LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, PTree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
 
 #note[*Acceptance scenario.* Insert messages in one transaction, render the latest unread messages and update a badge in a later transaction. If the badge calculation fails, the original messages must remain available and the failure must be visible.]
 
@@ -131,7 +131,7 @@ The engineering goals are under 300 KiB peak heap, 300 bytes for an internal emp
 - Compare bulk ingestion, staging, reaction encoding and module loading independently and cumulatively on identical data. Record growth, peak, retained heap, collector CPU, operation time and resident memory. Attribute retained allocations in a separate build and reconcile each trial.
 - Preserve single-transaction visibility and indexing. A failed fill or caught staging error must publish no partial batch. Ensure borrowed rows cannot affect earlier writes after encoding.
 - Recover legacy and compact jobs together, preserve callback isolation, reject malformed compact payloads and maintain rule and chain budgets.
-- Allow the native tree to grow on demand to a caller-selected ceiling. Report live, previous-only, reusable and trailing space. Preserve both recovery generations during optional suffix reclamation. Surface maintenance failures independently of transaction success.
+- Allow PTree to grow on demand to a caller-selected ceiling. Report live, previous-only, reusable and trailing space. Preserve both recovery generations during optional suffix reclamation. Surface maintenance failures independently of transaction success.
 - Verify growth, deletion, cap exhaustion, restart and fallback after descriptor damage using disposable stores. Check mapped and framed behavior, 32-bit Lua, sanitizers and NuttX simulation. Device power-cut testing remains a hardware release gate.
 
 #pagebreak()
@@ -221,7 +221,7 @@ An encrypted frame write that leaves a cache slot vacant must clear the detached
 
 
 == Private point-read admission
-Require an encrypted native LPS3 owner with an opaque provider key reference, a trusted live-grant guard, and a frozen owner-supplied collection schema and field allowlist. A granted request may resolve only declared collections and permitted point or batch reads through the restricted interface. Filter out undisclosed fields, reject structured selected fields, and forbid unrestricted catalog, query, mutation, subscription and maintenance access. Treat point IDs, found flags and requested revisions as part of the granted read contract. Deny access after retirement or authority loss.
+Require an encrypted PTree LPS3 owner with an opaque provider key reference, a trusted live-grant guard, and a frozen owner-supplied collection schema and field allowlist. A granted request may resolve only declared collections and permitted point or batch reads through the restricted interface. Filter out undisclosed fields, reject structured selected fields, and forbid unrestricted catalog, query, mutation, subscription and maintenance access. Treat point IDs, found flags and requested revisions as part of the granted read contract. Deny access after retirement or authority loss.
 
 
 == Private ordered reads and writes

@@ -11,7 +11,7 @@ A separate state limits what crosses the host interface. Memory access protectio
 
 == Native host integration
 
-Build the encrypted native provider with `-DLP_SENSITIVE` and link `native/sensitive.c` into the same program or module as `native/lp_native.c`. The interface in `native/sensitive.h` expects a zero-initialized host-owned descriptor and a suitably aligned, exclusively borrowed arena. The host provides the trusted bootstrap and authority callback. On Lua 5.5 it also supplies fresh host entropy for the seed.
+Build PTree with encryption and `-DLP_SENSITIVE` and link `native/sensitive.c` into the same program or module as `native/lp_native.c`. The interface in `native/sensitive.h` expects a zero-initialized host-owned descriptor and a suitably aligned, exclusively borrowed arena. The host provides the trusted bootstrap and authority callback. On Lua 5.5 it also supplies fresh host entropy for the seed.
 
 The bootstrap opens `security="sensitive"` with an opaque key reference, a live-grant guard and the trusted collection configuration. Select the collector when opening the C session and use SDK `gc` only to assert the expected selection. The bootstrap returns the SDK owner and a trusted dispatcher registered by the host. The C request interface accepts a grant, numeric operation and bounded scalar argument. The final authority callback may vet the bounded scalar result before it crosses the boundary. The SDK and host both check the current authority. Neither callbacks from clients nor executable input cross this interface.
 

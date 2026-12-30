@@ -15,13 +15,20 @@ if profile=="sensitive" then
     return
 end
 local db=p.open(path,{provider="tree",layout="binary"})
+assert(db:capabilities().provider=="tree")
 local c=db:create("items",{slot=1,fields={{"name","bytes"}}})
 c:insert({id=1,name="first"})
 assert(c:get(1).name=="first")
 c:update(1,{name="second"})
 assert(db:syncAndClose())
-db=p.open(path,{provider="tree",layout="binary"})
+local options={provider="ptree",layout="binary"}
+db=p.open(path,options)
+assert(options.provider=="ptree" and db:capabilities().provider=="ptree")
 assert(db:collection("items"):get(1).name=="second")
+db:collection("items"):update(1,{name="third"})
+assert(db:syncAndClose())
+db=p.open(path,{provider="tree",layout="binary"})
+assert(db:collection("items"):get(1).name=="third")
 assert(db:syncAndClose())
 if profile=="maintenance" or profile=="full" then
     for _,name in ipairs({"persist.index","persist.maintenance","persist.generation","persist.upgrade","persist.rebuild"}) do

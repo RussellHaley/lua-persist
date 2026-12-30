@@ -3,7 +3,7 @@
 
 = A restricted encrypted owner
 
-Private is an opt-in policy owner for an encrypted native LPS3 store. The trusted caller supplies the native key reference, a policy guard that validates the live grant, and a per-collection allowlist. Omitting the profile selects Standard. Sensitive and Secret use separate host contracts described in the memory security review.
+Private is an opt-in policy owner for an encrypted PTree LPS3 store. The trusted caller supplies the native key reference, a policy guard that validates the live grant, and a per-collection allowlist. Omitting the profile selects Standard. Sensitive and Secret use separate host contracts described in the memory security review.
 
 The Private interface supports projected point reads, bounded batches and opt-in indexed ordering. A trusted collection may enable insert, conditional update and conditional delete independently. Generic queries, caller-defined projections, subscriptions, and maintenance remain unavailable through the request interface. The trusted owner can retire the connection independently of request traffic. Returned records are still Lua values in the recipient's state and follow the recipient's lifetime.
 
@@ -13,7 +13,7 @@ In 0.5, provision the catalog through a trusted writable owner before opening re
 
 ```lua
 local owner = persist.open(path, {
-    provider = "tree",
+    provider = "ptree",
     security = "private",
     layout = "binary",
     compression = "lz4",

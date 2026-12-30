@@ -40,6 +40,105 @@ Verify U5 and N6 placement, DMA, reset, debug access and storage barriers on rea
 Online creation, removal and repair remain deferred. Incremental catch-up requires a stable snapshot, atomic transaction deltas including deletes and old keys, bounded replay and a verified watermark. Online repair also needs a transactional catalog epoch, reader retirement and stale cursor handling. Do not enable these capabilities without the protocol and failure tests in the Astra review.
 
 #pagebreak()
+= Handset priorities for PTree
+
+Keep the encrypted RAM32 build within its existing 384 KiB native
+reservation and account separately for the Lua heap, stacks and result
+buffers. Prioritize foreground latency and fewer bytes programmed or
+blocks erased. Keep desktop diagnostics and recovery tools optional.
+
+== 1. Schedule work in chunks and measure flash cost
+
+- *Handset service.* Let an authorized import or other progressive
+  operation commit one bounded chunk, return control to the serialized
+  storage worker and service a waiting foreground read before resuming.
+  Keep the request queue bounded and recheck authority on admission and
+  delivery. Reads see the committed prefix. Keep all-or-nothing
+  operations in a single transaction.
+- *LuaPersist.* Own progressive job semantics and durable checkpoints.
+  Evaluate a one-chunk step for eligible jobs where the current bulk call
+  runs through completion. Keep the handset's scheduling and security
+  policy in the service. Reuse job state where appropriate and avoid a
+  second durable queue for the same operation.
+- *Handset driver and PTree.* Count program operations, programmed bytes
+  and erases in the driver when instrumentation is enabled. Keep those
+  counters in RAM. Report them alongside the engine's existing bytes
+  issued, metadata writes and syncs. Measure foreground wait and job
+  throughput across chunk sizes so better responsiveness does not come
+  at the cost of excessive commits or flash traffic.
+
+== 2. Add bounded maintenance with the existing owner
+
+- *PTree.* Add an on-demand, read-only physical integrity check in
+  bounded steps. Reuse the page validation path and report bad frames,
+  malformed tree links and allocation-map inconsistencies within the
+  scope checked. Bind continuation to the inspected generation and
+  invalidate it on publication. Use fixed scratch space and issue zero
+  storage writes for inspection.
+- *PTree.* Report the durable generation validated at open and the stage
+  of a failed open or uncertain publication to the trusted owner.
+  Preserve the current fail-closed and recovery rules. Keep keys and
+  record contents out of diagnostics. *LuaPersist* still reconciles
+  commit outcomes and resumes jobs or reactions.
+- *PTree and LuaPersist.* Extend the existing `compactStep` path with
+  read-only preflight and an explicit write budget. Estimate reclaimable
+  space and temporary headroom before relocating pages. Track actual
+  bytes and syncs during the step. Let the handset defer maintenance
+  when benefits are small, free space is tight or interactive work is
+  pending. Keep index checks, index rebuilds and schema repair in
+  LuaPersist.
+
+#pagebreak()
+== 3. Improve reads without enlarging the cache
+
+- *PTree.* Test a cache hint for one-pass scans so inspection or export
+  can use existing slots with limited eviction of foreground pages.
+  Compare foreground read latency before and after the background scan.
+- *PTree and LuaPersist.* Evaluate bounded key-only traversal for counts
+  and existence checks. PTree supplies an ordered key traversal.
+  PQuery selects it only where keys satisfy the query and existing
+  authorization and error behavior are preserved. Keep this path free
+  of additional stored counts and index writes.
+
+== 4. Add snapshot readers only for measured contention
+
+- *PTree.* Prototype a small fixed number of read snapshots sharing one
+  owner and the existing cache. Keep read and write operations on the
+  serialized worker for the first version. Allow a reader of the
+  committed generation to finish while a write advances within the
+  existing two-generation recovery window. Before the writer would
+  discard a pinned generation, wait or expire the reader under an
+  explicit lease. An expired reader must restart.
+- *Handset service and LuaPersist.* Start with chunk scheduling. Pursue
+  snapshots if interactive reads still need to finish during a single
+  atomic write. Keep grants and delivery checks in the service. Define
+  snapshot visibility and cursor lifetime at the SDK boundary. Measure
+  retained flash space, writer stalls, native and Lua memory, and
+  revocation across publication. Defer unrestricted reader lifetimes
+  and multi-process access.
+
+== 5. Keep exceptional recovery offline
+
+- *PTree.* Explore a host-only export from an independently validated,
+  authorized retained generation into a separate store. Require an
+  explicit recovery decision. Preserve the source and report which
+  generation was recovered. A valid older generation can omit recent
+  commits.
+- *LuaPersist and the handset service.* Reuse logical verification and
+  index rebuild after export. Keep activation, profile identity and
+  freshness decisions with the trusted host. Preserve the existing
+  job and reaction reconciliation rules.
+
+== Acceptance
+
+Compare with the current handset profile. Track linked Cortex-M33 code,
+native high-water memory, peak Lua allocation and maximum stack. Check
+single-operation latency, foreground wait during imports, flash bytes
+programmed, erase counts, syncs and free space. Exercise lock, revocation,
+interrupted writes and reopen. Qualify physical flash behavior on the
+intended hardware.
+
+#pagebreak()
 = Portability and release checks
 == Independent repository and build
 The repository contains the C tree, device interface, Lua bindings, providers, tests and Typst sources. The macOS host and NuttX simulator have exercised the native path. The tree uses POSIX facilities and a device abstraction. The combined module includes SQLite. The historical platform script `scripts/native.sh` consumes the handset's SQLite sources, configuration and VFS. The Makefile defaults to a Python environment under the handset tree for some studies.
@@ -47,11 +146,13 @@ The repository contains the C tree, device interface, Lua bindings, providers, t
 The standalone host path now builds with `make host` and installed Lua and SQLite. Run `make verify` and see `platform/qualification.typ` for coverage. The matched benchmark contract and current results live under `benchmarks/`.
 
 + Separate optional SQLite support from the native build. Keep phone-specific configuration in a platform integration target.
++ Offer an optional standalone PTree C package using the existing engine and
+  C interface. Record supported builds and recovery semantics.
 + Verify LuaRocks packaging for Lua modules and optional C modules separately. Run the portable suites without a handset checkout. Add clean macOS and Linux builds, then evaluate Windows file APIs and toolchain support.
 + Validate file compatibility, reopen, flush failures, crash recovery and limits on each claimed platform. Distinguish emulator evidence from physical storage results.
 
 == Evidence for every milestone
-Use encrypted native LPS3 with LZ4, AES-256-GCM and adaptive 32-page retention as the performance control. Change one factor at a time. Rotate fresh trials over identical data. Record configuration, data shape, p50, p95, full sequence time, live and reserved RAM, Lua heap, process RSS, disk length and bytes written. Explain variance and unknowns.
+Use encrypted PTree LPS3 with LZ4, AES-256-GCM and adaptive 32-page retention as the performance control. Change one factor at a time. Rotate fresh trials over identical data. Record configuration, data shape, p50, p95, full sequence time, live and reserved RAM, Lua heap, process RSS, disk length and bytes written. Explain variance and unknowns.
 
 Run relevant provider regressions and recovery tests before adoption. Test cleanup deadlines and residual copies for security changes. Update requirements, architecture, developer guidance and measurements in Typst. Publish capabilities by provider and platform. A successful host test alone cannot qualify a handset build.
 
