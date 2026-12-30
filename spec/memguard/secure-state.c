@@ -16,146 +16,14 @@
 #include <lua.h>
 #include <lauxlib.h>
 
-enum { ARENA_BYTES = 512 * 1024, ALIGNMENT = _Alignof(max_align_t) };
-
-typedef struct {
-    size_t capacity;
-    size_t used; /* Zero indicates a free block. */
-    size_t previous_span;
-} Block;
-
-enum { HEADER_BYTES = (sizeof(Block) + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT };
-_Static_assert(ARENA_BYTES % ALIGNMENT == 0, "unaligned arena extent");
-
-typedef struct {
-    _Alignas(max_align_t) unsigned char bytes[ARENA_BYTES];
-    size_t live, peak, rejected;
-} Arena;
-
-static void wipe(void *ptr, size_t size) {
-    volatile unsigned char *bytes = ptr;
-    while (size--) *bytes++ = 0;
-}
-
-static Block header(const unsigned char *where) {
-    Block block;
-    memcpy(&block, where, sizeof block);
-    return block;
-}
-
-static void set_header(unsigned char *where, Block block) {
-    memcpy(where, &block, sizeof block);
-}
-
-static unsigned char *next_block(unsigned char *where, Block block) {
-    return where + HEADER_BYTES + block.capacity;
-}
-
-static void arena_init(Arena *arena) {
-    wipe(arena, sizeof *arena);
-    set_header(arena->bytes, (Block){.capacity=ARENA_BYTES - HEADER_BYTES});
-}
-
-/* Blocks cover the arena in order. The previous span is zero at the start. */
-static void link_successor(Arena *arena, unsigned char *at, Block block) {
-    unsigned char *next = next_block(at, block);
-    if (next == arena->bytes + ARENA_BYTES) return;
-    Block following = header(next);
-    following.previous_span = (size_t)(next - at);
-    set_header(next, following);
-}
-
-static Block merge_right(Arena *arena, unsigned char *at, Block block) {
-    unsigned char *next = next_block(at, block);
-    if (next == arena->bytes + ARENA_BYTES) return block;
-    Block following = header(next);
-    if (following.used) return block;
-    wipe(next, HEADER_BYTES);
-    block.capacity += HEADER_BYTES + following.capacity;
-    set_header(at, block);
-    link_successor(arena, at, block);
-    return block;
-}
-
-static void resize_block(Arena *arena, unsigned char *at, Block block, size_t size) {
-    size_t rounded = (size + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
-    size_t unused = block.capacity - rounded;
-    if (size < block.used) wipe(at + HEADER_BYTES + size, block.used - size);
-    arena->live = arena->live - block.used + size;
-    if (arena->peak < arena->live) arena->peak = arena->live;
-    block.used = size;
-    if (unused >= HEADER_BYTES + ALIGNMENT) {
-        block.capacity = rounded;
-        unsigned char *next = next_block(at, block);
-        Block free_block = {.capacity=unused - HEADER_BYTES,
-                            .previous_span=(size_t)(next-at)};
-        set_header(next, free_block);
-        link_successor(arena, next, free_block);
-        (void)merge_right(arena, next, free_block);
-    }
-    set_header(at, block);
-}
-
-static void *take(Arena *arena, size_t size) {
-    unsigned char *end = arena->bytes + ARENA_BYTES;
-    for (unsigned char *at = arena->bytes; at < end;) {
-        Block block = header(at);
-        if (!block.used && size <= block.capacity) {
-            resize_block(arena, at, block, size);
-            return at + HEADER_BYTES;
-        }
-        at = next_block(at, block);
-    }
-    return NULL;
-}
-
-static void release(Arena *arena, unsigned char *at, Block block) {
-    wipe(at + HEADER_BYTES, block.capacity);
-    arena->live -= block.used;
-    block.used = 0;
-    set_header(at, block);
-    if (block.previous_span) {
-        unsigned char *previous = at - block.previous_span;
-        Block before = header(previous);
-        if (!before.used) {
-            at = previous;
-            block = merge_right(arena, previous, before);
-        }
-    }
-    (void)merge_right(arena, at, block);
-}
-
-static void *arena_alloc(void *context, void *ptr, size_t old_size, size_t size) {
-    Arena *arena = context;
-    unsigned char *at = ptr ? (unsigned char *)ptr - HEADER_BYTES : NULL;
-    Block block = ptr ? header(at) : (Block){0};
-    assert(!ptr || block.used == old_size);
-    if (!size) {
-        if (ptr) release(arena, at, block);
-        return NULL;
-    }
-    if (size <= block.capacity) {
-        resize_block(arena, at, block, size);
-        return ptr;
-    }
-    void *replacement = take(arena, size);
-    if (!replacement) {
-        arena->rejected++;
-        return NULL;
-    }
-    if (ptr) {
-        memcpy(replacement, ptr, block.used);
-        release(arena, at, block);
-    }
-    return replacement;
-}
+#include "bounded.inc"
 
 static void assert_zero(const unsigned char *ptr, size_t size) {
     for (size_t i = 0; i < size; i++) assert(ptr[i] == 0);
 }
 
 static void assert_valid(Arena *arena) {
-    size_t total_live = 0, previous_span = 0;
+    size_t total_live = 0, previous_span = 0, free_count = 0;
     unsigned char *end = arena->bytes + ARENA_BYTES;
     for (unsigned char *at = arena->bytes; at < end;) {
         assert((size_t)(at - arena->bytes) % ALIGNMENT == 0);
@@ -166,11 +34,22 @@ static void assert_valid(Arena *arena) {
         assert(block.capacity <= (size_t)(end - at) - HEADER_BYTES);
         assert(block.used <= block.capacity);
         total_live += block.used;
-        if (!block.used) assert_zero(at + HEADER_BYTES, block.capacity);
+        if (!block.used) free_count++;
+        assert_zero(at + HEADER_BYTES + block.used, block.capacity - block.used);
         previous_span = HEADER_BYTES + block.capacity;
         at += previous_span;
     }
     assert(total_live == arena->live);
+    unsigned prev = ARENA_BYTES;
+    for (unsigned off=arena->first_free; off!=ARENA_BYTES;) {
+        assert(off<=ARENA_BYTES-HEADER_BYTES && free_count>0);
+        Block b=header(arena->bytes+off);
+        assert(!b.used && b.prior_free==prev);
+        free_count--;
+        prev=off;
+        off=b.next_free;
+    }
+    assert(!free_count);
 }
 
 static void probe_allocator(Arena *arena) {
@@ -188,6 +67,18 @@ static void probe_allocator(Arena *arena) {
     assert(!arena->live);
     assert_zero(arena->bytes + HEADER_BYTES, ARENA_BYTES - HEADER_BYTES);
     assert(header(arena->bytes).capacity == ARENA_BYTES - HEADER_BYTES);
+
+    /* Splitting the left neighbour changes the old block's previous span. */
+    void *left = arena_alloc(arena, NULL, 0, 1024);
+    old = arena_alloc(arena, NULL, 0, 64);
+    assert(left && old);
+    memset(old, 0x5a, 64);
+    arena_alloc(arena, left, 1024, 0);
+    assert(arena_alloc(arena, old, 64, 256) == left);
+    assert_valid(arena);
+    assert_zero(old, 64);
+    arena_alloc(arena, left, 256, 0);
+    assert_valid(arena);
 
     void *first = arena_alloc(arena, NULL, 0, 512);
     void *middle = arena_alloc(arena, NULL, 0, 512);
@@ -211,6 +102,32 @@ static void probe_allocator(Arena *arena) {
     assert_zero(old, 64);
     assert(!arena_alloc(arena, grown, 1024, 0));
     assert_zero(arena->bytes + HEADER_BYTES, ARENA_BYTES - HEADER_BYTES);
+}
+
+static void randomized(Arena *arena) {
+    unsigned char *ptr[64] = {0};
+    size_t sizes[64] = {0};
+    unsigned seed = 47;
+    for (int step = 0; step < 6000; step++) {
+        seed = seed * 1664525u + 1013904223u;
+        unsigned slot = seed >> 26;
+        size_t size = (seed & 7) ? (seed >> 8) % 20000 : 0;
+        if (step % 101 == 0) size = (size_t)-1;
+        unsigned char *result = arena_alloc(arena, ptr[slot], sizes[slot], size);
+        if (size && !result) {
+            for (size_t j=0; j<sizes[slot]; j++) assert(ptr[slot][j] == slot+1);
+        } else {
+            for (size_t j=0; j<size && j<sizes[slot]; j++) assert(result[j] == slot+1);
+            if (size) memset(result, slot+1, size);
+            sizes[slot] = size;
+            ptr[slot] = result;
+        }
+        if (step % 50 == 0) assert_valid(arena);
+    }
+    for (int i=0; i<64; i++) arena_alloc(arena, ptr[i], sizes[i], 0);
+    assert_valid(arena);
+    assert(!arena->live && arena->rejected);
+    assert(header(arena->bytes).capacity == ARENA_BYTES - HEADER_BYTES);
 }
 
 static void execute(lua_State *state, const char *code) {
@@ -298,6 +215,7 @@ int main(int argc, char **argv) {
     }
     assert(argc == 1);
     probe_allocator(&arena);
+    randomized(&arena);
     arena_init(&arena);
     double start = milliseconds();
     lua_State *bounded = new_state(arena_alloc, &arena);
