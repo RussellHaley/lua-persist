@@ -89,6 +89,9 @@ case "$1" in
             test "$status" -eq 82
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/pressure04.lua "build/pressure-$mod" build/key recover
             LUA_CPATH="./build/$mod/?.so" lua spec/sdk/compound-window.lua tree "build/window-$mod" build/key
+            for suite in joins operations group-index set-index id-order writes conformance; do
+                LUA_CPATH="./build/$mod/?.so" lua "spec/sdk/pquery-$suite.lua" tree "build/$suite-$mod" binary build/key
+            done
             for phase in prepare batch; do
                 LUA_CPATH="./build/$mod/?.so" lua spec/ram32/spill-locality.lua "build/run-$mod" build/key "$phase"
             done

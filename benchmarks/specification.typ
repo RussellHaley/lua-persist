@@ -93,3 +93,21 @@ series with the same v3 schedule. Do not compute version deltas across
 the series. The publication transition verifies the original revision,
 archived evidence, dependencies, fixture and host. Routine publication and
 comparison still require matching source hashes.
+
+== Open observation for 0.8.0: delete20
+The local M4 Max comparison before and after the grouping and set-difference changes found a possible small-batch slowdown at 100,000 messages. This v3 phase times twenty individual deletes in one transaction over ten consecutive cohorts. It never calls `deleteMany`. The twelve matched process pairs combine eight alternating rounds and four rounds with reversed order. The changes shown are medians of within-pair percentages, which can differ from the ratio of the displayed medians.
+
+#table(columns: 6,
+  [Provider], [Before µs], [After µs], [p50 change], [p95 change], [Slower],
+  [Mbed TLS], [*386.13*], [401.00], [+3.6%], [+3.7%], [7/12],
+  [OpenSSL], [*289.17*], [295.85], [+7.4%], [+5.4%], [8/12])
+Keep this observation open. Order affected the magnitude. The workload does not load the grouped-query implementation and no causal change has been established. Repeat with more independent cohorts and record per-transaction bytes and syncs before attributing the difference to the storage engine. Suite 4 compares multiple ways to delete twenty inventory rows on new data. It cannot resolve the historical before/after comparison on its own.
+
+== Suite 4 workload diversity
+Run this separate experiment with #raw("make benchmark-diversity-fixtures"), #raw("make benchmark-diversity"), #raw("make benchmark-diversity-memory") and #raw("make benchmark-diversity-report"). The existing v3 contract above remains unchanged.
+
+Use 1,000, 10,000 and 100,000 main records in each of five models. Size labels count the principal table, not the sum across tables. Preserve the independent Python answer vectors, exported TSVs, SQLite stores and LPS3 snapshots. Check every answer in order and verify postconditions on a reopened database for each write.
+
+The workload includes joined retail facts, playlist sets with five overlap fractions, device telemetry, a sparse calendar and transactional stock management. A read sample covers query construction and execution in LP or prepared statement execution and result extraction in C. The two-page tests include both reads. The first request runs separately from 21 warm repetitions. Writes use 21 new private copies per engine and include commit or rollback. The Lua collector runs normally during each request. Explicit collection is outside timing. SQLite uses a 32-page cache and FULL synchronization. Neither arm resets the OS file cache.
+
+The memory test uses a fresh stripped runtime per case and an independent 512 KiB host Lua cap. Record cap failures even when diagnostic retries succeed. Keep the unclamped NuttX simulator separate. Its startup and request peaks cover the Lua allocator and exclude native owner memory, task stack and UI. A simulator result alone does not qualify the physical handset.

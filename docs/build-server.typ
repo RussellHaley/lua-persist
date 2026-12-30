@@ -1,16 +1,15 @@
 #import "style.typ": *
-#show: template.with("Build-server benchmarks", version: "0.7")
+#show: template.with("Build-server benchmarks", version: "0.8.0")
 = Run the extended comparison
 
-Start from the development branch. The beta tag pins the SDK before this
-launcher was added. An optional baseline builds that tag in isolation and
+Start from the release tag. An optional baseline builds an earlier tag in isolation and
 uses the same workload scripts on both versions. Run on a quiet POSIX host
 with Git, a C compiler, Bash, Make, Python 3.9 or newer, Lua 5.4 or 5.5,
 LuaRocks, Typst and pkg-config metadata for Lua, SQLite, OpenSSL and
 libzstd. The first build fetches pinned LMDB, LZ4 and Mbed TLS sources.
 
 ```sh
-git clone --branch development/0.7.0 https://github.com/WinLua/lua-persist.git
+git clone --branch v0.8.0 https://github.com/WinLua/lua-persist.git
 cd lua-persist
 make doctor
 make benchmark-update100k

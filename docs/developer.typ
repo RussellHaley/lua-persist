@@ -1,6 +1,6 @@
 #import "style.typ": *
-#show: template.with("Developer guide", version: "0.7.0")
-See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.7.0.pdf")[0.7.0 release notes] for changes since 0.6.
+#show: template.with("Developer guide", version: "0.8.0")
+See #link("api-reference.pdf")[API reference] for method signatures and #link("release-0.8.0.pdf")[0.8.0 release notes] for changes since 0.7. The #link("diagrams.pdf")[illustrated guide] follows a read, a write and a tuning session.
 
 = First live query
 
@@ -40,9 +40,10 @@ db:close()
 The first delivery reports two additions. The second reports one addition and one removal. All three messages remain in storage.
 
 == Choose the environment
+#image("figures/luapersist-1.svg",width:90%)
 - `persist.open()` creates a fresh in-memory database.
 - `persist.open("demo")` writes portable snapshot files `demo.0` and `demo.1`. Use a new writable base name.
-- `persist.open("demo.mdb", {provider="lmdb"})` loads the optional host binding. Set `LUA_CPATH='./build/?.so;;'` after building it.
+- `persist.open("demo.mdb", {provider="lmdb"})` loads the optional host binding. Set `LUA_CPATH='./build/host/?.so;;'` after `make host`.
 - Pass `{provider=myProvider}` to use a module implementing the architecture contract. Keep a single owner for each path.
 #pagebreak()
 = Records and queries
@@ -75,6 +76,156 @@ Use string or signed 32-bit integer IDs. Every indexed field must contain a supp
   [`first()`, `any()`, `count()`],[Execute a fresh query. First returns nil on an empty result.],
 )
 Query clauses describe a single plan. For an unordered equality on one `id`, the engine can fetch that record directly and check every remaining condition. A rejected record produces the same empty result as a missing ID. The tuner reports `point` for direct reads. Other plans filter, order, project and limit through the selected access path. Repeated projections or orderings replace the prior choice. Repeated limits keep the smaller value.
+= Persist Query (PQuery or pq)
+
+Find unread messages from Calgary contacts on enabled accounts. Each message appears once. The database checks both relationships inside the same reader.
+
+```lua
+local persist = require("persist")
+local db = persist.open()
+local contacts = db:create("contacts")
+local accounts = db:create("accounts")
+local messages = db:create("messages", {
+    indexes = {"timestamp", "contactId",
+        {name="inbox", fields={"contactId", "unread"}}}
+})
+contacts:insert{id=42, city="Calgary"}
+contacts:insert{id=43, city="Edmonton"}
+accounts:insert{id=1, enabled=true}
+messages:insert{id=101, contactId=42, accountId=1,
+    timestamp=90, unread=true}
+messages:insert{id=102, contactId=43, accountId=1,
+    timestamp=95, unread=false}
+
+local inbox = messages:where("unread", true)
+    :where("contactId", contacts:where("city", "Calgary"))
+    :where("accountId", accounts:where("enabled", true))
+    :orderByDescending("timestamp"):withStats()
+
+local page = inbox:page(20, {maxCandidates=1})
+assert(#page.rows == 0 and page.next)
+page = inbox:after(page.next):page(20, {maxCandidates=1})
+assert(page.rows[1].id == 101)
+print(page.stats.relatedProbes, page.stats.relatedCacheHits)
+
+-- Who has messages but none left unread?
+local caughtUp = contacts:where("id", messages, "contactId")
+    :whereNot("id", messages:where("unread", true), "contactId")
+assert(caughtUp:first().id == 43)
+db:close()
+```
+
+The first request spends its one visit on message 102. Follow `next` even when the page is empty. Stop when the token disappears. A full page can require one final empty request. Restart at the beginning on `PERSIST.STALE`.
+
+For an ID lookup, any extra equalities run on the one related record. For a reverse lookup, the index must start with all constrained fields in any order. Here `contactId` and `unread` together let the engine answer with one seek. Inspect `caughtUp:explain().related` for the chosen indexes. An uncovered reverse lookup raises `PERSIST.NO_INDEX` during execution.
+
+== Return fields from several collections
+
+Run the following examples before `db:close()` in the inbox example. Use `where` to keep each qualifying message once. Use a join when you need a contact field in the result, or when several matches should yield several results.
+
+```lua
+local summaries = messages:join(contacts, "contactId")
+    :leftJoin(accounts, "accountId")
+    :select(function(m, contact, account)
+        return {id=m.id, city=contact.city,
+            enabled=account and account.enabled or false}
+    end)
+    :requireBounded(64):take(20):toArray()
+assert(#summaries == 2)
+
+local byContact = contacts:join(messages, "id", "contactId")
+assert(byContact:count() == 2)
+```
+
+Both keys in the first query come from the message. A missing account passes `nil` to the projection. The reverse join uses the `contactId` index on messages and emits a result per match. A `crossJoin` pairs every left row with every right row. Even a small result can require many candidate visits. Place `requireBounded` on the joined query to cap visits across inputs.
+
+== Count, group and compare
+
+```lua
+local unread = messages:where("unread", true)
+local counts = unread:countBy("contactId")
+assert(counts[42] == 1 and counts[43] == nil)
+assert(unread:max("timestamp") == 90)
+
+-- Contact IDs with messages but none unread.
+local seen = messages:distinct("contactId")
+local pending = unread:distinct("contactId")
+assert(seen:except(pending):first() == 43)
+
+messages:eachCountBy("contactId", function(id, count)
+    print(id, count)
+end)
+```
+
+`requireIndex()` applies to the original input of `countBy`, `eachCountBy` and `distinct`. If the desired index is the group key, use an explicit order such as `items:orderBy("owner"):requireIndex():countBy("owner")`.
+
+`groupBy` keeps every result in memory. Choose `countBy` when one number per key is enough. `eachCountBy` can stream groups in index order. Without a suitable order, grouping counts and producing a distinct set can still require space for every unique key.
+
+For a binary compact inbox, declare `contactId` as a required integer and `unread` as a required boolean. A single index on `contactId` and a compound index on `(contactId, unread)` let the two queries below use just the keys. The second query also includes unknown senders. Start from the contacts collection with `where` and `whereNot` when you want only known contacts.
+
+```lua
+local unread = messages:where("unread", true)
+local groups, counts = unread:orderBy("contactId"):withStats()
+    :eachCountBy("contactId", function(id, count)
+        print(id, count)
+    end)
+
+local senders = messages:distinct("contactId")
+local waiting, work = senders:except(unread:distinct("contactId"))
+    :take(20):withStats():toTable()
+print(groups, counts.primaryFetches, #waiting, work.primaryFetches)
+```
+
+Inspect `indexOnly` and `primaryFetches` in the returned statistics. The fast path reads no message bodies. A result limit can still involve many sender groups. Use `requireBounded` for a strict work limit. That keeps the original traversal and its candidate accounting.
+
+== Write from the same filters
+
+#image("figures/luapersist-3.svg",width:95%)
+
+Save a filter without read ordering, projection or pagination. A write evaluates it against the current transaction, including earlier staged edits. Both styles below update message 101. The second call returns zero because the first already set the priority.
+
+```lua
+local localContacts = contacts:where("city", "Calgary")
+local eligible = messages:where("unread", true)
+    :where("contactId", localContacts)
+    :where("accountId", accounts:where("enabled", true))
+assert(messages:updateMany(eligible, function(message)
+    return {priority="high"}
+end) == 1)
+
+local changed = messages:updateMany({priority="high"})
+    :where("unread", true)
+    :where("contactId", localContacts)
+    :where("accountId", accounts:where("enabled", true))
+    :execute()
+assert(changed == 0)
+
+local notices = db:create("notices")
+local function welcome(contact)
+    return {id=contact.id, body="Welcome to " .. contact.city}
+end
+assert(notices:insertMany(welcome):from(localContacts):execute() == 1)
+assert(notices:deleteMany():whereNot("id", contacts):execute() == 0)
+```
+
+With a saved source, `notices:insertMany(localContacts, welcome)` performs the same insert. Running it again against the populated destination would fail on the duplicate ID. To delete from a saved filter, call `notices:deleteMany(notices:whereNot("id", contacts))`. Both styles are atomic. For phone workloads, limit the outer candidates with `requireBounded` and keep the transaction within the configured change cap. Always check the filter before executing a delete. An unfiltered `deleteMany():execute()` removes every record in that collection.
+
+== Reading the planner's decisions
+
+Imagine an empty inbox. If the contacts city index has no Calgary entries, an eligible first page of message IDs can finish with zero messages visited. If Calgary contacts exist, a bounded page might still have no matches and a continuation. Always follow the token.
+
+```lua
+-- Run before closing db in the inbox example above.
+local eligible = messages:where("unread", true)
+    :where("contactId", contacts:where("city", "Calgary"))
+local total, stats = eligible:withStats():count()
+print(total, stats.visited, stats.primaryFetches)
+print(stats.sampled or 0, stats.primaryScan or false)
+print(stats.bitmapRows or 0, stats.bitmapBytes or 0)
+```
+
+A compact tree count may prefer primary order for a common indexed flag. Use `requireIndex()` to insist on indexed candidates. `explain()` shows the starting plan. Only execution can measure density and decide whether to switch. The membership words share a 4 KiB cap. Lua table overhead, the database cache and the returned list have separate costs. Use bounded pages on the phone when result size can grow.
+
 #pagebreak()
 = Observers, streams and reactions
 
@@ -118,6 +269,8 @@ Call dispatch periodically. Drain to zero before shutdown, then close subscripti
 = Build and recovery
 
 == Run from the repository root
+
+Run `make docs` to compile the guides, release notes and five diagrams into `build/`. After editing `docs/diagrams.typ`, use `make diagrams` to refresh the checked-in SVG figures for the README and guides. Inspect the resulting files before committing them.
 #table(columns:(1fr,2.5fr),
   [*Target*],[*Prerequisites and result*],
   [`make test`],[Lua, luac, LuaRocks and a POSIX shell. Syntax checks, rockspec lint, memory and file suites.],
@@ -290,9 +443,82 @@ local plan = display:explain()
 local name = display:first()
 local original = byNumber:first()
 ```
+You can reuse `byNumber` after calling `display:first()`. Each call reads the current data. Adding `requireIndex()` to a filter leaves the original query unchanged and still raises `PERSIST.NO_INDEX` at execution if no suitable plan exists.
+
 The example assumes a binary layout and normalized phone strings. Define the index first. The cover list names additional fields. The indexed field and ID are implicit. Use a compact schema and list only declared fields. Omitting `cover` retains the original reference-only index. Partial coverage can satisfy a selected name or flag. Reading a complete record requires a primary lookup unless all fields are covered. A missing optional scalar still raises `PERSIST.NIL_RESULT`. A missing row returns nil. Boolean false remains a valid result.
 
-`explain().fusedFirst` indicates whether calling first can take the fused path in the current context. `covering` indicates that index data suffices for this plan. Active writes, custom functions and compound filters retain general evaluation. The API creates no reusable statement handles. Updating the coverage declaration requires verified copy to a new store. Readers without the matching declaration reject the schema.
+`explain().fusedFirst` indicates whether calling first can take the fused path in the current context. `covering` indicates that index data suffices for this plan. Active writes and custom functions retain general evaluation. A compound index may also support a fused ordered read. The API creates no reusable statement handles. Updating the coverage declaration requires verified copy to a new store. Readers without the matching declaration reject the schema.
+
+== Reading a time window on PTree
+
+#image("figures/luapersist-2.svg",width:95%)
+
+PTree is LuaPersist’s native storage engine. The provider option remains `provider="tree"`. Try a date range on your existing binary store first. For a relationship to a contact with one indexed city equality, PQuery can check the exact city and ID key without fetching the contact record. `explain().related[1].membership` identifies that index. `stats.membershipProbes` counts the lookups performed.
+
+When a city has no contacts, the first page can finish after checking the city index. This also works for previews without a covering index on eligible compact stores. The first relationship must be a positive comparison against an ID, with an ID or declared integer on the message side. An existing city with no eligible messages may still require scanning the window. A page with no rows and a continuation still needs another call.
+
+If a list mostly shows unread message IDs, a covering timestamp index can save another read for every candidate. This example creates a fresh binary schema on an open trusted Standard handle. The timestamp and ID already belong to the index. Keep large bodies out of it.
+
+```lua
+local contacts = db:create("contacts", {
+    slot=1, fields={{"city","bytes"}}, indexes={"city"}
+})
+local messages = db:create("messages", {
+    slot=2, indexes={"timestamp"},
+    fields={{"contactId","integer"},{"timestamp","integer"},
+            {"unread","boolean"},{"body","bytes"}},
+    cover={timestamp={"unread","contactId"}}
+})
+contacts:insert{id=7, city="Calgary"}
+messages:insert{id=42, contactId=7, unread=true,
+                timestamp=100, body="See you soon"}
+local recent = messages:where("unread", true)
+    :where("contactId", contacts:where("city","Calgary"))
+    :between("timestamp", 90, 120):orderByDescending("timestamp")
+    :withStats()
+local ids = recent:select("id"):page(20, {maxCandidates=128})
+assert(ids.rows[1] == 42 and ids.stats.primaryFetches == 0)
+local previews = recent:select({"id","body"})
+assert(previews:explain().deferredPrimary)
+local page = previews:page(20, {maxCandidates=128})
+assert(page.rows[1].body == "See you soon")
+assert(page.stats.primaryFetches == 1)
+```
+
+When you filter by account too, add `"accountId"` to the schema and cover list. Follow `page.next` even on an empty page. Changing a covered flag or account rewrites the index entry. For a mostly read inbox, compare a compact compound index on `{"unread","timestamp"}` instead. It narrows the scan to the relevant flag while preserving the timestamp and ID order. Check the added write traffic before migrating.
+
+=== Getting the newest unread IDs for one contact
+
+On a binary collection with a compound index over `{"unread","timestamp"}`, the index supplies unread messages in time order. PQuery still checks the contact on each message. The following example assumes an open database with that index and an integer `contactId`.
+
+```lua
+local messages = db:collection("messages")
+local inbox = messages:where("unread", true)
+    :where("contactId", 1)
+    :orderByDescending("timestamp")
+    :select("id"):take(20)
+
+local ids, work = inbox:withStats():toTable()
+print(#ids, work.visited, work.primaryFetches)
+```
+
+The limit counts matches. On the skewed test store, 20 IDs require 293 visits. Adding `inbox:requireBounded(128)` before execution raises `PERSIST.BUDGET` on that store. To yield between groups of candidates, build the same query without `take` and use `page(20, {maxCandidates=128})` with continuation tokens.
+
+For a compact native read with one extra equality and at most two equality filters in total, the binding can check fields without constructing a Lua record per visit. Select a single field and limit the output to 128 rows or fewer. An absent optional value fails an equality test. Selecting a missing value on a matching row still raises `PERSIST.NIL_RESULT`. This optimization leaves the primary read count unchanged.
+
+=== Returning IDs from the index
+
+For a frequent contact inbox, add this entry to the collection's index list when declaring a new binary store.
+
+```lua
+{name="contactInbox", fields={"contactId","unread","timestamp"}, compact=true}
+```
+
+Use the same query as above. The first two fields identify one contact's unread messages. The timestamp and implicit ID supply their order. A compatible native reader can return the IDs directly. Check the plan with `inbox:explain().indexOnly` and run `inbox:withStats():toTable()`. On the same skewed fixture, the query now visits 20 entries, fetches zero primary records and decodes zero row bytes. A budget of 20 succeeds. Reading full messages still fetches the matching rows.
+
+Keep the shorter contact and unread index if you also rely on fast results in ID order. Adding an index costs space and work on inserts, deletes and edits to the indexed fields. Existing stores need an explicit index build. A query never creates one automatically.
+
+
 
 == Saving and benchmarking
 Insert, update and delete commit automatically outside an explicit transaction. A draft from `edit()` stays private until `persist.save(draft)`. A row returned by a query is detached. Mutating it does not persist anything.
@@ -348,7 +574,7 @@ local s = db:space()
 print(s.fileBytes, s.reusableBytes, s.tailBytes)
 db:close()
 ```
-The callback receives a cleared, borrowed table. Fill it synchronously and discard the reference. Use a nonnegative integer count. An explicit `maxChanges` bounds each atomic transaction. Success returns the count. Duplicate keys, invalid fields, exceptions and yields roll back the batch. An enclosing writer also aborts if it catches a batch error. Split imports at explicit commit boundaries when required by queue, dirty page or space budgets.
+For a numeric insert, omitting options and passing an empty options table use the same callback rules. An explicit `notifications.maxChanges` preserves change tracking for nested writes. The callback receives a cleared, borrowed table. Fill it synchronously and discard the reference. Use a nonnegative integer count. An explicit `maxChanges` bounds each atomic transaction. Success returns the count. Duplicate keys, invalid fields, exceptions and yields roll back the batch. An enclosing writer also aborts if it catches a batch error. Split imports at explicit commit boundaries when required by queue, dirty page or space budgets.
 
 Compact journal writing requires durable journaling. A new reader accepts mixed old and new descriptors. Drain all compact jobs and chains before downgrading. Record editing and legacy helpers load on first use. The benchmark compiler strips trusted modules for a matching Lua version, number widths, endianness and instruction format. Keep source as the default for development. Rebuild for a different target ABI.
 
@@ -464,7 +690,7 @@ Keep a trusted subscription to `inbox:take(12)` and dispatch outside a transacti
 Use a fresh handle and scope string for each authorization context. The service must stop delivery, close subscriptions, discard app buffers and reject queued results on lock, expiry or operator change. Drain only authorized jobs or use journal recovery before closing the database. A scope string binds cursors and grants no access. Never pass handles or tokens to untrusted code. Forward only authorized bounded projections. Durable local reactions cannot authorize external effects. Network or payment operations need an authorized outbox and independent reconciliation.
 
 == Conflict and recovery
-Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call `items:updateIf(id, patch, rev)` or `items:deleteIf(id, rev)` against the same store. A conflict requires reloading and reconciling the draft. An update merges fields and cannot change the ID. Within one transaction use the current staged revision. Use a single transaction for paired updates. `insertMany` borrows a cleared table per invocation and respects the transaction change cap. Each committed batch is independent.
+Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call `items:updateIf(id, patch, rev)` or `items:deleteIf(id, rev)` against the same store. A conflict requires reloading and reconciling the draft. An update merges fields and cannot change the ID. Within one transaction use the current staged revision. Use a single transaction for paired updates. `insertMany(count, fill)` borrows a cleared table per invocation and respects the transaction change cap. Each committed batch is independent.
 
 #table(columns:(1fr,1.65fr),inset:4pt,
 [Code after PERSIST.],[Recovery],
@@ -477,9 +703,11 @@ Read `local row, rev = items:getWithRevision(id)`. Missing rows return nil. Call
 [RECOVERY_REQUIRED],[Stop delivery and recover. If commit outcome is uncertain, reopen and reconcile durable state before retrying.])
 
 #pagebreak()
-= Profile a workload and recommend indexes
+= LP Tuner and index recommendations
 
-The base LuaPersist package includes the optional, pure-Lua `persist.tuner`
+The #link("tuner.pdf")[LP Tuner guide] includes a complete memory-store example and illustrates how the write budget changes the decision. The following sections cover production measurement and replay.
+
+The full LuaPersist package includes the optional, pure-Lua `persist.tuner`
 module. Attach one tuner to a trusted Standard workload and read the report
 outside transactions.
 
@@ -488,11 +716,15 @@ local persist = require("persist")
 local tuner = require("persist.tuner").new({
     maxShapes = 128, maxCollections = 32, minExecutions = 3,
 })
-local db = persist.open(path, {provider = "tree", layout = "binary", tuner = tuner})
+local db = persist.open(nil, {tuner = tuner})
 
--- Run representative queries and write transactions.
+local messages = db:create("messages")
+for id=1,5 do messages:insert{id=id, unread=id<=2} end
+for i=1,3 do assert(#messages:where("unread", true):toArray() == 2) end
 local report = tuner:snapshot()
 local candidates = tuner:recommend()
+assert(candidates[1].definition.field == "unread")
+db:close()
 ```
 
 Query telemetry groups executions by collection, equality fields, ordering
@@ -505,15 +737,33 @@ missing-index failures count as evidence. Function predicates are opaque to
 the advisor. Telemetry retains schema names and counters in memory. It
 omits row IDs, predicate values, range endpoints, row contents and tokens.
 
+PQuery shapes retain predicate order and record each relationship's local
+field, related collection and field, fixed equality field names, negation,
+and selected probe index. `relatedProbes` counts exact related lookups
+including misses. `relatedCacheHits` counts reused decisions. Both are
+separate from outer visits. Full bitmap counts, long multi-collection reads and incremental range pages also report `bitmapRows` and
+`bitmapBytes` for the rows read and the bytes in the bitmap words. For a full PTree traversal with multiple ID relationships, `each` or `toTable` can switch to reader-local maps after 1,024 uncached probes. An indexed related equality can supply the matching IDs directly. Other eligible relationships can require scanning the related collection. Use `take` for a short result or `requireBounded` to exclude that build. For long bounded range queries on PTree, the SDK can build one related index map over several pages. It examines up to 128 related index entries per request in addition to your outer candidate limit. Sum `bitmapRows` across the pages to measure this work. The allocating page reports `bitmapBytes` once. The 4 KiB word limit excludes Lua table overhead. Large multi-collection builds request one step from a running Lua collector after the bitmap replaces its point cache. This does not bound the final array. Prefer `each` with a consumer that releases rows on the phone. A growing Lua array can temporarily require both allocations during resize. Release unused tokens promptly. Independent traversals can retain separate maps. Use `requireBounded` for an explicit visit budget without the incremental build.
+
+Bounded page shapes include
+`maxCandidates`, `boundedPages` and `emptyContinuationPages`. A final empty
+page without a continuation only increments `boundedPages`.
+
+For a reverse lookup blocked by a missing index, `missingRelatedIndex`
+counts the failure and visits remain unavailable. The tuner proposes a scalar
+index for a related key alone, or a compound index beginning with that key
+followed by the fixed equality fields. The candidate targets the related
+collection, whose committed writes supply the workload count. A candidate
+starts with status `"needs replay"`.
+
 The snapshot includes committed row changes per collection and counts of
 committed, empty, aborted and uncertain application write transactions.
 A failure during provider commit is conservatively classified as uncertain.
 Schema and maintenance operations are outside the workload counts.
 `droppedQueries` counts executions beyond the shape or metadata limits.
 `unattributedRows` counts committed row changes beyond the collection or
-metadata limits. Names are limited to 128 bytes and each shape admits up
-to 32 equality predicates and up to 32 sort fields. Existing counters
-continue to accumulate when the configured capacities fill.
+metadata limits. Names are limited to 128 bytes. Each shape admits up to
+32 predicates, including fixed related conditions, and up to 32 sort fields.
+Existing counters continue to accumulate when the configured capacities fill.
 Call `tuner:reset()` to start a new window, including after a schema change.
 
 Each candidate has an `operation`, `collection`, `name` and `definition`
@@ -627,11 +877,15 @@ with visits, CPU time and write bytes by operation group.
 ```sh
 lua benchmarks/query-advisor-report.lua \
   --title="Query advisor replay" --baseline=current \
-  benchmarks/results/query-advisor/synthetic.csv > report.html
+  benchmarks/results/query-advisor/synthetic.csv \
+  benchmarks/results/query-advisor/synthetic-pquery.csv > report.html
 ```
 
-The synthetic CSV contains the recorded trials from the example in
-`benchmarks/results/query-advisor/synthetic.html`.
+The synthetic CSVs contain recorded trials from the examples in
+`benchmarks/results/query-advisor/synthetic.html`. To regenerate the
+relationship CSV, run `lua spec/sdk/pquery-tuner.lua tree STORE binary CSV`
+with a fresh disposable store path, a CSV output path and the host native
+module available.
 
 The same renderer accepts CSV from any workload, with one line per
 variant and trial. Quote fields containing commas or double quotes. Use `arm` for the variant and `trial` for its pair ID.
@@ -644,6 +898,7 @@ and `--notes` add plain-text context to the report.
 #table(columns:(1fr,2.2fr),inset:5pt,
   [Evidence],[CSV columns],
   [Row visits and results], [`probeReads`, `visits`, `returned`. Supply totals for the probe calls.],
+  [Relationship work and paging], [`relatedProbes`, `relatedCacheHits`, `bitmapRows`, `bitmapBytes`, `boundedPages`, `emptyContinuationPages` and `missingRelatedIndex` are optional totals.],
   [Read timing], [`timedReads`, `cpuNs`, `wallNs`. Supply timing totals in nanoseconds. Optional `cpuP95Ns` or `wallP95Ns` is a p95 measured within the trial.],
   [Write traffic], [`writeOps` and `writeBytes`, or use the complete set of `insertBytes`, `deleteBytes`, `rekeyBytes`, and `unrelatedBytes` to derive total bytes. Supply `buildBytes` separately.],
   [Resources], [Optional `syncs`, `peakLuaBytes`, and `peakNativeBytes`.],
@@ -725,7 +980,7 @@ Use `local actual = visible:where(function() return true end):count()` to force 
 
 #pagebreak()
 = RC3 service integration
-Use the RC3 rockspec. Trusted bundles need failure, ranges and policy for the new service features, plus the relevant codecs and providers. Keep generation tools in the maintenance VM. See the RC3 handset integration report and `spec/rc3` for executable examples, measurements and the permission contract.
+Use the matching rockspec. Trusted bundles need failure, the query planner, executor, pagination and policy for these service features, plus the relevant codecs and providers. Keep generation tools in the maintenance VM. See the RC3 handset integration report and `spec/rc3` for executable examples, measurements and the permission contract.
 
 ```lua
 local p = require("persist")
@@ -1088,3 +1343,11 @@ results directory below `build/benchmarks`.
 
 == Build-server measurements
 See #link("build-server.pdf")[the build-server guide] for the 100,000-row update, tagged comparisons and restartable large workloads.
+
+== Checking 100-row inserts
+The historical #raw("create100") workload uses four transactions of 25
+ordinary #raw("insert") calls and a fixed ID permutation. It times three
+groups in each fresh process. For a longer comparison of the same pattern,
+use #raw("benchmarks/pquery-suites/lookup/bench.py --tests insert") with a
+matched fixture bundle. This runs 32 groups per process. Compare engines
+separately and keep these samples separate from the historical totals.

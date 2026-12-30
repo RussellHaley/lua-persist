@@ -1,0 +1,178 @@
+if not arg[4] then package.cpath="./build/?.so;"..package.cpath end
+local persist=require("persist")
+local provider,path,layout,key=table.unpack(arg)
+local opts={provider=provider,layout=layout}
+if key then opts.compression,opts.encryption="lz4",{keyFile=key} end
+local db=persist.open(path,opts)
+local function fails(code,fn)
+    local ok,e=pcall(fn)
+    assert(not ok and tostring(e):find(code,1,true),tostring(e))
+    assert(not db.reading)
+end
+local function equal(got,want)
+    assert(#got==#want)
+    for i,v in ipairs(want) do assert(got[i]==v,i) end
+end
+local function create(name,slot,indexes)
+    local spec={indexes=indexes}
+    if layout=="binary" then
+        spec.slot=slot
+        spec.fields={{"contactId","integer"},{"stamp","integer"},{"flag","boolean"},{"label","bytes"},
+            {"optional","integer","optional"}}
+    end
+    return db:create(name,spec)
+end
+local a=create("messages",1,{"stamp","flag","contactId","label"})
+local b=create("calls",2,{"stamp"})
+local empty=create("unused",3)
+local contacts=create("contacts",4)
+local function add(c,id,contact,stamp,flag,label)
+    c:insert{id=id,contactId=contact,stamp=stamp,flag=flag,label=label or "x"}
+end
+db:transaction(function()
+    for i=42,46 do add(contacts,i,i,0,true) end
+    add(a,101,42,100,true,"a")
+    add(a,102,43,100,true,"a\0")
+    add(a,103,42,90,false,"A")
+    add(a,104,44,80,true,"\255")
+    add(a,105,99,70,true,"A")
+    add(a,106,42,60,false,"a")
+    add(a,107,45,50,false,"a")
+    add(a,108,42,40,true,"\0")
+    add(b,201,42,95,true)
+    add(b,202,45,45,false)
+    add(b,203,47,10,false)
+end)
+local unread=a:where("flag",true)
+assert(unread:sum("stamp")==390 and unread:min("stamp")==40 and unread:max("stamp")==100)
+assert(a:select("stamp"):sum()==590)
+assert(select("#",a:sum("stamp"))==1)
+assert(a:min("label")=="\0" and a:max("label")=="\255")
+assert(a:min("flag")==false and a:max("flag")==true)
+assert(empty:sum("stamp")==0 and empty:min("stamp")==nil and empty:max("stamp")==nil)
+assert(empty:all(function() error("EMPTY") end))
+assert(empty:reduce(false,function() error("EMPTY") end)==false)
+local count=0
+assert(not a:all(function(r,id) count=count+1 assert(r.id==id) return r.flag end) and count==3)
+assert(unread:all(function(r) return r.flag end))
+local total,stats=unread:withStats():reduce(0,function(n,r,id)
+    assert(r.id==id)
+    return n+r.stamp
+end)
+assert(total==390 and stats.returned==5)
+assert(a:take(1):reduce(true,function() return false end)==false)
+local counts=unread:countBy("contactId")
+assert(counts[42]==2 and counts[99]==1 and counts[45]==nil)
+local flags=a:countBy("flag")
+assert(flags[false]==3 and flags[true]==5)
+local groups=a:orderBy("stamp"):groupBy("contactId")
+assert(#groups[42]==4 and groups[42][1].id==108 and groups[42][4].id==101)
+groups[42][1].stamp=0
+assert(a:get(108).stamp==40)
+local ids={}
+local n,detail=unread:withStats():eachCountBy("contactId",function(k,num)
+    ids[#ids+1]=k
+    assert(num==counts[k])
+end)
+assert(n==4 and detail.groups==4 and detail.streaming)
+equal(ids,{42,43,44,99})
+local emitted,fallback=a:orderBy("stamp"):take(4):withStats():eachCountBy("contactId",function(k,num)
+    assert(k==42 and num==2)
+    return false
+end)
+assert(emitted==1 and not fallback.streaming)
+local seen={}
+assert(a:eachCountBy("flag",function(k,num)
+    seen[k]=num
+end)==2 and seen[false]==3 and seen[true]==5)
+assert(empty:eachCountBy("id",function()error("EMPTY")end)==0)
+assert(a:eachCountBy("id",function() return false end)==1)
+assert(next(empty:groupBy("id"))==nil)
+assert(next(empty:countBy("id"))==nil)
+local left=a:distinct("contactId")
+local right=b:distinct("contactId")
+local single,probe=a:where("id",108):distinct("contactId"):withStats():toTable()
+assert(single[1]==42 and probe.visited==1 and probe.streaming)
+assert(select("#",left:toTable())==1)
+assert(left:explain().streaming and not right:explain().streaming)
+assert(left:sum()==273 and left:min()==42 and left:max()==99)
+equal(left:toArray(),{42,43,44,45,99})
+equal(left:except(right):toTable(),{43,44,99})
+equal(left:intersect(right):toTable(),{42,45})
+equal(a:select("contactId"):union(right):toTable(),{42,43,44,45,47,99})
+equal(a:select("contactId"):intersect(b:select("contactId")):toTable(),{42,45})
+equal(a:select("contactId"):except(b:select("contactId")):toTable(),{43,44,99})
+equal(a:select("label"):distinct():toTable(),{"\0","A","a","a\0","\255"})
+equal(a:distinct("flag"):toTable(),{false,true})
+assert(a:distinct("flag"):first()==false and a:distinct("flag"):any())
+assert(a:distinct("flag"):intersect(b:distinct("flag")):count()==2)
+assert(left:union(left):count()==5 and left:except(left):count()==0)
+assert(left:intersect(left):count()==5)
+assert(not left:except(left):any() and empty:distinct("id"):first()==nil)
+equal(left:union(right):except(left):toTable(),{47})
+equal(left:except(right:except(left)):toTable(),left:toTable())
+equal(empty:distinct("id"):union(left):take(2):toTable(),{42,43})
+equal(left:take(2):union(right:take(1)):toTable(),{42,43})
+assert(left:take(2):take(3):count()==2 and left:count()==5)
+assert(left:each(function(k,i) assert(i==1 and k==42) return false end)==1)
+local mixed=a:select(function(r)
+    if r.id==101 then return false end
+    if r.id==102 then return true end
+    if r.id==103 then return "1" end
+    return 1
+end):distinct()
+equal(mixed:toTable(),{false,1,"1",true})
+local messaged=a:between("stamp",50,100):where("contactId",contacts):distinct("contactId")
+local called=b:between("stamp",50,100):distinct("contactId")
+equal(messaged:except(called):toTable(),{43,44,45})
+assert(not messaged:explain().streaming)
+equal(a:orderByDescending("stamp"):take(2):distinct("contactId"):toTable(),{42,43})
+local bounded=left:union(left):withStats():requireBounded(2):take(1)
+local read,reads=db._read,0
+db._read=function(...)
+    reads=reads+1
+    return read(...)
+end
+local first,work=bounded:toTable()
+db._read=nil
+assert(reads==1)
+assert(#first==1 and first[1]==42 and work.visited==2 and work.returned==1 and work.streaming)
+assert(left:requireBounded(1):take(0):count()==0)
+fails("PERSIST.BUDGET",function()left:union(left):requireBounded(1):first()end)
+fails("PERSIST.BUDGET",function()messaged:requireBounded(1):first()end)
+fails("PERSIST.BUDGET",function()a:where("stamp",0):orderBy("id"):requireBounded(2):sum("stamp")end)
+fails("PERSIST.NIL_RESULT",function()a:countBy("optional")end)
+fails("PERSIST.NIL_RESULT",function()a:groupBy("optional")end)
+fails("PERSIST.NIL_RESULT",function()a:sum("optional")end)
+fails("PERSIST.NIL_RESULT",function()a:distinct("optional"):toTable()end)
+fails("PERSIST.NIL_RESULT",function()a:reduce(1,function()end)end)
+fails("PERSIST.PROJECTION",function()a:union(b)end)
+fails("PERSIST.PROJECTION",function()a:select("id"):distinct("stamp")end)
+fails("PERSIST.NUMBER",function()a:sum("label")end)
+fails("PERSIST.OVERFLOW",function()a:select(function()return math.maxinteger end):sum()end)
+fails("PERSIST.OVERFLOW",function()a:select(function()return math.mininteger end):sum()end)
+fails("PERSIST.NUMBER",function()a:select(function()return 0/0 end):distinct():count()end)
+fails("PERSIST.YIELD",function()a:reduce(0,function() coroutine.yield() end)end)
+fails("PERSIST.YIELD",function()
+    left:union(b:select(function() coroutine.yield(1) end)):toTable()
+end)
+fails("PERSIST.BUSY",function() a:eachCountBy("id",function()a:get(101)end) end)
+fails("PERSIST.BUSY",function() a:take(1):eachCountBy("id",function()a:get(101)end) end)
+fails("SET_CALLBACK",function()left:union(left):each(function()error("SET_CALLBACK")end)end)
+fails("SET_CALLBACK",function()left:union(b:select(function()error("SET_CALLBACK")end)):count()end)
+local other=persist.open()
+local foreign=other:create("other")
+fails("PERSIST.PLAN",function()left:union(foreign:select("id"))end)
+other:close()
+fails("PERSIST.PLAN",function()db:transaction(function()left:count()end)end)
+assert(a:get(101).stamp==100)
+a:delete(105)
+assert(left:count()==4)
+db:close()
+if provider~="memory" then
+    db=persist.open(path,opts)
+    local again=db:collection("messages")
+    equal(again:distinct("contactId"):toTable(),{42,43,44,45})
+    db:close()
+end
+print("PASS PQuery aggregates, grouping and scalar sets",provider,layout)

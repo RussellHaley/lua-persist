@@ -4,7 +4,7 @@ local copy=require("persist.generation")
 return function(source,target,names,generation,batch,links)
     assert(source.legacySource and not target.legacySource and target.provider=="tree"
         and target:capabilities().limits.largeVolume,"PERSIST.MIGRATION")
-    require("persist.ranges").array(names,1,64,"PERSIST.MIGRATION")
+    require("persist.codec").array(names,1,64,"PERSIST.MIGRATION")
     local expected={}
     for _,name in ipairs(names) do expected[name]=true end
     for _,db in ipairs({source,target}) do

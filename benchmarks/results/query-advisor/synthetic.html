@@ -35,8 +35,7 @@ code { color: #164962; }
 </style>
 </head>
 <body><main>
-<header><h1>LuaPersist query advisor replay</h1><p>Synthetic example · 1,000 messages · encrypted native tree · 32-page cache</p></header>
-<section class="decision"><h2>Replay decision</h2><p>Use the existing folder index for this workload. Reordering saved read CPU without increasing write bytes. The compound index visited slightly fewer rows but cost more read CPU than the rewrite and added writes.</p></section>
+<header><h1>LuaPersist query advisor replay</h1><p>Synthetic equality and relationship workloads</p></header>
 <section><h2>Mbed TLS</h2>
 <h3>Visits per read</h3><div class="bars">
 <div class="bar"><span>Current query</span><span class="track" aria-hidden="true"><span class="fill" style="width:100.0000%"></span></span><strong>900</strong></div>
@@ -129,10 +128,30 @@ code { color: #164962; }
 <tr><th scope="row">New compound index</th><td>5</td><td>31</td><td>124</td><td>29.03</td><td>244.10 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
 <tr><th scope="row">New compound index</th><td>6</td><td>31</td><td>124</td><td>29.03</td><td>238.51 µs</td><td>80</td><td>443392 B</td><td>Accepted</td></tr>
 </tbody></table></div></details>
+<section><h2>Synthetic relationship replay</h2>
+<h3>Visits per read</h3><div class="bars">
+<div class="bar"><span>Replayed compound index</span><span class="track" aria-hidden="true"><span class="fill" style="width:100.0000%"></span></span><strong>0.8</strong></div>
+</div>
+<h3>Query and write measurements</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Index</th><th scope="col">Trials</th><th scope="col">Visits / read</th><th scope="col">Rows / read</th><th scope="col">CPU / read</th><th scope="col">CPU saved / read</th><th scope="col">Write bytes</th><th scope="col">Extra write bytes</th></tr></thead><tbody>
+<tr class="base"><th scope="row">Missing related index</th><td>—</td><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><th scope="row">Replayed compound index</th><td>tune_groupId_state</td><td>1</td><td>0.8</td><td>0.4</td><td>—</td><td>—</td><td>—</td><td>—</td></tr>
+</tbody></table></div>
+<h3>Catalog compatibility and result parity</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Catalog</th><th scope="col">Evidence</th><th scope="col">Result parity</th></tr></thead><tbody>
+<tr><th scope="row">Missing related index</th><td>Accepted</td><td><small>Accepted · Disposable Standard store · Related lookup reported PERSIST.NO_INDEX</small></td><td>Unchecked</td></tr>
+<tr><th scope="row">Replayed compound index</th><td>Accepted</td><td><small>Accepted · Disposable Standard store · Offline index verified and store reopened</small></td><td>Unchecked</td></tr>
+</tbody></table></div>
+<h3>Additional measurements</h3><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Related probes</th><th scope="col">Related cache hits</th><th scope="col">Bounded pages</th><th scope="col">Empty pages with continuation</th><th scope="col">Missing related-index errors</th></tr></thead><tbody>
+<tr><th scope="row">Missing related index</th><td>—</td><td>—</td><td>—</td><td>—</td><td>1</td></tr>
+<tr><th scope="row">Replayed compound index</th><td>4</td><td>0</td><td>5</td><td>2</td><td>0</td></tr>
+</tbody></table></div>
+</section><details><summary>Trial data for Synthetic relationship replay</summary><div class="scroll" tabindex="0"><table><thead><tr><th scope="col">Variant</th><th scope="col">Trial</th><th scope="col">Visit probes</th><th scope="col">Timed reads</th><th scope="col">Visits / read</th><th scope="col">CPU / read</th><th scope="col">Write operations</th><th scope="col">Write bytes</th><th scope="col">Catalog</th></tr></thead><tbody>
+<tr><th scope="row">Missing related index</th><td>1</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>Accepted</td></tr>
+<tr><th scope="row">Replayed compound index</th><td>1</td><td>5</td><td>—</td><td>0.8</td><td>—</td><td>—</td><td>—</td><td>Accepted</td></tr>
+</tbody></table></div></details>
 <details><summary>How these figures are calculated</summary>
 <p>Each summary cell is a median across trials with that measurement. Visits, returned rows and timing are divided by their respective read counts first. Any p95 is supplied by the replay and summarized across trials.</p>
 <p>Savings and extra writes are median paired differences against arm <code>current</code> within each group. Pairing uses trial IDs. Extra writes are signed and require equal write operation counts when supplied. Mouse over a paired result to see its trial count.</p>
 <p>A dash means the measurement or comparison is unavailable. Bytes describe the counters supplied by the workload. The catalog section identifies the check and its scope separately from timing results.</p>
-<p>The example used six paired arm rotations per crypto build and 31 folder probes per trial. Timing used 124 warm, prebuilt toTable calls with telemetry disabled. Each write replay used 80 single-row transactions, and all arms matched after reopening. Build writes are separate. Catalog evidence is for the trusted Standard replay. Engine write counters are submitted bytes.</p>
+<p>The equality trials use 1,000 synthetic messages in an encrypted native tree with a 32-page cache. The separate relationship fixture uses four groups and five entries on a disposable Standard store. The default catalog opened successfully. The reverse lookup raised PERSIST.NO_INDEX until the related compound index was built offline. After reopen, five bounded pages visited four outer rows and returned the two expected IDs. Two empty pages had continuation tokens. The relationship fixture has no paired timing or maintenance-write measurements.</p>
 <p>Generate a report from another matched replay with <code>lua benchmarks/query-advisor-report.lua replay.csv &gt; report.html</code>. The LuaPersist developer guide describes the CSV columns.</p>
 </details></main></body></html>

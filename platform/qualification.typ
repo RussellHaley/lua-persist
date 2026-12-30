@@ -8,6 +8,17 @@ Select the desired Lua through PATH and PKG_CONFIG_PATH. Both must identify the 
 
 The native regression target stages private modules to avoid accidentally testing another build. The recovery target tests abrupt exits before and after root publication, a damaged root, replay and the encrypted pool limit. The report check validates all trial counts, ordering, statistics, checksum and generated files. A quick run is suitable for smoke testing. Full runs take several minutes. Run the million-row encrypted benchmark separately for both providers with `make benchmark-scale`. Use Mbed TLS as the AES-GCM baseline and retain OpenSSL in the same comparisons. The compact unencrypted formats have lower storage limits.
 
+== LuaPersist 0.8.0 checks
+
+Use `make conformance` for entry-point coverage. Run `make benchmark-pquery-manual PQUERY_BUNDLE=/path/to/pquery-suite` to check the examples against the saved SDKs and stores. For the large-result memory checks use the same bundle and the separate diversity fixtures.
+
+```sh
+make check-pquery-memory PQUERY_BUNDLE=/path/to/pquery-suite \
+  DIVERSITY_FIXTURES=/path/to/suite4/fixtures
+```
+
+These checks enforce 512 KiB of Lua allocations on the host. Include native pool, cryptography, stack and application memory separately in a device budget. See `benchmarks/pquery-suites/README.md` for the four performance suites and their fixture requirements.
+
 == GitHub CI
 
 The macOS workflow runs the existing SDK tests, recovery checks and Typst/report verification through `make verify`. It also runs the small eight-engine workload as a correctness smoke check. Its timing samples are excluded from published comparisons. The workflow uses read-only repository permissions. Handset and board qualification use their separate environments.
@@ -24,7 +35,7 @@ The platform target runs the former verify workflow, 32-bit Lua, compatibility, 
 The current optional `make research` target runs after qualification. It measures legacy SDK compatibility and 100,000-row windows, checked shutdown, cache hardening and workload locality. The separate scripts in `benchmarks/experiments.csv` identify older studies. Their output and dependencies reflect their original source revisions. Never overwrite current tables with a historical replay. Work in a disposable copy for a replay, since older targets can regenerate documents in place.
 
 == Evidence map
-- `benchmarks/results/latest/` contains the current host data, summarized statistics and environment. Run `make report` with no local full data to rebuild the published report. Use `make report-check` to check it even if local data exists.
+- `benchmarks/results/latest/` contains the published 0.7 host data, summarized statistics and environment. Run `make report` with no local full data to rebuild the published report. Use `make report-check` to check it even if local data exists.
 - `benchmarks/results/matched32-v1/` contains the original eleven-phase inputs, source and measured rows. Compile report.typ in that directory. Its historical launcher expects a specific temporary build path. Use the current runner for new measurements.
 - `benchmarks/results/matched-v2/` contains the previous seven-engine evidence and its original OpenSSL baseline. The matching report and specification sit under `benchmarks/`.
 - `benchmarks/results/history/` contains legacy trial tables and selected historical analysis scripts. Pilots are exploratory. Original path fragments are retained for provenance. The archive includes the OpenSSL and Mbed TLS comparison, 32-page studies and prior SQL baselines.

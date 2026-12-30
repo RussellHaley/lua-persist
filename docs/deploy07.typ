@@ -1,5 +1,7 @@
 = Lua delivery profiles
 
+In 0.8.0 the full inventory has 40 Lua modules. Runtime includes 30, maintenance 37 and sensitive 17. Preserve the entire generated directory tree, including `persist/query/`. The optional query components load as needed in normal Lua deployments. A host that preloads all modules must budget for them at startup. LP Tuner is in the full profile.
+
 From the SDK root, create a new delivery directory. Its parent must already
 exist. The packager refuses to replace an existing directory.
 

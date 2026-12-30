@@ -17,7 +17,9 @@ MODULES = (
     ("persist.policy", "persist/policy.lua"),
     ("persist.providers.native", "persist/providers/native.lua"),
     ("persist.query", "persist/query.lua"),
-    ("persist.ranges", "persist/ranges.lua"),
+    ("persist.query.planner", "persist/query/planner.lua"),
+    ("persist.query.executor", "persist/query/executor.lua"),
+    ("persist.query.pagination", "persist/query/pagination.lua"),
 )
 
 

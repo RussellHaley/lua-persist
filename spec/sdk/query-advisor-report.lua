@@ -62,6 +62,17 @@ has("<th scope=\"col\">Read wall p95</th>")
 has("<td>850 B</td><td>5.00 µs</td>")
 has("<td>Unchecked</td>")
 
+ok,html=render({
+    {"arm","trial","relatedProbes","relatedCacheHits","boundedPages","emptyContinuationPages","missingRelatedIndex"},
+    {"stock",1,"","","","",1},
+    {"compound",1,4,0,5,2,0},
+})
+assert(ok,html)
+has('<th scope="col">Related probes</th>')
+has('<th scope="col">Empty pages with continuation</th>')
+has('<th scope="col">Missing related-index errors</th>')
+has("<td>4</td><td>0</td><td>5</td><td>2</td><td>0</td>")
+
 local duplicate={table.unpack(stockA)}
 ok,html=render({columns,stockA,duplicate})
 assert(not ok and html:find("Duplicate trial",1,true))

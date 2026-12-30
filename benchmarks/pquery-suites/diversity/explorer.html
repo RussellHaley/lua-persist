@@ -1,0 +1,108 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Suite 4 · PQuery workload diversity</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ef;color:#192e3a;font:15px/1.5 system-ui,sans-serif}
+header{background:#142f3d;color:white;border-top:5px solid #53dbac;padding:2.3em 0}
+header section,main{width:min(94%,1460px);margin:auto}
+h1{font-size:clamp(2rem,4.1vw,3.3rem);line-height:1.05;letter-spacing:-.045em;margin:.3em 0}
+small{color:#88e4c5;font-weight:750;letter-spacing:.12em}header p{max-width:88ch;color:#d6e8ee;margin:.5em 0}
+nav,#filters,#numbers{display:flex;gap:.65em;flex-wrap:wrap}
+nav{margin:1.5em 0 1em}button,select,input{font:inherit;padding:.55em .8em;border:1px solid #b4bfc0;background:white;border-radius:.45em;max-width:100%;color:inherit}
+button{cursor:pointer}button.active{background:#155e51;color:white;border-color:#155e51}
+label{display:flex;flex-direction:column;font-size:13px;gap:.28em;font-weight:700;max-width:100%}input,select{font-size:15px;font-weight:450}
+#numbers{margin:1.35em 0;gap:1em 2em}#numbers span{display:grid;font-size:12px;letter-spacing:.025em;color:#466071;border-left:3px solid #98c5b8;padding-left:1em}
+#numbers b{font-size:21px;color:#183e4c}#caption{max-width:115ch;color:#455b64}
+.sheet{border:1px solid #c4cdcb;background:white;overflow:auto;border-radius:10px;max-height:64vh}
+table{border-collapse:separate;border-spacing:0;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{padding:.7em .88em;text-align:right;white-space:nowrap;border-bottom:1px solid #dde4e2}
+th{position:sticky;top:0;z-index:3;color:white;background:#1c4254}
+th:first-child,td:first-child{position:sticky;left:0;text-align:left}th:first-child{z-index:4}td:first-child{z-index:1;background:#f8faf8}
+tr:hover td{background:#edf6f3}strong{color:#00634c;font-weight:800}.win{background:#e4f5ec}.warn{color:#903611;background:#ffebd7}td.plan{white-space:normal;min-width:180px;text-align:left}
+footer{margin:1.25em 0 3em;max-width:112ch;color:#52646d}tr.detail td{white-space:normal;text-align:left;max-width:470px}
+@media(max-width:780px){th:first-child,td:first-child{white-space:normal;min-width:8.5em;max-width:10em;overflow-wrap:anywhere}td,th{padding:.6em .5em}header{padding:1.4em 0}#numbers{gap:.65em}nav{gap:.4em}label{flex:1 1 45%}}
+</style></head>
+<body><header><section><small>LUAPERSIST &nbsp; / &nbsp; 0.8.0 DEVELOPMENT &nbsp; / &nbsp; SUITE 04</small>
+<h1>Workload diversity</h1><p>Encrypted, LZ4-compressed PQuery and prepared C + SQLite on identical logical data. Explore latency, execution plans and the memory required to answer the same questions.</p><p id="env"></p></section></header>
+<main><nav id="tabs"></nav><div id="filters">
+<label>Measure<select id="metric"></select></label><label>Dataset<select id="dataset"></select></label><label>Scale<select id="size"></select></label>
+<label>Operation<select id="kind"><option value="">All</option><option value="read">Read</option><option value="write">Write</option></select></label>
+<label>Search<input type="search" id="search" placeholder="e.g. device, join, delete"></label>
+<label>Sort<select id="sort"><option value="">Suite order</option><option value="slow">Highest Mbed TLS value</option><option value="gap">Largest LP / SQL ratio</option><option value="lead">Smallest LP / SQL ratio</option></select></label>
+</div><div id="numbers" aria-live="polite"></div><p id="caption"></p><div class="sheet"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+<footer>Bold green marks the best comparable value for each test, including ties. A dash means unavailable. Latencies exclude connection setup and statement preparation. A first request uses a newly opened connection with uncontrolled OS caching. Each write uses a fresh copy. Reopen checks, forced collections between requests and diagnostic statistics run outside timing. The SQLite controls use plain storage. The 512 KiB reference applies to Lua heap alone. Native owner, process RSS and Lua peaks overlap and must not be added together.</footer></main>
+<script>
+const {rows,env}=__SUITE_DATA__
+const $=s=>document.getElementById(s)
+const names={mbedtls:'LP · Mbed TLS',openssl:'LP · OpenSSL',sqlite:'C + SQLite',analyzed:'SQL · ANALYZE',nuttx:'NuttX sim'}
+const metrics={median_ns:['Median · µs',1000,3],p95_ns:['p95 · µs',1000,3],p99_ns:['p99 · µs',1000,3],rate:['Requests / s',1,1,true],first_ns:['First request · µs',1000,3]}
+const kib=n=>[n+' · KiB',1024,2],counter=n=>[n,1,0]
+const base=['mbedtls','openssl','sqlite'],lp=base.slice(0,2)
+const pretty=s=>s.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())
+const modes={
+ timing:['Timing',metrics,base,'Warm read and fresh write samples. LP / SQL compares Mbed TLS with prepared C. With 21 samples the nearest-rank p99 is the maximum.'],
+ work:['LP work',{reads:counter('Page reads'),hits:counter('Cache hits'),evictions:counter('Evictions'),written_B:counter('Bytes written'),syncs:counter('Syncs'),visited:counter('Candidates'),primaryFetches:counter('Primary fetches'),decodedBytes:counter('Decoded bytes'),indexSeeks:counter('Index seeks'),relatedProbes:counter('Related probes')},lp,'Cache and write counters are medians per timed request. Query counters come from a separate observed traversal. Multi-step cases may report a single stage. Cache hits and visits describe work, not elapsed time.'],
+ resources:['Storage and memory',{file_B:kib('Store size'),rss_B:kib('Process RSS'),peak_B:kib('Lua request peak'),retained_B:kib('Lua retained'),native_B:kib('Native owner peak'),sqlite_B:kib('SQLite heap peak')},base,'Host measurements include process-level RSS. Allocator-specific measures are shown only for engines that expose that allocator.'],
+ plans:['Plans',{route:['Access path']},base,'LP shows the terminal index when known, otherwise the query plan. SQLite shows EXPLAIN QUERY PLAN. For writes the SQL plan covers the first modifying statement.'],
+}
+if(rows.some(r=>r.mbedtls_cap))modes.phone=['Phone memory',{phone_B:kib('Lua peak including startup'),warm_B:kib('Warm Lua peak'),live_B:kib('Retained heap'),owner_B:kib('Native owner peak')},[...lp,'nuttx'],'Stripped bytecode. The hosts enforce a 512 KiB Lua ceiling. Failed runs show a separate diagnostic replay. The NuttX simulator uses the handset Lua compiler with no added cap. Bold compares host builds only. Orange marks a failed cap or a simulator Lua peak above the reference.']
+if(rows.some(r=>r.analyzed_route))modes.analysis=['SQL statistics',{median_ns:metrics.median_ns,p95_ns:metrics.p95_ns,p99_ns:metrics.p99_ns,route:['Access path']},['sqlite','analyzed'],'Prepared SQLite before and after ANALYZE on fresh copies. Only the supplementary read workloads are shown.']
+if(rows.some(r=>r.sqlite_repeat_median_ns))modes.repeat=['First campaign',{repeat_median_ns:metrics.median_ns,repeat_p95_ns:metrics.p95_ns,repeat_p99_ns:metrics.p99_ns},base,'The first pass used macOS SQLite 3.51.0. The main timing tab uses the SDK build. Both used the same LP modules, workload sources and verified snapshots.']
+const options=(id,values)=>$(id).replaceChildren(...values.map(([k,n])=>new Option(n,k)))
+options('dataset',[['','All'],...Array.from(new Set(rows.map(r=>r.dataset)),v=>[v,pretty(v)])])
+options('size',[['','All'],...Array.from(new Set(rows.map(r=>r.size)),v=>[String(v),v/1000+'K'])])
+if(rows.some(r=>r.size===100000))$('size').value='100000'
+$('env').textContent='Lua '+env.libraries.lua+'  ·  SQLite '+env.libraries.sqlite3+'  ·  '+env.trials+' timed requests per engine and case'
+let tab='timing'
+function select(k){
+ tab=k
+ for(const b of $('tabs').children)b.className=b.dataset.key===k?'active':''
+ options('metric',Object.entries(modes[k][1]).map(([v,m])=>[v,m[0]]))
+ $('caption').textContent=modes[k][3]
+ $('sort').value=''
+ draw()
+}
+function draw(){
+ const key=$('metric').value, [label,u,d,high]=modes[tab][1][key],plan=key==='route',phone=tab==='phone'
+ let arms=modes[tab][2].filter(a=>rows.some(r=>r[a+'_'+key]!=null))
+ const list=[]
+ for(const r of rows){
+  if(['size','dataset','kind'].some(k=>$(k).value&&String(r[k])!==$(k).value))continue
+  if(!pretty(r.case).toLowerCase().includes($('search').value.trim().toLowerCase().replaceAll('_',' ')))continue
+  if(tab==='analysis'&&!r.analyzed_route)continue
+  const vs=arms.map(a=>r[a+'_'+key])
+  if(!vs.some(v=>v!=null))continue
+  const ratio=r['mbedtls_'+key]/r['sqlite_'+key]
+  list.push({r,vs,ratio})
+ }
+ const sort=$('sort').value
+ if(sort==='slow'&&!plan)list.sort((a,b)=>b.vs[0]-a.vs[0])
+ if(sort==='gap'||sort==='lead')list.sort((a,b)=>(a.ratio-b.ratio)*(sort==='gap'?-1:1))
+ const ratios=!plan&&arms.length===3&&arms.includes('sqlite')&&!high
+ const head=['Test','Dataset','Scale',...arms.map(a=>names[a]),...(ratios?['LP / SQL']:[]),...(phone?['Host cap']:[])]
+ $('head').innerHTML='<tr>'+head.map(n=>'<th>'+n+'</th>').join('')+'</tr>'
+ const wins=arms.map(()=>0),number=n=>(n/u).toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})
+ let failures=0
+ $('rows').innerHTML=list.map(({r,vs,ratio})=>{
+   const nums=vs.filter((v,i)=>v!=null&&arms[i]!=='nuttx')
+   const best=(high?Math.max:Math.min)(...nums)
+   const bad=lp.filter(a=>r[a+'_cap']==='no')
+   if(bad.length)failures++
+   const values=vs.map((v,i)=>{
+     if(v==null||v==='')return '<td>—</td>'
+     if(plan)return '<td class="plan">'+v.replaceAll('&','&amp;').replaceAll('<','&lt;')+'</td>'
+     const win=arms[i]!=='nuttx'&&v===best&&nums.length>1&&key!=='hits'
+     if(win)wins[i]++
+     const warn=phone&&(bad.includes(arms[i])||(arms[i]==='nuttx'&&key!=='owner_B'&&v>524288))
+     return '<td class="'+(warn?'warn':win?'win':'')+'">'+(win?'<strong>'+number(v)+'</strong>':number(v))+'</td>'
+   }).join('')
+   return '<tr><td>'+pretty(r.case)+'</td><td>'+pretty(r.dataset)+'</td><td>'+r.size/1000+'K</td>'+values+(ratios?'<td>'+ratio.toLocaleString('en-US',{maximumFractionDigits:2})+'×</td>':'')+(phone?'<td class="'+(bad.length?'warn':'')+'">'+(bad.length===2?'Both failed':bad.length?names[bad[0]]+' failed':'Passed')+'</td>':'')+'</tr>'
+ }).join('')||'<tr><td>No matches</td></tr>'
+ const cards=[[list.length,'Cases'],[label,'Measure']]
+ if(phone)cards.push([failures,'Cases over host cap'])
+ else if(!plan&&arms.length>1&&key!=='hits')arms.forEach((a,i)=>cards.push([wins[i],names[a]+' best']))
+ $('numbers').innerHTML=cards.map(([v,k])=>'<span><b>'+v+'</b>'+k+'</span>').join('')
+}
+for(const [k,v] of Object.entries(modes)){let b=document.createElement('button');b.dataset.key=k;b.textContent=v[0];b.onclick=()=>select(k);$('tabs').append(b)}
+for(const e of document.querySelectorAll('input,select'))e.oninput=draw
+select('timing')
+</script></body></html>

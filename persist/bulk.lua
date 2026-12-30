@@ -20,13 +20,18 @@ local function detach(row,snapshot)
     for k,v in pairs(row) do detached[k]=v end
     return detached
 end
-local function matches(c,q,row,snapshot)
+local function matches(c,q,row,snapshot,probes,stats)
     local detached=not c.flat
     if q.filters then
         for _,f in ipairs(q.filters) do
             if f.fn then
                 if not detached then row,detached=detach(row,snapshot),true end
-                if not f.fn(row) then return end
+                if (not not f.fn(row))==(f.negative or false) then return end
+            elseif f.related then
+                local hit=probes.test(c.db.writer,row[f.localField],f,probes,stats)
+                if hit==(f.negative or false) then return end
+            elseif f.unequal then
+                if row[f.unequal]==f.value then return end
             elseif row[f.field]~=f.value then return end
         end
     end
@@ -54,19 +59,16 @@ local function execute(c,op,sig,opts,step)
         return require("persist.jobs").run(c,op,sig,opts,step)
     end
     assert(not opts.chunkSize and not opts.onProgress,"PERSIST.BULK_OPTIONS")
-    local function run()
+    local function run(ownsWriter)
         local state={completed=0,examined=0}
-        -- This operation owns the writer, walks each ID at most once and
-        -- disallows reentrant writes. Only collection invalidation is needed.
-        if db.singlePass and not db.watched[c.name] then db.directChanges=c.name end
-        assert(step(state,math.maxinteger),"PERSIST.BUDGET")
+        -- An isolated update visits each ID once and excludes nested writes.
+        -- Numeric inserts decide callback isolation in the shared fill loop.
+        if ownsWriter and op=="updateMany" and not db.watched[c.name] then db.directChanges=c.name end
+        assert(step(state,math.maxinteger,ownsWriter),"PERSIST.BUDGET")
         return state.completed
     end
-    if db.writer then return run() end
-    return db:transaction(function()
-        db.singlePass=op=="updateMany" or (sig.total and sig.total>256)
-        return run()
-    end)
+    if db.writer then return run(false) end
+    return db:transaction(function() return run(true) end)
 end
 local function call(c,op,sig,opts,step)
     opts=opts or {}
@@ -87,9 +89,9 @@ local function call(c,op,sig,opts,step)
 end
 function M.insert(c,n,fill,opts,bulk)
     assert(math.type(n)=="integer" and n>=0 and type(fill)=="function","PERSIST.FILL")
-    return call(c,"insertMany",{total=n},opts,function(s,limit)
+    return call(c,"insertMany",{total=n},opts,function(s,limit,ownsWriter)
         local count=math.min(n-s.completed,limit)
-        bulk(c,count,fill,s.completed)
+        bulk(c,count,fill,s.completed,ownsWriter)
         s.completed=s.completed+count
         s.examined=s.completed
         return s.completed==n
@@ -180,25 +182,83 @@ local function primaryBounds(c,q)
         return nil,c.prefix..r.low,c.prefix..r.high
     end
 end
-function M.update(c,q,fn,opts,stage)
-    assert(type(q)=="table" and (q.base or q)==c and type(fn)=="function","PERSIST.PLAN")
-    assert(not (q.order or q.anchor or q.ties or q.indexed or q.projection or q.stats or q.budget or q.limit),
-        "PERSIST.PLAN")
-    local sig={filters={},range=q.range}
-    for _,f in ipairs(q.filters or {}) do
-        assert(not (f.fn and opts and opts.job),"PERSIST.PLAN")
-        if not f.fn then sig.filters[#sig.filters+1]={field=f.field,value=f.value} end
+-- Builders hold immutable query descriptions. Only execute opens a writer.
+local Builder={}
+Builder.__index=Builder
+local function builder(dest,op,query,fn)
+    return setmetatable({dest=dest,op=op,query=query,fn=fn},Builder)
+end
+function Builder:from(q)
+    assert(self.op=="insertMany" and not self.query and type(q)=="table","PERSIST.PLAN")
+    return builder(self.dest,self.op,q,self.fn)
+end
+for _,name in ipairs({"where","whereNot","between","startsWith","requireBounded"}) do
+    Builder[name]=function(self,...)
+        local q=assert(self.query,"PERSIST.PLAN")
+        return builder(self.dest,self.op,q[name](q,...),self.fn)
     end
-    local db=c.db
-    return call(c,"updateMany",sig,opts,function(s,limit)
+end
+function Builder:execute(opts)
+    local q=assert(self.query,"PERSIST.PLAN")
+    if self.op=="deleteMany" then return self.dest:deleteMany(q,opts) end
+    return self.dest[self.op](self.dest,q,self.fn,opts)
+end
+
+-- Every source is traversed in primary order. An insert or a probe may
+-- never depend on the destination it changes, so cached hits remain valid.
+function M.write(dest,op,q,fn,opts,stage)
+    local db=dest.db
+    local update,insert=op=="updateMany",op=="insertMany"
+    -- A legacy callback update can still use a key-checked Standard owner.
+    -- New shapes do not add an authorization route for restricted callers.
+    if not (update and type(fn)=="function" and type(q)=="table" and
+            not q.extendedFilters and not q.budget) then
+        assert(not db.policy and not db.privateCollections and not db.sensitiveGC
+            and not db.rowPolicy and not db.env.checkKey,"PERSIST.DENIED")
+    end
+    if fn==nil and opts==nil then
+        if update and (type(q)=="function" or (type(q)=="table" and not getmetatable(q))) then
+            return builder(dest,op,dest,q)
+        elseif insert and type(q)=="function" then return builder(dest,op,nil,q)
+        elseif op=="deleteMany" and q==nil then return builder(dest,op,dest) end
+    end
+    if update and type(fn)=="table" and not getmetatable(fn) then
+        local patch=fn
+        fn=function() return patch end
+    end
+    assert(type(q)=="table" and (getmetatable(q)==getmetatable(dest) or
+        getmetatable(q)==require("persist.query")),"PERSIST.PLAN")
+    local c=q.base or q
+    assert(c.db==db and db.collections[c.name]==c and (c~=dest)==insert,"PERSIST.PLAN")
+    assert(op=="deleteMany" or type(fn)=="function","PERSIST.PLAN")
+    assert(not (q.order or q.anchor or q.ties or q.indexed or q.projection or q.stats or q.limit),
+        "PERSIST.PLAN")
+    local job=type(opts)=="table" and opts.job
+    assert(not job or (update and not q.extendedFilters and not q.budget),"PERSIST.PLAN")
+    local sig={filters={},range=q.range}
+    local related
+    for _,f in ipairs(q.filters or {}) do
+        if f.related then
+            assert(f.related~=dest.name,"PERSIST.PLAN")
+            related=true
+        elseif f.fn then assert(not job,"PERSIST.PLAN")
+        elseif job then sig.filters[#sig.filters+1]={field=f.field,value=f.value} end
+    end
+    return call(dest,op,sig,opts,function(s,limit)
         local t=db.writer
+        local probes,stats
+        if related then
+            probes=require("persist.query.relations").prepare(q,{},nil,t)
+            stats={relatedProbes=0,relatedCacheHits=0,decodedBytes=0}
+        end
         local cursor
         local prefix,prefixBytes=c.prefix,#c.prefix
         local decodeId=c.binary and require("persist.packed").id
         local source={row={},merged={}}
         local point,low,high=primaryBounds(c,q)
         local integers=low and c.binary and low:byte(4)==105
-        if not point and (not low or integers) and db.directChanges and c.read and t.updates and not c.counts then
+        if update and not related and not q.budget and not point and (not low or integers)
+                and db.directChanges and c.read and t.updates and not c.counts then
             -- Unwind the scan guard even if a callback throws inside the
             -- transaction coroutine. A yielded coroutine is closed by atomic.
             db.inBulkCallback=true
@@ -236,6 +296,7 @@ function M.update(c,q,fn,opts,stage)
         for _=1,limit do
             local k,v=nextRow()
             if not k then return true end
+            assert(not q.budget or s.examined<q.budget,"PERSIST.BUDGET")
             local id=decodeId and decodeId(k,prefixBytes+1)
             local row=reuse
             if row then row.data,row.rev=c.read(v,id)
@@ -244,10 +305,19 @@ function M.update(c,q,fn,opts,stage)
             s.lastKey,s.examined=k,s.examined+1
             start,strict=k,true
             db.inBulkCallback=true
-            local input,detached=matches(c,q,row.data,snapshot)
+            local input,detached=matches(c,q,row.data,snapshot,probes,stats)
             local patch
-            if input then patch=fn(detached and input or detach(input,snapshot)) end
-            if patch~=nil then
+            if input and fn then patch=fn(detached and input or detach(input,snapshot)) end
+            if input and not update then
+                db.inBulkCallback=nil
+                if insert then
+                    assert(type(patch)=="table" and not getmetatable(patch),"PERSIST.FILL")
+                    stage(dest,patch.id,patch,"insert")
+                else
+                    stage(dest,id,nil,"delete",row.rev)
+                end
+                s.completed=s.completed+1
+            elseif patch~=nil then
                 assert(type(patch)=="table","PERSIST.PATCH")
                 -- Only scalar rows can share their decoded before-image
                 -- with staging. Nested callback values are independently decoded.

@@ -11,8 +11,8 @@ import subprocess
 import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "0.7.0"
-ROCK_VERSION = "0.7.0"
+VERSION = "0.8.0"
+ROCK_VERSION = "0.8.0"
 OUTPUT = Path(f"build/lua-persist-{VERSION}.cdx.json")
 ROCK = Path(f"lua-persist-{ROCK_VERSION}-1.rockspec")
 BUILD = Path("platform/host/build.sh")

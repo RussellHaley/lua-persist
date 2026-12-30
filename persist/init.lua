@@ -5,7 +5,20 @@ local codec=require("persist.codec")
 local DB={}
 DB.__index=DB
 require("persist.observe")(DB)
-require("persist.journal")(DB)
+-- Always check the durable marker, even for a non-journal connection.
+-- Only an enabled journal needs to load rule and recovery code.
+function DB:_openJournal(t)
+    self.manifest=t:get("J")
+    if self.manifest then
+        assert(self.journal,"PERSIST.JOURNAL_REQUIRED")
+        self.blocked,self.journalOpening=true,true
+    end
+end
+function DB:resumeReactions()
+    -- A saved method reference can outlive the first journal open.
+    assert(self.journal and DB._journalBatch,"PERSIST.JOURNAL_STATE")
+    return DB.resumeReactions(self)
+end
 local C={}
 C.__index=C
 local P={}
@@ -215,6 +228,7 @@ function P.open(path,opts)
             and (g.valid==nil or type(g.valid)=="function"),"PERSIST.DENIED")
         assert(not db.journal and opts.acceleration==nil,"PERSIST.PLAN")
     end
+    if db.journal and not DB._journalBatch then require("persist.journal")(DB) end
     db:_initEvents(opts)
     db.env=open(path,opts)
     if private and (not db.env.checkKey or not db.env.syncAndClose) then
@@ -261,15 +275,15 @@ function P.open(path,opts)
     return db
 end
 
-function DB:_read(fn,visitor)
+function DB:_read(fn,visitor,...)
     assert(not self.closed and not self.reading,"PERSIST.BUSY")
     local t=self.writer or self.env:begin(false)
     self.reading=true
     -- The main thread cannot suspend. Keep the coroutine boundary for
     -- application visitors and for execution from any yieldable caller.
     local ok,r
-    if visitor or coroutine.isyieldable() then ok,r=pcall(atomic,fn,t)
-    else ok,r=pcall(fn,t) end
+    if visitor or coroutine.isyieldable() then ok,r=pcall(atomic,fn,t,...)
+    else ok,r=pcall(fn,t,...) end
     self.reading=false
     if not self.writer then t:abort() end
     if not ok then error(r,0) end
@@ -290,7 +304,7 @@ local function configureCollection(db,name,opts)
     for _,field in ipairs(opts.indexes or {}) do
         if type(field)=="table" then
             assert(db.seek,"PERSIST.PLAN")
-            compounds=require("persist.ranges").indexes(opts,db.binary)
+            compounds=require("persist.query.planner").indexes(opts,db.binary)
             break
         end
         assert(type(field)=="string" and field~="id","PERSIST.INDEX")
@@ -329,7 +343,7 @@ local function configureCollection(db,name,opts)
         for i,spec in ipairs(compounds) do
             if spec.compact then
                 spec.prefix="z"..c.tag..string.char(i)
-                spec.squeeze=require("persist.ranges").squeeze
+                spec.squeeze=require("persist.query.planner").squeeze
             else spec.prefix="y"..c.tag..codec.key(spec.name) end
             spec.originalPrefix=spec.prefix
         end
@@ -820,6 +834,14 @@ local function stage(self,id,data,mode,expected,scratch,patch,source)
                 -- New unobserved rows have identical absent before-images.
                 -- Keep the distinct keys for reentrant edits and deletions.
                 pending=scratch.insertMarker
+            elseif mode=="insert" and not store and not db.watched[self.name] then
+                -- Share only the absent before-image, never the pending key.
+                -- A delete/reinsert already has a pending entry above.
+                pending=db.insertMarker
+                if not pending or pending.name~=self.name then
+                    pending={name=self.name}
+                    db.insertMarker=pending
+                end
             else pending={name=self.name,id=id,before=old} end
             if store then store.put(db,k,raw)
             elseif not db.directChanges then db.pendingRows[k]=pending end
@@ -932,25 +954,35 @@ function C:insert(data) return self:_stage(data.id,data,"insert") end
 
 -- Borrow a cleared row for one callback at a time. The storage provider
 -- copies each value before the next iteration. The whole batch is atomic.
-local function bulk(c,n,fill,offset)
+local function bulk(c,n,fill,offset,ownsWriter)
     local db=c.db
     assert(not db.inBulkCallback,"PERSIST.READ_ONLY")
     assert(math.type(n)=="integer" and n>=0 and n<=db.maxChanges,"PERSIST.CHANGE_LIMIT")
     assert(type(fill)=="function","PERSIST.FILL")
+    -- RC5 callers could raise maxChanges and write from the fill callback.
+    -- Keep full tracking for them, job chunks and enclosing transactions.
+    if ownsWriter and n>256 and not db.explicitMaxChanges and not db.watched[c.name] and not db.policy then
+        db.directChanges=c.name
+    end
     local row,scratch={},{row={}}
+    local base=offset or 0
     local isolated=db.directChanges~=nil
-    -- Above the initial 40-row job size, share one immutable marker.
-    -- Small chunks avoid the extra table. Watches need individual IDs.
-    if n>40 and db.jobRunning and not isolated and not db.watched[c.name] then
+    -- Unwatched new IDs need distinct pending keys but have identical
+    -- absent before-images. A reaction cannot register inside the writer.
+    if n>1 and not isolated and not db.watched[c.name] and not db.changeStore then
         scratch.insertMarker={name=c.name}
     end
     for i=1,n do
-        for k in pairs(row) do row[k]=nil end
         if isolated then db.inBulkCallback=true end
-        fill(i+(offset or 0),row)
+        fill(i+base,row)
         if isolated then db.inBulkCallback=nil end
         assert(not getmetatable(row),"PERSIST.TREE")
         stage(c,row.id,row,"insert",nil,scratch)
+        -- The first row starts empty. Clear before borrowing it again,
+        -- preserving the last row for callers that inspect it afterward.
+        if i<n then
+            for k in next,row do row[k]=nil end
+        end
     end
     if c.directPair then db.writer:flushKeys() end
     return n
@@ -959,15 +991,24 @@ function DB:newJob() return require("persist.jobs").newJob(self) end
 function DB:pending(limit,after) return require("persist.jobs").pending(self,limit or 32,after) end
 function DB:jobStatus(id) return require("persist.jobs").status(self,id) end
 function DB:abandon(id) return require("persist.jobs").abandon(self,id) end
-function C:updateMany(q,fn,opts)
-    local ok,n,id=pcall(require("persist.bulk").update,self,q,fn,opts,stage)
+local function writeMany(self,op,q,fn,opts)
+    local ok,n,id=pcall(require("persist.bulk").write,self,op,q,fn,opts,stage)
     if not ok then
         if self.db.writer then self.db.failed=true end
         error(n,0)
     end
     return n,id
 end
+function C:updateMany(q,fn,opts)
+    return writeMany(self,"updateMany",q,fn,opts)
+end
+function C:deleteMany(q,opts)
+    return writeMany(self,"deleteMany",q,nil,opts)
+end
 function C:insertMany(n,fill,opts)
+    if type(n)~="number" then
+        return writeMany(self,"insertMany",n,fill,opts)
+    end
     if opts~=nil then
         local ok,count,id=pcall(require("persist.bulk").insert,self,n,fill,opts,bulk)
         if not ok then
@@ -978,15 +1019,7 @@ function C:insertMany(n,fill,opts)
     end
     local db=self.db
     if not db.writer then
-        return db:transaction(function()
-            -- RC5 callers could raise maxChanges and write from the fill
-            -- callback. Such writes require full change tracking.
-            if math.type(n)=="integer" and n>256 and not db.explicitMaxChanges
-                and not db.watched[self.name] and not db.policy then
-                db.directChanges=self.name
-            end
-            return bulk(self,n,fill)
-        end)
+        return db:transaction(function() return bulk(self,n,fill,nil,true) end)
     end
     local ok,result=pcall(bulk,self,n,fill)
     if not ok then db.failed=true error(result,0) end
@@ -1033,7 +1066,7 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
         if capture then capture.phase="prepare" end
         local events=self:_reserve(self.pendingRows,job)
         if self.tallies then require("persist.counts").flush(self) end
-        if not catalogOnly then self:_journalBatch(t,events,job) end
+        if self.journal and not catalogOnly then self:_journalBatch(t,events,job) end
         if self.revision==0 then t:put("format",indexMaintenance and self.format.."+index2" or self.format) end
         t:put("revision",tostring(self.revision+1))
         if self.policy then self.policy.live(self,"commit") end
@@ -1047,8 +1080,8 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
     end)
     local drafts=self.stagedDrafts
     self.stagedDrafts,self.changeStore,self.internalWrite=nil,nil,nil
-    self.directChanges,self.singlePass,self.inBulkCallback=nil,nil,nil
-    self.bound,self.tallies=nil,nil
+    self.directChanges,self.inBulkCallback=nil,nil
+    self.bound,self.tallies,self.insertMarker=nil,nil,nil
     self.writer,self.pendingRows,self.activeRule,self.failed=nil,nil,nil,nil
     if not ok then
         -- Native capacity failures occur before root publication. The native

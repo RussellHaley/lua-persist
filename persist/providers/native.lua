@@ -44,6 +44,7 @@ function M.open(path,opts)
     if opts.provider~="sqlite" then
         if h.compoundWindow then
             function env:compoundWindow(...) if guarded then h:authorize() end return h:compoundWindow(...) end
+            env.indexOnlyWindow=native.indexOnlyWindow
         end
         if h.getMany then
             function env:getMany(...) if guarded then h:authorize() end return h:getMany(...) end
@@ -101,6 +102,12 @@ function M.open(path,opts)
         function methods:stage(encode,row,k,tag,value,second)
             assert(active==self and write)
             encode(row,h,k,tag,value,second)
+        end
+    end
+    if not guarded and opts.provider~="sqlite" and h.nextFlag then
+        function methods:nextFlag(prefix,after,skip,count)
+            assert(active==self and not write,"PERSIST.EXPIRED")
+            return h:nextFlag(prefix,after,skip,count)
         end
     end
     if opts.provider~="sqlite" and h.updates then
