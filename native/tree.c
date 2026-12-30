@@ -137,18 +137,26 @@ static int branch(const Page *p) { return p->b[6]; }
 static Slot *entry(Tree *t,unsigned i) {
     return &t->blocks[i/GROUP]->slots[i%GROUP];
 }
-static void invalidate(Tree *t,unsigned id) {
+static Slot *invalidate(Tree *t,unsigned id) {
     uint16_t *link=&t->buckets[id%BUCKETS];
     while (*link) {
         Slot *s=entry(t,*link-1);
         if (s->tag==id+1) {
             *link=s->next;
             s->tag=s->recent=0;
-            return;
+            return s;
         }
         link=&s->next;
     }
+    return NULL;
 }
+#ifdef LP_FRAMES
+static void wipe(void *ptr,size_t n);
+static void discard_cached_frame(Tree *t,unsigned id) {
+    Slot *slot=invalidate(t,id);
+    if (slot && t->sealed) wipe(&slot->page,sizeof slot->page);
+}
+#endif
 static void clear_block(Block *b) {
     volatile unsigned char *p=(volatile unsigned char *)b;
     for (size_t i=0;i<sizeof *b;i++) p[i]=0;

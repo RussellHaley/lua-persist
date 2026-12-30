@@ -57,10 +57,15 @@ int main(void) {
         for (unsigned i=0;i<pages;i++) entry(t,i)->recent=1;
         t->stats.reads=65;
         assert(remember(t,100,&leaf)==0);
-        invalidate(t,3);
+        t->sealed=1;
+        discard_cached_frame(t,3);
         assert(cached(t,3)==-1);
-        printf("invalidated branch bytes retained before purge: %s\n",
-            !memcmp(entry(t,1)->page.b+100,"branch-marker",13)?"yes":"no");
+        const unsigned char *contents=(const unsigned char *)&entry(t,1)->page;
+        for (size_t i=0;i<sizeof(Page);i++) assert(contents[i]==0);
+        assert(cached(t,4)==2);
+        assert(!memcmp(entry(t,2)->page.b+100,"branch-marker",13));
+        discard_cached_frame(t,3);
+        assert(cached(t,3)==-1);
         assert(remember(t,101,&leaf)==1);
         purge(t);
         printf("PASS %u pages, branch preference, periodic CLOCK, all-branch progress and purge\n",pages);
