@@ -439,7 +439,11 @@ function DB:create(name,opts)
     return require("persist.catalog").create(self,name,opts,catalogSchema,configureCollection,bindCollection)
 end
 
+local packPrimary=string.pack
 local function key(c,id)
+    if c.binary and math.type(id)=="integer" and id>=-2147483647-1 and id<=2147483647 then
+        return packPrimary(">c3Bi4",c.prefix,105,id~(-2147483647-1))
+    end
     assert(type(id)=="number" or type(id)=="string","PERSIST.ID")
     return c.prefix..c.key(id)
 end
@@ -738,12 +742,15 @@ end
 
 -- Stage changes directly in the provider transaction for read-your-writes.
 -- Keep the first before-image for rollback-free change coalescing.
+local function autoStage(_,self,id,data,mode,expected,patch)
+    return self:_stage(id,data,mode,expected,nil,patch)
+end
 local function stage(self,id,data,mode,expected,scratch,patch,source)
     local db=self.db
     assert(not db.reading and (source or not db.inBulkCallback),"PERSIST.READ_ONLY")
     if not db.writer then
         assert(not db.dispatching,"PERSIST.READ_ONLY")
-        return db:transaction(function() return self:_stage(id,data,mode,expected,nil,patch) end)
+        return db:transaction(autoStage,self,id,data,mode,expected,patch)
     end
     assert(not db.activeRule or db.activeRule.writes[self.name],"PERSIST.WRITE_SCOPE")
     if db.rowPolicy then
@@ -1003,7 +1010,32 @@ function C:_save(data,rev)
     return self:_stage(data.id,data,"update",rev)
 end
 
-function DB:_write(fn,job,catalogOnly,indexMaintenance)
+local function runWrite(self,t,fn,job,catalogOnly,capture,indexMaintenance,...)
+    local scope=setmetatable({},{__index=function(_,name)
+        assert(self.writer==t,"PERSIST.EXPIRED")
+        return self:collection(name)
+    end})
+    local value=atomic(fn,scope,...)
+    if self.env.checkKey then self.env:checkKey() end
+    assert(not self.failed,"PERSIST.ABORTED")
+    if self.pendingCount==0 and not self.internalWrite and not (job and self.journal) then t:abort() return value end
+    if capture then capture.phase="prepare" end
+    local events=self:_reserve(self.pendingRows,job)
+    if self.tallies then require("persist.counts").flush(self) end
+    if not catalogOnly then self:_journalBatch(t,events,job) end
+    if self.revision==0 then t:put("format",indexMaintenance and self.format.."+index2" or self.format) end
+    t:put("revision",tostring(self.revision+1))
+    if self.policy then self.policy.live(self,"commit") end
+    if self.env.checkKey then self.env:checkKey() end
+    if self.retiring then self.policy.live(self,"commit") end
+    if capture then capture.phase,capture.certainty="commit","unknown" end
+    self._committing=true
+    t:commit()
+    self._committing=nil
+    if capture then capture.phase,capture.certainty="publish","committed" end
+    return value,events
+end
+function DB:_write(fn,job,catalogOnly,indexMaintenance,...)
     assert(not self.legacySource,"PERSIST.DENIED")
     assert(not self.indexRebuilding or indexMaintenance,"PERSIST.INDEX_MAINTENANCE")
     assert(not self.closed and not self.writer and not self.reading,"PERSIST.BUSY")
@@ -1016,39 +1048,16 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
         capture.phase="begin"
     end
     local tuner=not catalogOnly and not indexMaintenance and self.tuner
-    local committing
     local t=self.env:begin(true)
     if capture then capture.phase,capture.certainty="mutation","aborted" end
     self.pendingCount=0
     self.writer,self.pendingRows,self.activeRule=t,{},job and job.rule
-    local ok,result,batch=pcall(function()
-        local scope=setmetatable({},{__index=function(_,name)
-            assert(self.writer==t,"PERSIST.EXPIRED")
-            return self:collection(name)
-        end})
-        local value=atomic(fn,scope)
-        if self.env.checkKey then self.env:checkKey() end
-        assert(not self.failed,"PERSIST.ABORTED")
-        if self.pendingCount==0 and not self.internalWrite and not (job and self.journal) then t:abort() return value end
-        if capture then capture.phase="prepare" end
-        local events=self:_reserve(self.pendingRows,job)
-        if self.tallies then require("persist.counts").flush(self) end
-        if not catalogOnly then self:_journalBatch(t,events,job) end
-        if self.revision==0 then t:put("format",indexMaintenance and self.format.."+index2" or self.format) end
-        t:put("revision",tostring(self.revision+1))
-        if self.policy then self.policy.live(self,"commit") end
-        if self.env.checkKey then self.env:checkKey() end
-        if self.retiring then self.policy.live(self,"commit") end
-        if capture then capture.phase,capture.certainty="commit","unknown" end
-        committing=true
-        t:commit()
-        if capture then capture.phase,capture.certainty="publish","committed" end
-        return value,events
-    end)
+    local ok,result,batch=pcall(runWrite,self,t,fn,job,catalogOnly,capture,indexMaintenance,...)
+    local committed=self._committing==true
     local drafts=self.stagedDrafts
     self.stagedDrafts,self.changeStore,self.internalWrite=nil,nil,nil
     self.directChanges,self.singlePass,self.inBulkCallback=nil,nil,nil
-    self.bound,self.tallies=nil,nil
+    self.bound,self.tallies,self._committing=nil,nil,nil
     self.writer,self.pendingRows,self.activeRule,self.failed=nil,nil,nil,nil
     if not ok then
         -- Native capacity failures occur before root publication. The native
@@ -1061,7 +1070,7 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
             self.blocked=true
             if self.env.lastCause then capture.cause=self.env:lastCause() end
         end
-        if tuner then pcall(tuner._transaction,tuner,committing and "unknown" or "aborted") end
+        if tuner then pcall(tuner._transaction,tuner,committed and "unknown" or "aborted") end
         t:abort()
         error(result,0)
     end
@@ -1084,7 +1093,7 @@ function DB:_write(fn,job,catalogOnly,indexMaintenance)
     end
     return result
 end
-function DB:transaction(fn) return self:_write(fn) end
+function DB:transaction(fn,...) return self:_write(fn,nil,nil,nil,...) end
 -- Called by the owner's idle scheduler. True means this pass is complete.
 function DB:compactStep(budget)
     assert(not self.indexRebuilding,"PERSIST.INDEX_MAINTENANCE")
