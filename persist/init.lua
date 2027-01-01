@@ -453,7 +453,11 @@ function DB:create(name,opts)
     return require("persist.catalog").create(self,name,opts,catalogSchema,configureCollection,bindCollection)
 end
 
+local packPrimary=string.pack
 local function key(c,id)
+    if c.binary and math.type(id)=="integer" and id>=-2147483647-1 and id<=2147483647 then
+        return packPrimary(">c3Bi4",c.prefix,105,id~(-2147483647-1))
+    end
     assert(type(id)=="number" or type(id)=="string","PERSIST.ID")
     return c.prefix..c.key(id)
 end
