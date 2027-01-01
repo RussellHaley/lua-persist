@@ -178,6 +178,77 @@ static int compound_window(lua_State *L) {
     return 3;
 }
 
+/* Decode one compact primary row for get_many. `id` holds the item's integer id,
+ * `names` the field-name array, and `strslots` a 64-slot stack anchor block for
+ * per-call long-string value deduplication (Lua strings compare by content). */
+static int decode_many_row(lua_State *L,const unsigned char *raw,size_t len,
+        const CompactLayout *layout,int id,int idkey,int names,int strbase,
+        const char **up,uint32_t *ul,uint8_t *ub,int *nunique) {
+    size_t count=layout->count,pos=9;
+    const unsigned char *types=layout->types;
+    if(len<9 || raw[0]!=layout->version) return luaL_error(L,"PERSIST.FORMAT");
+    uint32_t rev=load_be(raw+1,4),present=load_be(raw+5,2),bits=load_be(raw+7,2);
+    if(!rev || rev>INT32_MAX || (present>>count) || (bits&~present)) return luaL_error(L,"PERSIST.FORMAT");
+    lua_createtable(L,0,(int)(1+__builtin_popcount(present)));
+    int result=lua_gettop(L);
+    lua_pushvalue(L,idkey); lua_pushvalue(L,id); lua_rawset(L,result);
+    for(size_t i=0;i<count;i++){
+        unsigned bit=1u<<i;
+        int kind=types[i]&127;
+        if(!(present&bit)){if(!(types[i]&128)) return luaL_error(L,"PERSIST.FORMAT");continue;}
+        if(kind!='b' && (bits&bit)) return luaL_error(L,"PERSIST.FORMAT");
+        lua_rawgeti(L,names,(lua_Integer)i+1);
+        if(kind=='b'){
+            lua_pushboolean(L,(bits&bit)!=0);
+        } else if(kind=='i'){
+            if(len-pos<4) return luaL_error(L,"PERSIST.FORMAT");
+            lua_pushinteger(L,(int32_t)load_be(raw+pos,4));
+            pos+=4;
+        } else if(kind=='d'){
+            if(len-pos<8) return luaL_error(L,"PERSIST.FORMAT");
+            double encoded=load_float64(raw+pos);
+            if(sizeof(lua_Number)==sizeof(float) && isfinite(encoded) &&
+                (encoded>FLT_MAX || encoded< -FLT_MAX))
+                return luaL_error(L,"PERSIST.FLOAT_RANGE");
+            lua_Number value=(lua_Number)encoded;
+            if(sizeof(lua_Number)<sizeof(double) && encoded==encoded && (double)value!=encoded)
+                return luaL_error(L,"PERSIST.FLOAT_RANGE");
+            lua_pushnumber(L,value);
+            pos+=8;
+        } else {
+            if(len-pos<2) return luaL_error(L,"PERSIST.FORMAT");
+            size_t n=load_be(raw+pos,2);pos+=2;
+            if(n>len-pos) return luaL_error(L,"PERSIST.FORMAT");
+            const char *data=(const char *)raw+pos;
+            int slot=-1;
+            uint32_t b=0;
+            if(n>40){
+                uint32_t h1,h2;
+                memcpy(&h1,data,4); memcpy(&h2,data+n-4,4);
+                b=(h1*2654435761u)^(h2*2246822519u)^(uint32_t)n;
+                b&=63u;
+                int u=ub[b];
+                if(u && ul[u-1]==n && !memcmp(up[u-1],data,n)) slot=strbase+u-1;
+            }
+            if(slot>=0) lua_pushvalue(L,slot);
+            else {
+                lua_pushlstring(L,data,n);
+                if(n>40 && *nunique<64){
+                    int u=++(*nunique);
+                    up[u-1]=lua_tostring(L,-1);
+                    ul[u-1]=(uint32_t)n;
+                    ub[b]=(uint8_t)u;
+                    lua_copy(L,-1,strbase+u-1);
+                }
+            }
+            pos+=n;
+        }
+        lua_rawset(L,result);
+    }
+    if(pos!=len) return luaL_error(L,"PERSIST.FORMAT");
+    return 1;
+}
+
 /* One reusable Item and the caller's result table. Preflight ID types before
  * allocating any results so a mixed batch can use the ordinary key path. */
 static int get_many(lua_State *L) {
@@ -208,6 +279,12 @@ static int get_many(lua_State *L) {
     lua_pushliteral(L,"found");     /* stack 10 */
     lua_pushliteral(L,"value");     /* stack 11 */
     lua_createtable(L,(int)count,0);/* stack 12: result array */
+    luaL_checkstack(L,160,"getMany batch");
+    lua_settop(L,77);               /* reserve 14..77 for up to 64 unique strings */
+    const char *up[64];
+    uint32_t ul[64];
+    uint8_t ub[64]={0};
+    int nunique=0;
     int found=0,bytes=0;
     Item r;
     memcpy(r.key,prefix,3);
@@ -215,20 +292,20 @@ static int get_many(lua_State *L) {
     r.n=8;
     for(lua_Integer i=1;i<=count;i++) {
         if(!s->tree || s->active!=1 || s->generation!=generation) return luaL_error(L,"PERSIST.EXPIRED");
-        lua_settop(L,12);
-        lua_pushinteger(L,ids[i-1]);/* stack 13: id value */
+        lua_settop(L,77);
+        lua_pushinteger(L,ids[i-1]);/* stack 78: id value */
         store_be(r.key+4,(uint32_t)ids[i-1]^0x80000000u,4);
         int rc=tree_find(s->tree,&r,0,0);
         if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
-        lua_createtable(L,0,rc?3:2);/* stack 14: item result */
-        lua_pushvalue(L,9); lua_pushvalue(L,13); lua_rawset(L,14);
-        lua_pushvalue(L,10); lua_pushboolean(L,rc); lua_rawset(L,14);
+        lua_createtable(L,0,rc?3:2);/* stack 79: item result */
+        lua_pushvalue(L,9); lua_pushvalue(L,78); lua_rawset(L,79);
+        lua_pushvalue(L,10); lua_pushboolean(L,rc); lua_rawset(L,79);
         if(rc){
             found++;
             bytes+=r.m;
-            lua_pushvalue(L,11);    /* stack 15: "value" key */
-            decode_row(L,r.value,r.m,NULL,&layout,13,0,0);
-            lua_rawset(L,14);
+            lua_pushvalue(L,11);    /* stack 80: "value" key */
+            decode_many_row(L,r.value,r.m,&layout,78,9,7,14,up,ul,ub,&nunique);
+            lua_rawset(L,79);
         }
         lua_rawseti(L,12,i);
     }

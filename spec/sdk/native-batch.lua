@@ -74,6 +74,32 @@ fails("BATCH",function() c:getMany({[2]=1}) end)
 fails("BATCH",function() c:getMany({[257]=1}) end)
 if native then assert(hits==2) end
 
+-- Shared long (>40 byte, non-interned) string values across batch rows and GC stress.
+local sharedA,sharedB=string.rep("A",96),string.rep("B",96)
+for i=1,40 do
+    c:insert({id=2000+i,name=i%2==0 and sharedA or sharedB,flag=i%3==0,reading=i*0.5,
+        note=string.format("unique-note-%d-%s",i,string.rep("z",64))})
+end
+local longIds={}
+for i=1,120 do longIds[i]=2001+((i*37)%40) end
+for _,gcStep in ipairs({false,true}) do
+    local nativeRows=c:getMany(longIds)
+    if native then
+        local wrapper=db.env.getMany
+        db.env.getMany=nil
+        local portableRows=c:getMany(longIds)
+        db.env.getMany=wrapper
+        equal(nativeRows,portableRows)
+    end
+    for i,id in ipairs(longIds) do
+        assert(nativeRows[i].found and nativeRows[i].id==id and nativeRows[i].value.note:sub(1,12)=="unique-note-")
+        if i>1 then assert(nativeRows[i].value~=nativeRows[i-1].value) end
+    end
+    if gcStep then collectgarbage("collect") end
+end
+local missLong=c:getMany({2001,999999,2002,2003},{stats=true})
+assert(missLong[1].found and not missLong[2].found and missLong[2].value==nil and missLong[4].found)
+
 local before=attempts
 db:transaction(function()
     c:update(high,{name="staged",flag=true})
