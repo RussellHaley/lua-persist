@@ -29,6 +29,13 @@ static int window(lua_State *L) {
     luaL_argcheck(L,!covered || packed,8,"cover");
     lua_settop(L,6);
     if(!single) lua_createtable(L,count<=128?(int)count:128,0);
+    /* Keep the decoder's upvalues below the top of the stack for the whole
+     * loop so the GC retains the type string and field names table. */
+    int layout_base=lua_gettop(L)+1;
+    for(int i=1;i<=3;i++)
+        if(!lua_getupvalue(L,5,i)) return luaL_error(L,"PERSIST.FIELDS");
+    CompactLayout layout=compact_layout(L,layout_base,layout_base+1,layout_base+2);
+    int id_slot=layout_base+3;
     Item r;
     TreeCursor c={0};
     memcpy(r.key,prefix,len); r.n=(int)len;
@@ -54,16 +61,16 @@ static int window(lua_State *L) {
             if(rc!=1) return luaL_error(L,"%s",rc?tree_cause(s->tree,"PERSIST.READ"):"PERSIST.STALE_INDEX");
             offset=0;
         } else offset+=ref;
-        lua_pushvalue(L,5);
-        lua_pushlstring(L,(const char *)r.value+offset,r.m-offset);
         push_primary_id(L,&r);
-        lua_pushvalue(L,6);
-        lua_call(L,3,1);
+        decode_row(L,r.value+offset,r.m-offset,NULL,&layout,id_slot,6,0);
         if(lua_isnil(L,-1)) return luaL_error(L,"PERSIST.NIL_RESULT");
         if(single) return 1;
         lua_rawseti(L,7,i+1);
+        lua_pop(L,1); /* primary id above the layout anchors */
     }
-    return single?0:1;
+    if(single) return 0;
+    lua_settop(L,7);
+    return 1;
 }
 
 /* Skip one ordered component to locate the original primary ID. In a
