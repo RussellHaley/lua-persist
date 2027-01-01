@@ -191,17 +191,23 @@ static int get_many(lua_State *L) {
     luaL_argcheck(L,count>=0 && count<=256,4,"batch size");
     luaL_argcheck(L,lua_tocfunction(L,5)==compact_decode,5,"compact decoder");
     if(!s->tree || s->active!=1) return luaL_error(L,"PERSIST.EXPIRED");
+    int32_t ids[256];
     for(lua_Integer i=1;i<=count;i++){
         lua_rawgeti(L,3,i);
         lua_Integer id=lua_tointeger(L,-1);
-        if(!lua_isinteger(L,-1) || id<INT32_MIN || id>INT32_MAX) return 0;
+        if(!lua_isinteger(L,-1) || id<INT32_MIN || id>INT32_MAX) { lua_pop(L,1); return 0; }
+        ids[i-1]=(int32_t)id;
         lua_pop(L,1);
     }
     lua_settop(L,5);
     for(int i=1;i<=3;i++)
         if(!lua_getupvalue(L,5,i)) return luaL_error(L,"PERSIST.FIELDS");
     CompactLayout layout=compact_layout(L,6,7,8);
-    lua_createtable(L,(int)count,0);
+    /* Pre-intern field names once: lua_setfield would re-hash each name per row. */
+    lua_pushliteral(L,"id");        /* stack 9 */
+    lua_pushliteral(L,"found");     /* stack 10 */
+    lua_pushliteral(L,"value");     /* stack 11 */
+    lua_createtable(L,(int)count,0);/* stack 12: result array */
     int found=0,bytes=0;
     Item r;
     memcpy(r.key,prefix,3);
@@ -209,24 +215,24 @@ static int get_many(lua_State *L) {
     r.n=8;
     for(lua_Integer i=1;i<=count;i++) {
         if(!s->tree || s->active!=1 || s->generation!=generation) return luaL_error(L,"PERSIST.EXPIRED");
-        lua_rawgeti(L,3,i);
-        lua_Integer id=lua_tointeger(L,-1);
-        if(!lua_isinteger(L,-1) || id<INT32_MIN || id>INT32_MAX) return 0;
-        store_be(r.key+4,(uint32_t)id^0x80000000u,4);
+        lua_settop(L,12);
+        lua_pushinteger(L,ids[i-1]);/* stack 13: id value */
+        store_be(r.key+4,(uint32_t)ids[i-1]^0x80000000u,4);
         int rc=tree_find(s->tree,&r,0,0);
         if(rc<0) return luaL_error(L,"%s",tree_cause(s->tree,"PERSIST.READ"));
-        lua_createtable(L,0,rc?3:2);
-        lua_pushvalue(L,-2); lua_setfield(L,-2,"id");
-        lua_pushboolean(L,rc); lua_setfield(L,-2,"found");
+        lua_createtable(L,0,rc?3:2);/* stack 14: item result */
+        lua_pushvalue(L,9); lua_pushvalue(L,13); lua_rawset(L,14);
+        lua_pushvalue(L,10); lua_pushboolean(L,rc); lua_rawset(L,14);
         if(rc){
             found++;
             bytes+=r.m;
-            decode_row(L,r.value,r.m,NULL,&layout,10,0,0);
-            lua_setfield(L,-2,"value");
+            lua_pushvalue(L,11);    /* stack 15: "value" key */
+            decode_row(L,r.value,r.m,NULL,&layout,13,0,0);
+            lua_rawset(L,14);
         }
-        lua_remove(L,-2);
-        lua_rawseti(L,9,i);
+        lua_rawseti(L,12,i);
     }
+    lua_pushvalue(L,12);
     lua_pushinteger(L,found);
     lua_pushinteger(L,bytes);
     return 3;
