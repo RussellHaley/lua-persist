@@ -753,7 +753,7 @@ static int sensitive_gc(lua_State *L) {
 #endif
 int luaopen_lp_native(lua_State *L) {
     static const luaL_Reg methods[]={{"cause",last_cause},{"authorize",authorize},{"begin",begin},{"finish",finish},{"put",put},
-        {"window",window},{"compoundWindow",compound_window},{"getMany",get_many},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"flushKeys",flush_keys},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
+        {"nextFlag",next_flag},{"window",window},{"compoundWindow",compound_window},{"getMany",get_many},{"cursor",cursor},{"seek",seek},{"updates",edit_scan},{"flushKeys",flush_keys},{"compactStep",compact_step},{"limits",limits},{"space",space},{"indexLimit",index_limit},{"indexFree",index_free},{"pressure",pressure},{"dirtyLimit",dirty_limit},{"cacheLimit",cache_limit},{"metrics",metrics},{"syncAndClose",sync_close},{"close",close_db},{"__gc",close_db},{NULL,NULL}};
     luaL_newmetatable(L,HANDLE);
     luaL_setfuncs(L,methods,0);
     lua_pushvalue(L,-1); lua_setfield(L,-2,"__index"); lua_pop(L,1);
@@ -770,6 +770,7 @@ int luaopen_lp_native(lua_State *L) {
     lua_pushboolean(L,1); lua_setfield(L,-2,"lookup");
     lua_pushboolean(L,1); lua_setfield(L,-2,"indexRoutes");
     lua_pushboolean(L,1); lua_setfield(L,-2,"compoundStage");
+    lua_pushboolean(L,1); lua_setfield(L,-2,"indexOnlyWindow");
     lua_pushcfunction(L,compact_factory); lua_setfield(L,-2,"compact");
     lua_pushboolean(L,1); lua_setfield(L,-2,"compactFloat");
 #ifdef LP_HOST_MBED

@@ -29,6 +29,15 @@ local function register(version,fail)
     end})
     return d,m,s,b
 end
+if phase=="version" then
+    -- A fresh process must reject an ordinary open before loading any
+    -- journal code, including for an encrypted store.
+    local ordinary={provider=provider}
+    if arg[4] then ordinary.compression,ordinary.encryption="lz4",{keyFile=arg[4]} end
+    local opened,why=pcall(p.open,path,ordinary)
+    assert(not opened and tostring(why):find("PERSIST.JOURNAL_REQUIRED",1,true))
+    assert(not package.loaded["persist.journal"])
+end
 local d,m,s,b=register(phase=="version" and 2 or 1,phase=="fail")
 if phase=="write" then
     m:insert({id=1})

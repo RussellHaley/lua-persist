@@ -39,7 +39,7 @@ return function(a,b,names,generation,batch,links)
         assert(d.provider~="custom" and d.seek and not (d.closed or d.writer or d.reading
             or d.dispatching or d.blocked) and #d.queue==0,"PERSIST.MIGRATION")
     end
-    require("persist.ranges").array(names,1,64,"PERSIST.MIGRATION")
+    require("persist.codec").array(names,1,64,"PERSIST.MIGRATION")
     assert(math.type(batch)=="integer" and batch>=1 and batch<=math.min(100,b.maxChanges),"PERSIST.BATCH")
     local seen,meta={},{}
     for i,name in ipairs(names) do

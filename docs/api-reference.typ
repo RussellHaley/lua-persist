@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Lua API reference", version: "0.7.0")
+#show: template.with("Lua API reference", version: "0.8.0")
 #let methods(..rows) = table(
   columns: (2.45in, 1fr),
   table.header([*Call*], [*Result and behavior*]),
@@ -8,7 +8,7 @@
 
 = LuaPersist API reference
 
-For Lua 5.4 and 5.5. Load the SDK with `local persist = require("persist")`. In the signatures below, `db` is a database, `c` is a collection, and `q` is a query. Collections also support the query methods. Calls raise errors unless the return contract specifies otherwise. Treat revisions, job IDs, and page tokens as opaque.
+For Lua 5.4 and 5.5. Load `local persist = require("persist")`. Here `db` is a database, `c` a collection and `q` a query. Collections also support the query methods. Calls raise errors unless the return contract specifies otherwise. Treat revisions, job IDs, and page tokens as opaque.
 
 == Open and close
 
@@ -27,12 +27,64 @@ For Lua 5.4 and 5.5. Load the SDK with `local persist = require("persist")`. In 
   table.header([*Provider*], [*Availability*]),
   [`memory`], [Default without a path. Volatile.],
   [`file`], [Default with a path. Portable file snapshots, with memory costs that can grow with the store.],
-  [`tree` / `mapped`], [Native storage. Compression and encryption require a compatible framed `tree` build. Check mapping support on the target.],
+  [`tree` / `mapped`], [PTree with file or memory-mapped access. Compression and encryption require a compatible framed `tree` build. Check mapping support on the target.],
   [`sqlite` / `lmdb`], [Native adapters. Use provider-specific sizing and memory settings. `mapBytes` applies to LMDB and eligible custom providers.],
 )
 
-Documented open options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/developer.typ")[developer guide]. For an encrypted native tree use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
+See the #link("diagrams.pdf")[provider diagrams]. Options include `layout` (`classic` or `binary`), `scope`, `journal`, `compactJournal`, `notifications`, and the provider options in the #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/developer.typ")[developer guide]. For an encrypted native tree use a trusted `encryption.keyRef` in deployment. The `keyFile` option is for supported host builds. Never reuse a test key in deployment. Restricted profiles have additional admission rules.
 
+#pagebreak()
+= Persist Query by example
+
+*Persist Query* (PQuery or pq) is available on collections. Run this example as one script on a fresh database. Ada has two messages. Kai has none. Message 12 has no known sender.
+
+```lua
+local db = require("persist").open()
+local contacts = db:create("contacts")
+local messages = db:create("messages", {indexes={"contactId","stamp"}})
+local notices = db:create("notices")
+
+contacts:insert{id=1, name="Ada", city="Calgary"}
+contacts:insert{id=2, name="Kai", city="Edmonton"}
+messages:insert{id=10, contactId=1, stamp=30, unread=true}
+messages:insert{id=11, contactId=1, stamp=40, unread=false}
+messages:insert{id=12, contactId=9, stamp=50, unread=true}
+
+local localPeople = contacts:where("city", "Calgary")
+local eligible = messages:where("contactId", localPeople):where("unread", true)
+assert(eligible:first().id == 10)
+assert(contacts:whereNot("id", messages, "contactId"):first().id == 2)
+assert(messages:whereNot("contactId", contacts):first().id == 12)
+
+local paired = contacts:leftJoin(messages, "id", "contactId")
+    :select(function(c, m)
+        return {name=c.name, message=m and m.id}
+    end):toArray()
+assert(#paired == 3) -- Two rows for Ada, one for Kai.
+
+local newest = eligible:orderByDescending("stamp")
+local first = newest:page(20, {maxCandidates=2})
+assert(#first.rows == 0 and first.next)
+local second = newest:after(first.next):page(20, {maxCandidates=2})
+assert(second.rows[1].id == 10)
+
+local senders = messages:distinct("contactId")
+local known = contacts:select("id")
+assert(senders:except(known):first() == 9)
+assert(messages:countBy("contactId")[1] == 2)
+
+assert(messages:updateMany(eligible, {priority="high"}) == 1)
+assert(notices:insertMany(function(m)
+    return {id=m.id, contactId=m.contactId}
+end):from(eligible):execute() == 1)
+assert(notices:deleteMany():where("id", 10):execute() == 1)
+db:close()
+```
+
+The first page examined messages 12 and 11. Neither qualified. Its token resumes at message 10. The saved filter can still be used for a write because ordering was applied to a separate query.
+
+#pagebreak()
+= Working with collections
 == Offline secondary index maintenance
 
 Load `require("persist.index")` in an exclusive Standard maintenance
@@ -71,7 +123,7 @@ Query methods compose without fetching rows. A terminal method evaluates the que
   [`q:where(field, value)` / `q:where(fn)`], [Adds an equality condition or a Lua predicate. `filter` is an alias. For unordered declarative equalities, an exact `id` takes priority in either clause order. All conditions must match.],
   [`q:startsWith(field, prefix)`], [Adds a string-prefix range.],
   [`q:between(field, a, b, opts)`], [Adds a range. The endpoints are inclusive by default. Use `includeLow` and `includeHigh` to exclude either end.],
-  [`q:orderBy(field)` / `q:orderByDescending(field)`], [Sets the primary ordering.],
+  [`q:orderBy(field)` / `q:orderByDescending(field)`], [Sets the primary ordering. With an indexed scalar equality, `readings:where("deviceId", 1):orderBy("id")` can seek to that device and return its readings in ID order. Check `explain().index` for the chosen index and `explain().ordering` for the result order.],
   [`q:thenBy(field)` / `q:thenByDescending(field)`], [Adds a tie-break field after an explicit order. Compound orders require an appropriate index.],
   [`q:select(fieldOrFieldsOrFn)`], [Projects a field, a field list, or a function result. `map` is an alias.],
   [`q:take(n)`], [Limits the number of results to a non-negative integer.],
@@ -85,18 +137,65 @@ Query methods compose without fetching rows. A terminal method evaluates the que
   [`q:after(token)` / `q:before(token)`], [Continues the same query at a page boundary. Rebuild a page after the underlying revision changes.],
 )
 
-== Workload tuner
+== Persist Query relationships and absence
 
-Use `require("persist.tuner")` from the base package. Pass a tuner in
-`persist.open(path, {tuner = tuner, ...})` on a trusted Standard handle.
+These read operations target trusted Standard handles. A related collection must belong to the same handle. A related query may add field equalities. Callbacks, projections, sorting, limits and nested relationships on the related side raise `PERSIST.PLAN`. Subscriptions, streams and ordinary reads inside a writer exclude these filters. Atomic bulk writes can evaluate them directly through the writer.
+
+#methods(
+  [`q:where(field, related, right)`], [Keep each outer record with at least one match. Omit `right` to match the related ID. Other keys require a fully constrained index prefix.],
+  [`q:whereNot(field, related, right)`], [Keep records with no matching related row. Missing local fields qualify. Invalid keys and read errors propagate. Integer and string keys remain distinct.],
+  [`q:whereNot(field, value)` / `q:whereNot(fn)`], [Keep a different or missing value, or a row for which the predicate returns false or nil. Callback predicates cannot be paged.],
+  [`q:toArray()`], [Alias for `toTable()`. Both materialize all matches unless the query has a limit.],
+  [`q:page(n, {maxCandidates=k})`], [Forward only. Stop after n matches or k candidate visits, whichever comes first. Use positive integers and resume with `after` and another bounded page. An empty page can have a next token.],
+)
+The plan lists each related index, strategy (`get` or `seek`) and negation flag in `related`. With `withStats()`, inspect `visited`, `returned`, `relatedProbes` (including misses) and `relatedCacheHits`. A visit budget limits logical candidates. It does not cap physical I/O or result bytes.
+
+A plan describes the starting indexes. Execution can additionally report `indexChecks` for related emptiness checks, `sampled` for density samples and `primaryScan` when a tree count switches to primary traversal. `bitmapRows` counts membership records examined and `bitmapBytes` counts only the packed words. A covered read can reduce `primaryFetches` to zero.
+
+PTree is the native engine selected by `provider="tree"`. An eligible binary time window can report a related `membership` index and an execution count in `membershipProbes`. A plan with `deferredPrimary` checks filters in the cover and retrieves the primary for returned rows. A plan with `covering` can return the projected fields directly. `primaryFetches` counts outer primary lookups separately from related probes.
+
+=== Joins and collection operations
+
+Use one trusted Standard handle without a policy or provider key checks. These reads run outside a writer. Each input must come from the same database.
+
+#methods(
+  [`q:join(right, field, key)`], [Emit one result per matching pair. Read `field` from the first row, including in chained joins. Match the right ID by default or specify a single-field secondary index as `key`.],
+  [`q:leftJoin(right, field, key)`], [Also emit unmatched left rows, using `nil` for the missing input.],
+  [`q:crossJoin(right)`], [Visit every combination of both inputs. Limit the output and budget the visits.],
+  [`joined:select(fn)`], [Pass each input row to `fn` in join order. Return a non-nil value. Without projection, each result is an array with `n` recording the number of slots, including missing rows.],
+)
+Filter each input before joining. Leave projections and page anchors off both inputs. A keyed right input cannot request order, range, limit or a separate budget. Finish chaining joins before projecting or limiting pairs. On the joined query, `take(n)` caps results and `requireBounded(k)` counts candidates on both sides. Use `each(fn)` for incremental delivery, `toArray()` for a list, or `count()` for the pair count. Joined queries also support `first`, `any`, `explain`, `withStats`, grouping and scalar reductions. Use `select` to name the fields you want to aggregate. A projecting join cannot be paged.
+
+#methods(
+  [`q:sum(field)`], [Add finite numbers. Empty input returns zero. Overflow raises an error. Omit the field for a scalar projection.],
+  [`q:min(field)` / `q:max(field)`], [Compare scalars of one type. Empty input returns `nil`. Omit the field for a scalar projection.],
+  [`q:all(fn)`], [Test `fn(value, id)` until it fails. Returns true on empty input.],
+  [`q:reduce(seed, fn)`], [Pass `fn(accumulator, value, id)` each result in order. Return a non-nil accumulator.],
+  [`q:groupBy(field)` / `q:countBy(field)`], [Return a table keyed by field value. Each entry holds the rows in query order or their count.],
+  [`q:eachCountBy(field, fn)`], [Visit `fn(key, count)` in ascending key order. Return false to stop. Returns the number of groups delivered.],
+  [`q:distinct(field)`], [Return an ordered set of unique scalar values. Omit the field after projecting a scalar.],
+  [`set:union(other)`, `set:intersect(other)`, `set:except(other)`], [Combine with a scalar query or set. Keep values from either input, from both, or only from the first, respectively.],
+)
+Set operations are lazy. Finish with `each`, `toTable`, `toArray`, `first`, `count`, `any` or a scalar aggregate. Use `take` to limit output and `requireBounded` to share a visit budget across inputs. Keys cannot be `nil`. Scalar sets sort false, numbers, byte strings and true in that order. Ordered index traversal can stream distinct values and grouped counts. Other inputs may retain all distinct keys.
+
+Use `withStats()` before `countBy`, `eachCountBy` or a set terminal to check `indexOnly`, `primaryFetches` and `decodedBytes`. Where available, `indexSeeks` counts positioning operations, including empty probes. `visited` counts examined candidates, including repeated entries. For a compact binary collection with an indexed integer field and a compound index on that field followed by a boolean, an eligible filtered count or same-collection set difference can read the keys alone. This does not change which records match or how an explicit visit budget is enforced.
+
+#note[*Index requirements.* An implicit grouping or distinct order cannot satisfy a missing index requirement on the original input. If you intend to traverse an indexed field, order explicitly before calling `requireIndex()`.]
+
+== LP Tuner
+
+Use `local tuner = require("persist.tuner")` from the full package. Create `local profile = tuner.new()` and pass the profile in
+`persist.open(path, {tuner = profile})` on a trusted Standard handle.
 
 #methods(
   [`tuner.new(opts)`], [Creates a bounded in-memory workload collector. Defaults are 128 query shapes, 32 write collections and 3 executions per recommendation. Configure them with `maxShapes`, `maxCollections` and `minExecutions`.],
-  [`tuner:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters.],
+  [`profile:snapshot()`], [Returns detached query, transaction and collection write summaries plus capacity counters. PQuery adds related lookup, bounded page and missing related-index counters.],
   [`tuner.queryAdvice(q)`], [Inspects a valid unordered declarative equality query. Returns the current plan, distinct existing-index alternatives and an eligible compound candidate. Replay the queries to compare costs.],
-  [`tuner:recommend(opts)`], [Returns ranked secondary-index candidates. Candidates start with status `"needs replay"`. Optional `policy` and `replay` inputs score matched read and write trials and report the write-budget decision.],
-  [`tuner:reset()`], [Starts a new collection window with the same limits.],
+  [`profile:recommend(opts)`], [Returns ranked secondary-index candidates. Missing relationship indexes are proposed on the related collection. Candidates start with status `"needs replay"`. Optional `policy` and `replay` inputs score matched read and write trials and report the write-budget decision.],
+  [`profile:reset()`], [Starts a new collection window with the same limits.],
 )
+
+See the #link("tuner.pdf")[LP Tuner guide] for a complete profile, missing-index diagnosis and a worked write budget. Use `tuner.queryAdvice(q)` to inspect a single filter. Call `profile:recommend()` on the instance for workload suggestions. No suggestion changes the database.
 
 == Secondary index inspection
 
@@ -121,6 +220,10 @@ checkpoint and repair guidance.
   [`db:transaction(fn)`], [Calls `fn(tx)` once. Access registered collections with `tx.name`. Returns the callback's first result after successful commit. Callbacks must finish without yielding. An uncaught error or failed staging rolls back the transaction.],
   [`c:insertMany(count, fill, opts)`], [Calls `fill(index, row)` with a cleared borrowed table. Set its `id` and fields. Returns the count and, for a job, its ID.],
   [`c:updateMany(query, update, opts)`], [Pass the collection or a supported query for that collection. Calls `update(row)` in primary-key order. Return a patch or `nil` to skip. Returns the number changed and, for a job, its ID.],
+  [`c:updateMany(query, patch)`], [Apply a constant patch table to every match. Unchanged rows do not count.],
+  [`c:deleteMany(query, opts)`], [Delete each matching destination row once. Returns the number deleted.],
+  [`c:insertMany(source, map, opts)`], [Map each source row to a new record including an ID. A duplicate aborts the batch. Returns the number inserted.],
+  [`c:updateMany(patch)`, `c:deleteMany()`, `c:insertMany(map):from(source)`], [Build a write. Add `where`, `whereNot`, `between`, `startsWith` or `requireBounded` and finish with `execute(opts)`. The patch may also be a function.],
   [`db:newJob()`], [Reserves and persists an opaque ID before starting a progressive bulk operation.],
   [`db:pending(limit, after)`], [Lists reserved and running jobs. The default limit is 32 and the maximum is 256. Continue using the last returned ID.],
   [`db:jobStatus(id)`], [Returns the persisted status or raises `PERSIST.JOB_MISSING` for an unknown ID.],
@@ -128,9 +231,13 @@ checkpoint and repair guidance.
   [`db:attempt(fn)`], [Calls `fn(db)`. Returns `true, value` or `false, failure`. Handle commit uncertainty with the failure's `certainty` and `reconcile` fields.],
 )
 
-Bulk writes are atomic by default and join an enclosing transaction. On a supported durable Standard owner, pass `job = true` for an automatic ID or `job = id` for a reserved ID. Progressive jobs own their transaction boundaries and require an independent writer. Optional `chunkSize` sets the work per commit. Optional `onProgress(event)` runs after the commit. Optional `onError(event)` receives execution failures. Argument validation can fail before a callback is installed.
+#note[*Check the destination before executing.* An unfiltered `c:deleteMany():execute()` deletes all its rows. To preview a filter, call `q:count()`. A separate preview does not freeze the set of matches.]
 
-Retry a failed job with the same ID, operation, schema, input version, and deterministic callback. Source version labels can be supplied as `source`. Intervening writes can invalidate the job with `PERSIST.STALE`. Reconcile a failure with an unknown commit outcome before retrying. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/transactions04.typ")[Bulk transactions and recovery] for examples, provider limits, and callback rules.
+Atomic writes visit source rows in primary-key order. An update or delete must target its own collection. An insert needs a different source collection in the same database. A relationship may inspect staged changes in other collections but cannot probe the destination. Omit read ordering, projections, `take`, page tokens, `requireIndex` and statistics. A visit budget limits outer candidates. Exceeding it rolls back the batch. New write forms require a trusted Standard handle without a policy or provider key checks.
+
+Bulk writes are atomic by default and join an enclosing transaction. Progressive jobs support numeric count-and-fill inserts and eligible scalar callback updates. Relationship writes, insert-from-query and bulk deletes are atomic only. On a supported durable Standard owner, pass `job = true` for an automatic ID or `job = id` for a reserved ID. Progressive jobs own their transaction boundaries and require an independent writer. Optional `chunkSize` sets the work per commit. Optional `onProgress(event)` runs after the commit. Optional `onError(event)` receives execution failures. Argument validation can fail before a callback is installed.
+
+Retry a failed job with the same ID, operation, schema, input version, and deterministic callback. Source version labels can be supplied as `source`. Intervening writes can invalidate the job with `PERSIST.STALE`. Reconcile a failure with an unknown commit outcome before retrying. See #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/transactions04.typ")[Bulk transactions and recovery] for examples, provider limits, and callback rules.
 
 == Subscriptions and reactions
 
@@ -144,7 +251,7 @@ Retry a failed job with the same ID, operation, schema, input version, and deter
   [`db:dispatch(limit)`], [Processes pending notifications and reactions and returns the number of work items processed. The default limit is 16.],
 )
 
-Ordinary observers may read during dispatch. Reactions may write to their declared destination collections through `tx`. Legacy reaction callbacks receive `event.items`. A durable rule with `stream = true` receives `event.count` and an iterator from `event:changes()` within the reaction callback. See the #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/developer.typ")[developer guide] for event fields and budgets.
+Ordinary observers may read during dispatch. Reactions may write to their declared destination collections through `tx`. Legacy reaction callbacks receive `event.items`. A durable rule with `stream = true` receives `event.count` and an iterator from `event:changes()` within the reaction callback. See the #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/developer.typ")[developer guide] for event fields and budgets.
 
 == Owner operations and restricted profiles
 
@@ -156,6 +263,6 @@ Ordinary observers may read during dispatch. Reactions may write to their declar
   [`db:cacheStats()`], [Returns native storage counters including `bytes`, `syncs`, `frameBytes`, `metadataBytes`, `spillBytes`, `bufferedSpills`, `bufferedReads` and `elidedSpills` where supported. See the developer guide for units.],
 )
 
-Restricted requests expose a smaller surface. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/private-mode.typ")[Private mode] for authorized projected reads, conditional writes, and retirement. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/sensitive-mode.typ")[Sensitive mode] for the native C session and wiping allocator. See #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/secret-mode.typ")[Secret mode] for authorized operations on opaque provider handles. The #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/security04.typ")[security matrix] records profile coverage and hardware qualification boundaries.
+Restricted requests expose a smaller surface. See #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/private-mode.typ")[Private mode] for authorized projected reads, conditional writes, and retirement. See #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/sensitive-mode.typ")[Sensitive mode] for the native C session and wiping allocator. See #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/secret-mode.typ")[Secret mode] for authorized operations on opaque provider handles. The #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/security04.typ")[security matrix] records profile coverage and hardware qualification boundaries.
 
-For legacy API compatibility, migration, and offline index maintenance, see the #link("https://github.com/WinLua/lua-persist/blob/v0.6.0/docs/developer.typ")[developer guide]. Native interfaces are declared in `native/tree.h`, `native/storage.h`, and `native/sensitive.h`. Methods with a leading underscore, object fields used for SDK state, and provider internals are implementation details.
+For legacy API compatibility, migration, and offline index maintenance, see the #link("https://github.com/WinLua/lua-persist/blob/v0.8.0/docs/developer.typ")[developer guide]. Native interfaces are declared in `native/tree.h`, `native/storage.h`, and `native/sensitive.h`. Methods with a leading underscore, object fields used for SDK state, and provider internals are implementation details.

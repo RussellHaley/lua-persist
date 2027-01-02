@@ -10,8 +10,16 @@ for backend in "$@"; do
         lua spec/cost/count.lua "$backend" "$temp/count-$backend-$layout" "$layout"
         lua spec/sdk/catalog05.lua "$backend" "$temp/catalog-$backend-$layout" "$layout"
         lua spec/sdk/contract.lua "$backend" "$temp/sdk-$backend-$layout" "$layout"
+        lua spec/sdk/pquery.lua "$backend" "$temp/pquery-$backend-$layout" "$layout"
+        for case in joins operations group-index set-index id-order writes conformance; do
+            lua "spec/sdk/pquery-$case.lua" "$backend" "$temp/pq-$case-$backend-$layout" "$layout"
+        done
+        lua spec/sdk/pquery-tuner.lua "$backend" "$temp/pquery-tuner-$backend-$layout" "$layout"
+        if [ "$layout" = binary ]; then lua spec/sdk/pquery-bitmap.lua "$backend" "$temp/pquery-bitmap-$backend"; fi
         lua spec/sdk/floats.lua "$backend" "$temp/floats-$backend-$layout" "$layout"
     done
+    lua spec/sdk/pquery-planner.lua "$backend" "$temp/pquery-planner-$backend"
+    lua spec/sdk/pquery-windows.lua "$backend" "$temp/pquery-windows-$backend"
     lua spec/cost/layout.lua "$backend" "$temp/dense-$backend"
     lua spec/sdk/reactive.lua "$backend" "$temp/live-$backend"
     lua spec/sdk/rebuild.lua "$backend" "$temp/rebuild-$backend"

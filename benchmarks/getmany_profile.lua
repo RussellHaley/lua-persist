@@ -88,7 +88,7 @@ end
 
 local function direct_api(batch)
     local ids=batches[batch]
-    local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+    local n=require("persist.codec").array(ids,0,256,"PERSIST.BATCH")
     local read=messages.read
     return db:_read(function(t)
         local rows={}
@@ -104,7 +104,7 @@ end
 -- One-pass primary-key encoding, isolated from the decoder candidate.
 local function packed_key_api(batch)
     local ids=batches[batch]
-    local n=require("persist.ranges").array(ids,0,256,"PERSIST.BATCH")
+    local n=require("persist.codec").array(ids,0,256,"PERSIST.BATCH")
     local prefix,pack=messages.prefix,string.pack
     return db:_read(function(t)
         local rows={}

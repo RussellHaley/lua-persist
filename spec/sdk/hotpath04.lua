@@ -96,4 +96,35 @@ sample.value=9
 assert(nested:get(1).parts.value==7)
 
 db:close()
+
+-- Omitted and empty options must preserve nested writes at the same limit.
+-- Revisit a staged row after promotion, then check atomic rollback too.
+local options={provider=provider,layout="binary",notifications={maxChanges=257}}
+db=p.open(path,options)
+local imports=db:create("imports",{slot=3,fields={{"value","integer"}}})
+for _,base in ipairs({0,300}) do
+    local function insert(abort)
+        local function fill(i,row)
+            if i==257 then
+                imports:update(base+1,{value=99})
+                if abort then error("fill rollback") end
+            end
+            row.id,row.value=base+i,i
+        end
+        if base==0 then return imports:insertMany(257,fill) end
+        return imports:insertMany(257,fill,{})
+    end
+    local before=db.revision
+    local ok,err=pcall(insert,true)
+    assert(not ok and tostring(err):find("fill rollback",1,true),tostring(err))
+    assert(db.revision==before and not imports:get(base+1) and not imports:get(base+256))
+    assert(insert(false)==257 and imports:get(base+1).value==99)
+end
+if provider~="memory" then
+    db:close()
+    db=p.open(path,options)
+    imports=db:collection("imports")
+end
+assert(imports:count()==514 and imports:get(1).value==99 and imports:get(301).value==99)
+db:close()
 print("PASS bulk callback isolation, indexes and coalescing",provider)

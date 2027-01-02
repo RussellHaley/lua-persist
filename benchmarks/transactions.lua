@@ -8,6 +8,9 @@ local provider,path,key,operation,mode,n,chunk,profile,volume,measure=table.unpa
 n,chunk=assert(tonumber(n)),assert(tonumber(chunk))
 profile=profile or "ram32"
 local extended=measure=="extended"
+local seedOnly=operation=="seed"
+local copied=os.getenv("LP_BENCH_SEEDED")=="1"
+assert(not copied or operation=="update")
 local encrypted=provider=="mbedtls" or provider=="openssl"
 local module=provider=="mbedtls" and "pool-mbedtls/" or provider=="openssl" and profile=="ram32" and "pool/" or ""
 package.cpath="./build/host/"..module.."?.so"
@@ -76,8 +79,10 @@ local capacity={CAPACITY=true,MAP_LIMIT=true,SPACE_LIMIT=true,DIRTY_LIMIT=true,C
 local function classify(err)
     return type(err)=="string" and err:match("PERSIST%.([A-Z_]+)") or "UNCLASSIFIED"
 end
+local shouldSeed=seedOnly or (operation=="update" and not copied)
+local seedStart=shouldSeed and clock_ns()
 local seedok,seederr=pcall(function()
-    if operation=="update" then
+    if shouldSeed then
         for base=0,n-1,25 do
             local count=math.min(25,n-base)
             c:insertMany(count,function(i,r) fill(base+i,r) end)
@@ -85,9 +90,11 @@ local seedok,seederr=pcall(function()
         end
     end
 end)
+local seedElapsed=seedStart and clock_ns()-seedStart or 0
 local function perform()
     local options=mode~="atomic" and {job=true,chunkSize=mode=="progressive" and chunk or nil,
         onProgress=extended and sampleProgress or function(event) progress(operation,event.completed) end} or nil
+    if seedOnly then return n end
     if operation=="insert" then return c:insertMany(n,fill,options) end
     return c:updateMany(c,function(r) return {value=r.value+1} end,options)
 end
@@ -140,6 +147,7 @@ if extended and seedok then
     metric("lua_forced_gc_ns",gcElapsed)
 end
 -- Scan all rows, checking IDs, values and payloads, including partial progressive failures.
+local verifyStart=clock_ns()
 if ok and mode~="atomic" then
     local checkpoint=db:jobStatus(job)
     assert(checkpoint.status=="completed" and checkpoint.completed==n and #db:pending()==0)
@@ -161,6 +169,7 @@ else
     end
 end
 assert(#db.errors==0)
+print(("PHASE,%d,%d"):format(seedElapsed,clock_ns()-verifyStart))
 if db.syncAndClose and opts.provider=="tree" then assert(db:syncAndClose()) else db:close() end
 usage(metrics.sqliteHeap or 0,0)
 print(("RESULT,%s,%s,%d,%d,%d,%d,%d"):format(ok and "ok" or not seedok and "seed_capacity" or "capacity",code,elapsed,count,changed,native,bytes))

@@ -1,5 +1,5 @@
 #import "style.typ": *
-#show: template.with("Architecture", version: "0.7.0")
+#show: template.with("Architecture", version: "0.8.0")
 = Three Lua mechanisms, one commit boundary
 
 A view asks for the two newest unread messages. A producer writes three records. The view gets one result change on dispatch, regardless of how often the producer edited the records. A separate reaction can maintain a badge without calling the view or recursively invoking another reaction.
@@ -32,6 +32,81 @@ One Lua runtime owns a database. A collection describes its key space and indexe
 
 #note[Read-only observation is a cooperative API rule for one database handle. A Lua script with unrestricted native access is a trusted caller. The operating system remains responsible for isolation.]
 #pagebreak()
+= PQuery execution in LuaPersist 0.8.0
+
+See #link("diagrams.pdf")[the five diagrams] for provider selection, covering reads, the atomic writer and LP Tuner. The Lua planner chooses the access path. A provider can supply specialized execution without taking over query planning.
+
+Keep declarative relationship descriptions in the immutable query. Bind them to the owner's collection registry before opening one reader. Stop on rejection and preserve callback order. For a projected integer ID with two reverse probes on the same foreign key, a constrained exclusion can reject the ID before the general presence check. This is safe only for keys that fit both prefixes. A related ID uses a primary get with optional row checks. For any other key, split a fully constrained index prefix around the varying field. Encode the field with the index codec and check the first key at or after that prefix. Reject plans needing a residual scan. Apply projection and result limits after filtering.
+
+The simple collection equality path constructs the same immutable query shape directly. A bare filtered query can request an index without copying absent options. Other chains preserve all options through the general derivation path. Native first-row lookup passes the reader arguments to a shared function, so it avoids a closure per call. Both ordinary and yieldable callers retain the same protected read lifetime.
+
+Cache positive and negative decisions by typed key. Use a numeric Lua key for validated packed integer IDs and the encoded string for other values. Charge both by encoded length. Omit cache insertion for outer IDs, which are unique. All predicates share limits of 64 entries and 2,048 encoded key bytes per execution. On saturation, probe uncached keys directly. These are initial host settings. Lua object overhead and provider buffers require separate measurement.
+
+A bounded page ends without lookahead. Its token points to the last examined outer key and binds the owner, collection, declarative filters including related names and equalities, ordering, projection, paging mode and database revision. Any committed revision change invalidates it. Each request creates a new reader and cache. Ordinary pages retain their previous and next navigation.
+
+== Joins, grouped reads and sets
+
+The public methods and ordinary fast paths stay in `persist/query.lua`. Optional modules live under `persist/query/`. The planner selects indexes and bounds. The executor walks the reader. Pagination owns the tokens. Joins, aggregate functions, grouping and scalar sets each load on first use. The last three share scalar validation and key handling in `keys.lua`. Each multi-input read owns one reader. A keyed join probes the right ID or walks the matching secondary prefix for each left row. Chained joins keep the root row for key selection. The visitor receives detached values. Cross joins revisit their right input, so count candidate visits across all inputs independently of the output limit.
+
+Scalar reductions keep one accumulator. Grouped rows retain all results. Distinct values and grouped counts can stream a compatible ascending traversal. Other traversals collect unique keys before sorting. Merge ordered set inputs inside the same read so an early stop or callback failure releases the reader.
+
+For ordered grouped counts and distinct values, decode the required integer directly from an eligible single-field key or from the first component of an integer and boolean compound key. Resolve the active index prefix on every execution. An eligible `countBy` scans the keys once. For a compact integer and boolean compound key, the LuaPersist binding can walk one flag run at a time, returning only the two encoded components and a count. The Lua planner chooses the index, whether to count and when to skip the rest of a group. No cursor survives the call. PTree and the on-disk encoding are unchanged. For an older binding or a noncompact compound key on PTree, a filtered `eachCountBy` starts sequentially. After 32 entries for one group it recounts that group's matching flag prefix and seeks between groups, counting repeated visits as work. This skips long runs of the opposite flag but can add seeks when many small groups follow a large one.
+
+The difference of all keys and keys with one given flag on the same collection can inspect at most two distinct flag states per key. Once the disqualifying state appears, skip the rest of the key. No membership table is required. Preserve the ordinary traversal with explicit visit budgets, limited source inputs, custom predicates and incompatible ordering. A suspended merge input contributes its partial fetch counters even if the consumer stops early.
+
+== Relationship writes
+
+Both syntaxes enter the same bulk writer. A builder records a filter and waits for `execute`. The writer visits primary keys in order, checks related indexes in the active transaction and stages each accepted change through ordinary mutation handling. Each execution owns a fresh probe cache. Reject dependencies on the changing destination, including self-insert. This preserves the validity of cached lookups while allowing changes made earlier in the same transaction to affect eligibility.
+
+Ordinary staged reads keep their existing restrictions. The new multi-collection writes have one transaction boundary. Progressive job checkpoints retain the existing numeric insert and scalar update contract.
+
+== Planning for compact rows
+
+Ordinary ranges, scalar negation and paging work without loading `persist.query.relations`. A relationship plan loads that module once in the Lua state. The Sensitive package omits it. Each execution owns its probes, decision cache and maps. Nothing from a read snapshot lives in the module.
+
+A custom provider may return an adjacent physical key when a protected secondary lookup misses. Check both logical bounds on a seek before charging a visit or fetching a primary row. An equality cursor owns its prefix check because its keys may be opaque.
+
+A native read cursor can stream a whole prefix. Use seeks for explicit ranges and resume keys. When a covering value includes every predicate input and projected field, the query can use that value directly. Compact ID queries and plain relationship counts can validate the record and read individual fields without constructing a Lua table for each row. Callbacks keep their detached rows.
+
+For an eligible first page of compact records, check whether the first relationship is a positive lookup with one indexed equality. The check works for IDs, full rows and previews even when the projection needs a message body. An empty prefix proves the result empty if the local key is an ID or a declared integer. Negative relationships, explicit visit budgets and continuation tokens keep their normal checks. The proof is local to one reader.
+
+== Time windows on PTree
+
+For an ID relationship with one indexed equality, a binary PTree reader can look up the complete typed secondary key. The encoded primary ID is the final component. A missing key rejects a positive predicate and satisfies a negative one. Keep the original primary path for overlong keys, multiple equalities, missing indexes and other providers. A read error propagates. This uses the regular index consistency contract and stores no extra copy.
+
+Range endpoints compare unsigned big-endian words and then tail bytes. An eligible range with a covered declarative predicate set may need a field outside the index. In that case filter the covered data first. Fetch a primary only after acceptance and after checking for page lookahead. Callback filters and uncovered predicate fields use the ordinary row path. The planner reports `deferredPrimary` separately from full coverage. Bounded pages need only the final examined key.
+
+== Filtered scalar windows
+
+The Lua planner can use the existing compound window for an ordered or range read with a scalar projection, one residual equality and at most two total equality predicates. Collection is limited to 128 results. Scope checks, protected keys, active writers, callbacks, visitors, pagination and relationship filters keep their existing routes. A read budget counts candidates, including rejected rows.
+
+The binding saves the field names and comparison values on the Lua stack once. It reuses the primary ID and the validating compact decoder for each tested field, then decodes the requested scalar on a match. Repeated field passes trade CPU for a small implementation and remove per-row Lua tables. Primary reads and validation remain mandatory even when selecting the ID. The storage engine, index format and writer are unchanged.
+
+== Index-only compound windows
+
+For `select("id")` with a limit of 1 through 128, the planner can instead use a compact three-field compound key with two distinct leading equalities, in either filter order, and explicit ordering by the last field. The native binding must advertise `indexOnlyWindow`. The ordinary compound reader handles previous bindings. The optimization excludes additional predicates, callbacks, explicit tie breakers, protected reads, anchored pages and active writes. The separate `indexOnly` explanation flag distinguishes direct key extraction from a scalar value cover.
+
+The binding checks the index prefix, encoded components, ID and any stored reference before returning the ID. It charges the scan budget for each entry. Like a value cover, this route relies on the maintained index. It cannot detect a missing primary row or a mismatched primary field without fetching that row. Use the full-row reader or an integrity audit to check those invariants.
+
+
+== Bounded membership maps
+
+An unrestricted, declarative full count can prepare related ID membership maps inside the same reader as the outer traversal. Each map represents a contiguous range of packed integer IDs. A range with holes still represents those missing IDs as absent. All maps share a 4 KiB limit on the payload of their words. The Lua table structure uses additional heap, including any unused array capacity. Profile the whole request with allocation tracking.
+
+Lookups fall back to the existing bounded probe cache when the related collection uses another layout, has string IDs, or spans more integer IDs than the remaining bitmap budget. For a single indexed filter, build from matching secondary keys. An unrestricted tree ID list with one primary relationship can switch after 128 uncached probes. An unrestricted compact PTree read with at least two binary ID relationships may switch after 1,024 uncached probes. The threshold is shared across the predicates. The reader finishes the current candidate, including any visitor call, before building once. A visitor that stops on that candidate avoids the build. The original cursor, order and row materialization stay in use. Maps expire with the reader.
+
+When the runtime provides `table.create`, the builder reserves the exact word count. The completed map replaces the previous point cache for that predicate. Once a multi-relationship promotion has processed at least 1,024 related entries, request one collector step if the host exposes a running collector. This lets Lua release transient keys before a growing result array needs both its old and new storage. The step may run other collector work in the same Lua state. No collector settings change.
+
+Every connection checks the durable journal marker at open. Load the journal implementation only when the owner enables journaling. An ordinary connection still rejects a store with a journal manifest. Optional query methods share forwarding code and load the relevant executor on first use.
+
+Keep explicit limits, visit budgets, pages, ranges, scoped reads, shared readers, function predicates and callback projections outside this multi-relationship optimization. Full counts and bounded range pages have separate rules.
+
+For a bounded forward range on an eligible compact PTree collection, the continuation can retain one indexed equality map after 1,024 uncached relationship probes. Recheck token ownership, signature, direction and revision before using it. A page scans at most 128 more secondary entries plus the initial endpoint checks. Under a fixed secondary prefix, encoded integer IDs increase monotonically. Only IDs through the last scanned key can use the map until the prefix ends. Use ordinary exact probes for the rest. Token replay can advance the same private map without changing results. The word payload is at most 4 KiB per live traversal. The token retains no reader or cursor. Scoped reads, writers and unbounded pages do not take this path.
+
+The ordered materializer passes the query and resolved index arguments through the same protected reader as scalar lookups. A bulk insert into an unwatched collection can share one marker for new rows with absent before-images. Distinct pending keys still track edits and deletions independently. Watched collections retain each ID for reaction delivery.
+
+A tree count starting with an indexed boolean equality can sample 32 primary rows from each end. With at least 38 matches, stream the primary records and reapply the original conditions. Otherwise use the index. This heuristic can misjudge clustered data. Explicit index requirements, compound indexes and covered reads bypass sampling. The sample controls cost only and never estimates the returned count.
+
 = From edits to observable results
 
 == Transaction algorithm
@@ -246,7 +321,7 @@ Classic pages use 4 KiB on 512-byte or 4 KiB sectors. The NOR adapter requires i
 
 #pagebreak()
 = RC1 ordered execution
-The 0.2 execution path remains available for existing schemas. Advanced operators lazily load `persist.ranges`. A query branch carries declarative filters, range, suffix order, projection and optional work ceiling. Binding selects the longest usable equality prefix followed by the requested ordering. An unindexed traversal may use the primary directory when no ordering is required. No hidden sort satisfies a demanded order. Explicit index checks and work ceilings are independent.
+The 0.2 execution path remains available for existing schemas. Advanced operators load `persist.query.planner` and `persist.query.executor` as needed. A query branch carries declarative filters, range, suffix order, projection and optional work ceiling. Binding selects the longest usable equality prefix followed by the requested ordering. An unindexed traversal may use the primary directory when no ordering is required. No hidden sort satisfies a demanded order. Explicit index checks and work ceilings are independent.
 
 The versioned `compoundV1` metadata is present only for compound declarations. The secondary namespace uses byte y, collection tag, encoded index name, prefix-free values and primary ID. Atomic updates compare old and new keys, deleting obsolete entries. Classic values reference the complete primary key and binary values reference the encoded ID. Single-field covering values are unpacked before fetching. RC3 can decode a single-field covering snapshot when every requested field and predicate is present. Partial covers cannot satisfy arbitrary callbacks.
 
@@ -429,3 +504,23 @@ frames and leaves the old published root authoritative. Already issued
 writes still count. The queue does not enable spilling on fixed media.
 The Lua arena, native pool, stacks and other application memory have
 separate budgets.
+
+== Ordered equality lookups
+A single-field secondary key stores a field value followed by the original primary ID. When an equality predicate fixes that value, a forward or reverse traversal of the prefix already respects an explicit ID sort. The Lua planners can use this property for ordinary scalar equality filters. An ID interval or string prefix constrains the suffix. A matching compound prefix takes precedence. The planner resolves the active index route at execution, checks the combined key length, and keeps all predicates for verification. The plan reports the selected equality field separately from the requested ID order.
+
+Preserve callback evaluation, scoped authorization, staged reads, explicit visit limits, exact ID predicates, relationship filters and negated predicates on their existing paths. For a boolean filter alone, a dense run may cost more primary fetches than a sequential read. Leave that choice unchanged. The optimization requires no new persistent index, materialized ID list or provider entry point.
+
+The LuaPersist compact window reader binds the decoder schema once for
+the request. It decodes each current item directly into a detached Lua
+result before advancing the cursor. This avoids a temporary Lua string
+containing the entire encoded value. Single equality lookups share the
+same decoder. The PTree interface and on-disk representation are unchanged.
+
+== Ordinary inserts in one transaction
+For new rows in a collection without a registered reaction, the writer
+can share one marker for the absent original value. Each ID keeps a
+distinct pending key. The marker holds only the collection name and the
+transaction remembers at most one current marker. Switching collections
+does not change existing entries. Rows with a stored before-image, watched
+rows and changes already spilled to the provider keep their existing
+tracking. Commit and rollback both release the marker.

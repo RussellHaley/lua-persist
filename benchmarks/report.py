@@ -69,12 +69,23 @@ def validate(folder):
 
 def table(title,headers,values,md,contract):
     engines=order(contract)
+    # Compare displayed values so ties at the published precision share emphasis.
+    rows=[values(e) for e in engines]
+    def number(cell):
+        return float(cell.replace(',', ''))
+    for j,column in enumerate(zip(*rows)):
+        available=[number(v) for v in column if v!='–']
+        best=(max if headers[j]=='Gets/s' else min)(available) if available else None
+        mark='**' if md else '*'
+        for row,v in zip(rows,column):
+            if v!='–' and number(v)==best:row[j]=mark+v+mark
+    rows=[[label(e,contract),*row] for e,row in zip(engines,rows)]
     if md:
         return '\n'.join(['#### '+title,'','| Path | '+' | '.join(headers)+' |',
-                 '|---|'+'---:|'*len(headers),*['| '+label(e,contract)+' | '+' | '.join(values(e))+' |' for e in engines]])+'\n'
-    rows=[['Path',*headers]]+[[label(e,contract),*values(e)] for e in engines]
+                 '|---|'+'---:|'*len(headers),*['| '+' | '.join(row)+' |' for row in rows]])+'\n'
+    rows.insert(0,['Path',*headers])
     return '== '+title+'\n#table(columns:(1.55fr,'+'1fr,'*len(headers)+'),align:(left,'+'right,'*len(headers)+'),\n'+'\n'.join(
-        ''.join('[*'+v+'*],' if i<2 else '['+v+'],' for v in row) for i,row in enumerate(rows))+')\n'
+        ''.join('[*'+v+'*],' if i==0 else '['+v+'],' for v in row) for i,row in enumerate(rows))+')\n'
 
 def tables(data,contract,md=False):
     parts=[]
@@ -103,7 +114,7 @@ def render(meta,results):
            'Writes of 100 and 1,000 use commits of 25. Serial commits every row. '
            +('Only LP LZ4 + AES is encrypted. ' if contract==2 else
              'Mbed TLS and OpenSSL both use AES-256-GCM with LZ4. Mbed TLS is the ratio baseline. ')
-           +'Repeated message bodies favor compression.')
+           +'Repeated message bodies favor compression. Bold marks the best available value in each column.')
     md=[origin,guide]
     typ=['#import "../../docs/style.typ": *',f'#show: template.with("Matched CRUD",version:"LPS3 / v{contract}")',
          '#set table(inset:3.5pt,stroke:(bottom:0.4pt + rgb("#c8d8d8")),fill:(_,y)=>if y==0 {rgb("#eaf5f2")})','#show table: set text(size:9pt)']

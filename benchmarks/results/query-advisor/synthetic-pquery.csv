@@ -1,0 +1,3 @@
+group,trial,arm,armLabel,index,probeReads,visits,returned,relatedProbes,relatedCacheHits,boundedPages,emptyContinuationPages,missingRelatedIndex,catalog,catalogScope,catalogDetail,parity
+Synthetic relationship replay,1,current,Missing related index,,,,,,,,,1,accepted,Disposable Standard store,Related lookup reported PERSIST.NO_INDEX,unchecked
+Synthetic relationship replay,1,compound,Replayed compound index,tune_groupId_state,5,4,2,4,0,5,2,0,accepted,Disposable Standard store,Offline index verified and store reopened,unchecked

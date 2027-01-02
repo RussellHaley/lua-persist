@@ -14,13 +14,6 @@ local function signature(db)
 end
 local function chainKey(root) return "C"..codec.key(root) end
 return function(DB)
-function DB:_openJournal(t)
-    self.manifest=t:get("J")
-    if self.manifest then
-        assert(self.journal,"PERSIST.JOURNAL_REQUIRED")
-        self.blocked,self.journalOpening=true,true
-    end
-end
 function DB:resumeReactions()
     assert(self.journal and not self.writer and not self.closed and not self.reading
         and not self.dispatching and self.blocked,"PERSIST.JOURNAL_STATE")

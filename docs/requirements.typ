@@ -1,10 +1,34 @@
 #import "style.typ": *
-#show: template.with("Requirements", version: "0.7.0")
+#show: template.with("Requirements", version: "0.8.0")
 = What the library guarantees
 
 LuaPersist is a single-owner Lua 5.4+ library for ordered records and live queries. The first consumer is a NuttX handset simulator. The testable boundary includes the Lua core, portable storage, native tree, SQLite and an optional host LMDB adapter. The existing phone application remains outside this experiment.
 
 #note[*Acceptance scenario.* Insert messages in one transaction, render the latest unread messages and update a badge in a later transaction. If the badge calculation fails, the original messages must remain available and the failure must be visible.]
+
+== PQuery 0.8.0 acceptance
+
+Ensure a custom seek outside either logical bound consumes no visit and triggers no primary fetch. Repeat the protected LMDB capacity checks with 1 MiB and 16 MiB maps.
+
+Check that ordered ID projections without predicates can explain and read a three-field compact index. Preserve input index requirements for grouping and distinct values. Compare nested writes and rollback in numeric batches above 256 with omitted and empty options. Check source and stripped packages. A basic point read must leave all nine optional query modules unloaded. Verify that paging, grouping and sets load independently.
+
+Run `spec/sdk/pquery.lua` in both layouts on all six host providers. Require one outer result per qualifying record, correct absence after missing keys, query rejection before unbounded related scans, and continuation through tied and rejected candidates. Verify stale tokens after a related write, cancellation and reader cleanup on failure. Compare first-screen IDs against batched reads in `benchmarks/pquery.lua`. Device memory and latency qualification remain separate.
+
+Run `spec/sdk/pquery-joins.lua`, `spec/sdk/pquery-operations.lua`, `spec/sdk/pquery-writes.lua` and `spec/sdk/pquery-conformance.lua` in both layouts on all six providers and with encrypted, compressed binary PTree. Compare joins, groups, sets and writes with independently computed results. Check missing and repeated keys, left join gaps, three collections, cross products, early stop, shared visit budgets, false values and empty inputs. Verify stable ordering and release of readers after a callback fails.
+
+Run `pquery-group-index.lua` and `pquery-set-index.lua` in the same matrix. Check compact and ordinary key encodings, signed boundaries, true and false filters, duplicates, early termination, callback errors, work budgets and rebuilt index routes. Check eligible reads against Lua reference results with zero primary fetches and zero row bytes decoded. Compare both workloads to prepared SQLite on identical saved snapshots. Report Lua and native peak use separately.
+
+Compare both bulk syntaxes for the same source. Test staged membership changes, reverse compound probes, rollback after duplicate inserts, callback errors and exceeded budgets. Reject self-inserts, destination-dependent probes, protected operations and unsupported progressive jobs before mutation. Verify secondary indexes after reopen. Preserve numeric fill and callback update compatibility.
+
+Exercise branched scalar queries with `requireIndex()`, zero limits, order, projection, aliases and coroutine callers. Check that compact pages return detached records, preserve false values, and avoid message reads for a proven absent related prefix without bypassing explicit visit budgets. Replay scalar construction and execution separately from the combined lookup and measure repeated insert groups using the original commit size.
+
+Run `spec/sdk/pquery-planner.lua` on every host provider. Test lazy loading, partial coverage, index requirements, absence proofs, ID validation, callback ordering, page budgets, typed bitmap membership and committed updates. Compare the same encrypted, compressed snapshots before and after optimization. Check ordered IDs and exact counts against the TSV oracle and prepared SQLite. Measure retained heap separately from request peaks.
+
+Compare the ordered three-collection ID list and streaming visitor with LP 0.7 on the same encrypted fixtures. Check that early exits, budgets, callback predicates and committed changes retain their semantics. Verify the aggregate bitmap payload stays within 4 KiB. Track the complete Lua heap separately from that payload. On the saved 100K high-cardinality store, run cold and warm probes at 512 KiB of Lua allocations for the ordered array, a visitor appending to an initially empty array and a streaming checksum. Check the result count and ordered checksum against the source rows. Confirm the collector stays stopped when disabled and a non-journal open rejects a durable journal before loading its implementation.
+
+Check latest-20 ordered records, scalar projections and indexed first-row latency together. Test positive and negative membership during partial index construction, replay, stale tokens, mixed keys and the separate limits on outer and related work. Check that bulk fill clears the borrowed row, preserves distinct pending keys and rolls back failed fills. Verify benchmark source hashes for each SDK.
+
+For PTree time windows, check exact typed membership, bounds across zero, ties, forward and backward navigation, partial projections, missing fields, rollback and reopen on the six providers. Require zero message primary fetches for covered ID pages. An eligible preview fetches only returned records. Compare insert, delete, flag, account, timestamp and body changes on encrypted copies, with provider writes and memory alongside latency.
 
 == Functional requirements
 #table(columns:(0.13fr,0.62fr,0.25fr),
@@ -100,6 +124,7 @@ The accompanying seven-path report records host results. Its largest remaining r
   [T3],[Build the recommended indexes offline on a disposable native store. Reopen and verify identical results with fewer visits. Exercise capacity and reset on the portable provider.],
   [T4],[Classify unmeasured candidates as needing replay. Use paired read and write costs to rank candidates within a write budget. Verify the inclusive byte cutoff with measured writes on matching disposable stores.],
   [T5],[Show distinct existing-index plans for unordered declarative equality queries. Verify result parity and compare the original query, the best existing-index variant and an offline compound candidate on matching disposable stores.],
+  [T6],[Measure PQuery outer visits and related work separately. Report a missing scalar or compound index on the related collection. Build both on a disposable native store and verify that zero-result bounded pages with continuation are counted and can resume.],
 )
 
 = Indexed lookup acceptance
@@ -108,6 +133,8 @@ The accompanying seven-path report records host results. Its largest remaining r
  [I1],[Existing compact collections gain fused equality reads with no schema migration. Preserve the ordinary Lua query, error and save contracts. No prepared-query lifecycle is introduced.],
  [I2],[Covering fields are opt-in, validated and schema-bound. The query must use primary data when a projection lacks a requested field. Reject a mismatched declaration on reopen.],
  [I3],[Verify hits, misses, duplicate numbers, mixed IDs, embedded zeros, optional fields, false flags, zero limits, ordered scans and compound predicates.],
+ [I3a],[Compare filtered compound scalar windows with the general reader for both index encodings. Check ordering, visited rows, primary fetches, exact budgets, false results, missing fields, invalid rejected rows and callback fallback.],
+ [I3b],[Compare compact index-only ID windows with primary reads for both predicate orders. Test integer and binary IDs, scan limits, corrupted references, unsupported plans and the older binding fallback.],
  [I4],[Exercise draft saves, transaction-local visibility, rollback, subscriptions, renames, phone changes, deletes and restart. An edit must not expose stale covering values.],
  [I5],[Compare the previous API, fusion and two covering layouts with and without encryption. Record p50 and p95, host memory, file length, page loads, update latency and issued bytes.],
 )
@@ -314,3 +341,10 @@ budget exhaustion and equivalent results across supported providers.
   operation remains committed if its progress callback fails.
 - Test isolated delivery profiles and an independent native build without
   SQLite linkage. Maintain host coverage for SQLite and LMDB.
+
+== Insert tracking
+Verify that ordinary inserts coalesce independently across collections,
+including an identical ID in two collections. Test cancellation, restoration
+of a deleted row, a caught duplicate that aborts the writer, and watched
+changes across promotion to the spill store. Preserve the revision on a
+net-zero transaction and verify persisted data after reopening.

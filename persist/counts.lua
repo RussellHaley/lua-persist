@@ -3,7 +3,7 @@ local codec=require("persist.codec")
 local M={}
 function M.configure(opts)
     local defs=opts.counts
-    require("persist.ranges").array(defs,1,8,"PERSIST.COUNTS")
+    require("persist.codec").array(defs,1,8,"PERSIST.COUNTS")
     local schema,seen={},{}
     for _,f in ipairs(opts.fields or {}) do schema[f[1]]=f[2] end
     for _,pred in ipairs(defs) do

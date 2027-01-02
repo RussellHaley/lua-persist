@@ -20,7 +20,7 @@ gc.write_text("extern void gc_enter(void), gc_leave(void);\n"+source)
 root = Path("spec/memguard")
 with (out/"trusted.inc").open("w") as header:
     code = "local modules={}\n"
-    for name in "init codec observe journal query failure policy access packed counts ranges providers/native".split():
+    for name in "init codec observe journal query failure policy access packed counts query/planner query/executor query/pagination providers/native".split():
         module = "persist" if name=="init" else "persist."+name.replace("/", ".")
         code += f'modules["{module}"]=function(...)\n'+Path(f"persist/{name}.lua").read_text()+"\nend\n"
     code += (root/"session.lua").read_text()
